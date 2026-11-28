@@ -410,6 +410,8 @@ class NscripterVirtualMachineTest {
             windowback
             windoweffect 10, 200
             setwindow 16, 16, 20, 4, 26, 26, 0, 0, 0, 0, 0, "#ffffff", 0, 320, 639, 479
+            clickstr "。!?", 2
+            selectcolor "#ffff00", "#ffffff"
             btn 1, "OK", 10, 10, 100, 40
             spbtn 2, 3
             exbtn 2, 3, "P2"
