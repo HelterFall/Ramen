@@ -147,7 +147,7 @@ fun NscripterPlayerScreen(
                             width = maxWidth * (width.toFloat() / screenWidth.coerceAtLeast(1)),
                             height = maxHeight * (height.toFloat() / screenHeight.coerceAtLeast(1))
                         )
-                        .clickable { onButton(button.buttonNumber) }
+                        .clickable { onButton(button.buttonNumber) },
                     contentAlignment = Alignment.Center
                 ) {
                     if (button.label.isNotBlank()) {
