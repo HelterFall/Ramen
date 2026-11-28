@@ -5,6 +5,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -16,18 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -64,7 +60,6 @@ fun NscripterPlayerScreen(
     }
 
     val screenInteractionSource = remember { MutableInteractionSource() }
-    val textInteractionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -152,9 +147,7 @@ fun NscripterPlayerScreen(
                             width = maxWidth * (width.toFloat() / screenWidth.coerceAtLeast(1)),
                             height = maxHeight * (height.toFloat() / screenHeight.coerceAtLeast(1))
                         )
-                        .clip(RoundedCornerShape(3.dp))
                         .clickable { onButton(button.buttonNumber) }
-                        .background(Color(0x223F96D4)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (button.label.isNotBlank()) {
@@ -164,115 +157,152 @@ fun NscripterPlayerScreen(
             }
         }
 
-        if (scene.textWindowVisible && scene.dialogue.isNotEmpty()) {
+        if (scene.textWindowVisible && (scene.dialogue.isNotEmpty() || scene.choices.isNotEmpty())) {
             val window = scene.textWindow
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                Surface(
-                    color = Color.Transparent,
-                    shape = RoundedCornerShape(8.dp),
+                val canvasWidth = screenWidth.coerceAtLeast(1)
+                val canvasHeight = screenHeight.coerceAtLeast(1)
+                val textWidthPixels = (
+                    window.columns.coerceAtLeast(1) * window.fontSizeX.coerceAtLeast(1) +
+                        (window.columns - 1).coerceAtLeast(0) * window.pitchX
+                    ).coerceAtMost((canvasWidth - window.textX).coerceAtLeast(1))
+                val textHeightPixels = (
+                    window.lines.coerceAtLeast(1) *
+                        (window.fontSizeY.coerceAtLeast(1) + window.pitchY.coerceAtLeast(0))
+                    ).coerceAtMost((canvasHeight - window.textY).coerceAtLeast(1))
+                val textWidth = maxWidth * (textWidthPixels.toFloat() / canvasWidth)
+                val textHeight = maxHeight * (textHeightPixels.toFloat() / canvasHeight)
+                val fontSize = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    (maxHeight * (window.fontSizeY.coerceAtLeast(1).toFloat() / canvasHeight)).toSp()
+                }
+                val lineHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    (maxHeight * (
+                        (window.fontSizeY.coerceAtLeast(1) + window.pitchY.coerceAtLeast(0)).toFloat() /
+                            canvasHeight
+                        )).toSp()
+                }
+                val letterSpacing = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    (maxWidth * (window.pitchX.toFloat() / canvasWidth)).toSp()
+                }
+                val textStyle = androidx.compose.ui.text.TextStyle(
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
+                    letterSpacing = letterSpacing,
+                    fontWeight = if (window.bold) FontWeight.Bold else FontWeight.Normal,
+                    shadow = if (window.shadow) androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black,
+                        offset = androidx.compose.ui.geometry.Offset(2f, 2f),
+                        blurRadius = 1.5f
+                    ) else null
+                )
+
+                if (window.isWindow) {
+                    Box(
+                        Modifier
+                            .offset(
+                                x = maxWidth * (window.x.toFloat() / canvasWidth),
+                                y = maxHeight * (window.y.toFloat() / canvasHeight)
+                            )
+                            .size(
+                                width = maxWidth * (window.width.coerceAtLeast(1).toFloat() / canvasWidth),
+                                height = maxHeight * (window.height.coerceAtLeast(1).toFloat() / canvasHeight)
+                            )
+                            .background(parseWindowColor(window.color))
+                    )
+                }
+
+                Column(
                     modifier = Modifier
                         .offset(
-                            x = maxWidth * (window.x.toFloat() / screenWidth.coerceAtLeast(1)),
-                            y = maxHeight * (window.y.toFloat() / screenHeight.coerceAtLeast(1))
+                            x = maxWidth * (window.textX.toFloat() / canvasWidth),
+                            y = maxHeight * (window.textY.toFloat() / canvasHeight)
                         )
-                        .size(
-                            width = maxWidth * (window.width.toFloat() / screenWidth.coerceAtLeast(1)),
-                            height = maxHeight * (window.height.toFloat() / screenHeight.coerceAtLeast(1))
-                        )
-                        .clickable(
-                            interactionSource = textInteractionSource,
-                            indication = null,
-                            enabled = timedWaitMillis == null,
-                            onClick = onTap
-                        )
+                        .size(width = textWidth, height = textHeight),
+                    verticalArrangement = Arrangement.spacedBy(
+                        maxHeight * (window.pitchY.coerceAtLeast(0).toFloat() / canvasHeight)
+                    )
                 ) {
-                    Column(
-                        Modifier.fillMaxSize().padding(
-                            horizontal = (window.textX.coerceAtLeast(8) / 2).dp,
-                            vertical = (window.textY.coerceAtLeast(8) / 2).dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        scene.speaker?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, color = Color(0xFFF2B766), fontWeight = FontWeight.Bold)
-                        }
+                    scene.speaker?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = Color.White, style = textStyle)
+                    }
+                    if (scene.dialogue.isNotEmpty()) {
                         Text(
                             scene.dialogue,
-                            color = runCatching { Color(android.graphics.Color.parseColor(window.color)) }
-                                .getOrDefault(Color(0xFFF4F1EA)),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontSize = window.fontSizeY.coerceAtLeast(1).sp,
-                            lineHeight = (window.fontSizeY.coerceAtLeast(1) * 1.15f).sp
+                            color = Color.White,
+                            style = textStyle,
+                            maxLines = window.lines.coerceAtLeast(1),
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Clip
                         )
                     }
+                    scene.choices.forEachIndexed { index, choice ->
+                        val interaction = remember(index) { MutableInteractionSource() }
+                        val pressed = interaction.collectIsPressedAsState().value
+                        Text(
+                            choice.label,
+                            color = parseTextColor(
+                                if (pressed) scene.selectMouseOverColor else scene.selectMouseOffColor
+                            ),
+                            style = textStyle,
+                            modifier = Modifier.clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = { onChoice(index) }
+                            )
+                        )
+                    }
+                }
+
+                if (scene.clickIndicatorVisible) {
+                    Text(
+                        "▼",
+                        color = Color.White,
+                        style = textStyle,
+                        modifier = Modifier.offset(
+                            x = maxWidth * (
+                                (window.textX + textWidthPixels - window.fontSizeX).coerceAtLeast(0).toFloat() /
+                                    canvasWidth
+                                ),
+                            y = maxHeight * (
+                                (window.textY + textHeightPixels - window.fontSizeY).coerceAtLeast(0).toFloat() /
+                                    canvasHeight
+                                )
+                        )
+                    )
                 }
             }
         }
 
-        if (scene.menu.isNotEmpty()) {
+        if (scene.menu.isNotEmpty() && menuVisible) {
             Column(
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Button(onClick = onToggleMenu) {
-                    Text("МЕНЮ")
-                }
-                if (menuVisible) {
-                    scene.menu.forEach { item ->
-                        Surface(color = Color(0xE6222832), shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.clickable { onMenu(item.action) }) {
-                            Text(item.label, color = Color.White, modifier = Modifier.padding(10.dp))
-                        }
-                    }
+                scene.menu.forEach { item ->
+                    Text(
+                        item.label,
+                        color = Color.White,
+                        modifier = Modifier.clickable { onMenu(item.action) }.padding(8.dp)
+                    )
                 }
             }
         }
 
-        if (scene.choices.isNotEmpty()) {
-            Surface(
-                color = Color(0xF0181C23),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(24.dp)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Выберите вариант", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                    scene.choices.forEachIndexed { index, choice ->
-                        Button(onClick = { onChoice(index) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(choice.label)
-                        }
-                    }
-                }
-            }
-        }
 
-        if (isLoading) {
-            Surface(color = Color(0xDD101216), shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.align(Alignment.Center)) {
-                Text("Загрузка сценария…", color = Color.White, modifier = Modifier.padding(18.dp))
-            }
-        }
-
-        if (isEnded) {
-            Surface(color = Color(0xE6101216), shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.align(Alignment.Center)) {
-                Text("Конец сценария", color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp))
-            }
-        }
-
-        errorMessage?.let { message ->
-            Surface(color = Color(0xE62A1717), shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp)) {
-                Text(message, color = Color.White, modifier = Modifier.padding(12.dp))
-            }
-        }
         }
     }
 }
 
 private fun parseSceneColor(value: String): Int =
     runCatching { android.graphics.Color.parseColor(value) }.getOrDefault(android.graphics.Color.BLACK)
+
+private fun parseWindowColor(value: String): Color {
+    val parsed = runCatching { android.graphics.Color.parseColor(value) }.getOrNull()
+        ?: return Color.Transparent
+    return if (value.length == 7) Color(parsed).copy(alpha = 0.58f) else Color(parsed)
+}
+
+private fun parseTextColor(value: String): Color =
+    runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(Color.White)
 
 private fun Bitmap.recycleIfNeeded() {
     if (!isRecycled) recycle()

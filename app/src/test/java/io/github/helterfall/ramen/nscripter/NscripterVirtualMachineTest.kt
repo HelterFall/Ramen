@@ -379,7 +379,7 @@ class NscripterVirtualMachineTest {
         vm.acceptTap()
         val shown = vm.resume()
         assertTrue(shown is NscripterVmYield.Dialogue)
-        assertEquals("shown-window", (shown as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("hidden-windowshown-window", (shown as NscripterVmYield.Dialogue).scene.dialogue)
         assertTrue(vm.snapshot().textWindowVisible)
     }
 
@@ -388,7 +388,7 @@ class NscripterVirtualMachineTest {
         val program = NscripterScriptProgram.parse(
             """
             *start
-            A!sd!s50!w 700^\B
+            A!sd!s50!w 700^B
             next-line
             end
             """.trimIndent()
@@ -396,12 +396,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
         assertTrue(first is NscripterVmYield.Dialogue)
-        assertEquals("AB", (first as NscripterVmYield.Dialogue).scene.dialogue)
-
-        vm.acceptTap()
-        val second = vm.resume()
-        assertTrue(second is NscripterVmYield.Dialogue)
-        assertEquals("next-line", (second as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("AB\nnext-line", (first as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
     @Test
@@ -469,4 +464,114 @@ class NscripterVirtualMachineTest {
         assertTrue(NscripterScriptProgram.supportedCommands.all { it in recognized })
         assertTrue(program.instructions.none { it.command == "text" })
     }
+
+    @Test
+    fun mapsAllSeventeenSetwindowArgumentsToThe800By600Canvas() {
+        val program = NscripterScriptProgram.parse(
+            """
+            ;mode800
+            *start
+            setwindow 24, 340, 24, 4, 26, 28, 1, 2, 18, 1, 1, #181818, 1, 0, 315, 799, 599
+            positioned text
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val result = vm.resume()
+        assertTrue(result is NscripterVmYield.Dialogue)
+        val window = vm.snapshot().textWindow
+        assertEquals(24, window.textX)
+        assertEquals(340, window.textY)
+        assertEquals(24, window.columns)
+        assertEquals(4, window.lines)
+        assertEquals(26, window.fontSizeX)
+        assertEquals(28, window.fontSizeY)
+        assertEquals(1, window.pitchX)
+        assertEquals(2, window.pitchY)
+        assertEquals(18, window.speed)
+        assertTrue(window.bold)
+        assertTrue(window.shadow)
+        assertTrue(window.isWindow)
+        assertEquals(0, window.x)
+        assertEquals(315, window.y)
+        assertEquals(800, window.width)
+        assertEquals(285, window.height)
+    }
+
+    @Test
+    fun rendersAllSevenCselChoicesInsideTheExistingTextWindow() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            selectcolor #FFFF00, #D0D0D0
+            game
+            *start
+            О разделе игры
+            csel "О начальной концепции", *concept, "О разработке", *development, "О персонажах", *characters, "О музыке", *music, "О переводе", *translation, "Благодарности", *thanks, "Назад", *back
+            *concept
+            selected
+            end
+            *development
+            end
+            *characters
+            end
+            *music
+            end
+            *translation
+            end
+            *thanks
+            end
+            *back
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val intro = vm.resume()
+        assertTrue(intro is NscripterVmYield.Dialogue)
+        vm.acceptTap()
+        val selection = vm.resume()
+        assertTrue(selection is NscripterVmYield.ChoiceWait)
+        val scene = vm.snapshot()
+        assertEquals(7, scene.choices.size)
+        assertEquals("О разделе игры", scene.dialogue.trim())
+        assertEquals("#FFFF00", scene.selectMouseOverColor)
+        assertEquals("#D0D0D0", scene.selectMouseOffColor)
+        assertEquals("О начальной концепции", scene.choices.first().label)
+        assertEquals("Назад", scene.choices.last().label)
+    }
+
+    @Test
+    fun preservesAtSlashUnderscoreAndBackslashTextWaitSemantics() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            clickstr "!", 1
+            game
+            *start
+            Первый блок@
+            Благодарим вас_!/
+            "Narcissu" — продолжение текста\
+            Новая страница
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val paused = vm.resume()
+        assertTrue(paused is NscripterVmYield.Dialogue)
+        assertEquals("Первый блок\n", (paused as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(paused.scene.clickIndicatorVisible)
+
+        vm.acceptTap()
+        val page = vm.resume()
+        assertTrue(page is NscripterVmYield.Dialogue)
+        assertEquals("Первый блок\nБлагодарим вас!\"Narcissu\" — продолжение текста\n", (page as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(page.scene.clickIndicatorVisible)
+
+        vm.acceptTap()
+        val next = vm.resume()
+        assertTrue(next is NscripterVmYield.Dialogue)
+        assertEquals("Новая страница", (next as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+
 }

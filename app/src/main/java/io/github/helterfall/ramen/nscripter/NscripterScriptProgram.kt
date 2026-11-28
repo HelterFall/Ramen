@@ -27,7 +27,7 @@ data class NscripterScriptProgram(
             "savefileexist", "savenumber", "saveon", "savetime",
             "mov", "jumpb", "jumpf", "btndef", "erasetextwindow",
             "bgm", "mp3", "mp3loop", "click", "vsp", "textclear", "repaint",
-            "textshow", "texthide"
+            "textshow", "texthide", "clickstr", "selectcolor"
         )
 
         /**
@@ -128,7 +128,9 @@ data class NscripterScriptProgram(
                         instructions += NscripterInstruction("tilde", "", lineIndex + 1, speaker)
                         continue
                     }
-                    val forced = statement.startsWith("@")
+                    val forced = statement.startsWith("@") &&
+                        Regex("^@([A-Za-z_][A-Za-z0-9_]*)").find(statement)
+                            ?.groupValues?.get(1)?.lowercase()?.let { it in knownCommands } == true
                     if (forced) statement = statement.drop(1).trim()
                     val match = Regex("^([A-Za-z_][A-Za-z0-9_]*)(?:\\s+(.*))?$")
                         .matchEntire(statement)
@@ -152,7 +154,6 @@ data class NscripterScriptProgram(
                         instructions += NscripterInstruction(command, arguments, lineIndex + 1, speaker)
                     } else {
                         if (statement.startsWith(">")) statement = statement.drop(1)
-                        if (statement.endsWith("@")) statement = statement.dropLast(1)
                         if (statement.isNotBlank()) {
                             instructions += NscripterInstruction("text", statement, lineIndex + 1, speaker)
                         }
