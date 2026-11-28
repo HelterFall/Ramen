@@ -82,6 +82,7 @@ object Hsp3AxStaticScanner {
             token.extensionFlags and EXFLG_1 != 0 && token.extensionFlags and EXFLG_2 == 0 &&
                 token.type in setOf(
                     Hsp3BytecodeDecoder.TYPE_VAR,
+                    Hsp3BytecodeDecoder.TYPE_STRUCT,
                     Hsp3BytecodeDecoder.TYPE_INTCMD,
                     Hsp3BytecodeDecoder.TYPE_EXTCMD,
                     Hsp3BytecodeDecoder.TYPE_CMPCMD,

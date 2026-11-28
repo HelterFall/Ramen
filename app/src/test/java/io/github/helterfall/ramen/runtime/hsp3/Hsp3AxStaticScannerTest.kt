@@ -16,8 +16,8 @@ class Hsp3AxStaticScannerTest {
             ax.writeBytes(createAx())
             val report = Hsp3AxStaticScanner.scan(Hsp3BytecodeLoader().load(ax))
             val json = report.toJson()
-            assertEquals(5, report.opcodeCount)
-            assertEquals(4, report.unsupportedCommands.size)
+            assertEquals(6, report.opcodeCount)
+            assertEquals(5, report.unsupportedCommands.size)
             assertTrue(json.contains("\"format\": \"ramen-hsp3-scan-v1\""))
             assertTrue(json.contains("\"hspVersion\": 769"))
             assertTrue(json.contains("\"tokenType\": 15, \"id\": 16, \"count\": 1"))
@@ -25,6 +25,11 @@ class Hsp3AxStaticScannerTest {
             assertTrue(json.contains("\"tokenType\": 8, \"id\": 102, \"count\": 1"))
             assertTrue(json.contains("\"tokenType\": 15, \"id\": 119, \"count\": 1"))
             assertTrue(json.contains("\"tokenType\": 12, \"id\": 68, \"count\": 1"))
+            assertTrue(json.contains("\"tokenType\": 5, \"id\": 20, \"count\": 1"))
+            assertTrue(report.unsupportedCommands.any {
+                it.tokenType == Hsp3BytecodeDecoder.TYPE_STRUCT &&
+                    it.opcodeId == 0x14 && it.codeOffset == 20
+            })
             assertTrue(json.contains("\"unsupportedCommands\""))
             assertTrue(json.contains("\"codeOffset\": 4"))
             assertTrue(json.contains("\"codeOffset\": 8"))
@@ -41,7 +46,7 @@ class Hsp3AxStaticScannerTest {
         putU32(bytes, 8, 32)
         putU32(bytes, 12, bytes.size)
         putU32(bytes, 16, 0x60)
-        putU32(bytes, 20, 20)
+        putU32(bytes, 20, 24)
         // END, then unknown EXTCMD, INTCMD, MODCMD and PROGCMD heads.
         putU16(bytes, 0x60, 0x200F)
         putU16(bytes, 0x62, 0x10)
@@ -53,6 +58,9 @@ class Hsp3AxStaticScannerTest {
         putU16(bytes, 0x6E, 0x44)
         putU16(bytes, 0x70, 0x200F)
         putU16(bytes, 0x72, 0x77)
+        // TYPE_STRUCT + EXFLG_1 shares the TYPE_VAR command handler in OpenHSP.
+        putU16(bytes, 0x74, 0x2005)
+        putU16(bytes, 0x76, 0x14)
         return bytes
     }
 
