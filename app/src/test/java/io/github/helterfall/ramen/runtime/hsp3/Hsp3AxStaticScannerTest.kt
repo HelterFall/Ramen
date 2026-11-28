@@ -40,14 +40,14 @@ class Hsp3AxStaticScannerTest {
     }
 
     private fun createAx(): ByteArray {
-        val bytes = ByteArray(0x74)
+        val bytes = ByteArray(0x78)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes)
         putU32(bytes, 4, 0x301)
         putU32(bytes, 8, 32)
         putU32(bytes, 12, bytes.size)
         putU32(bytes, 16, 0x60)
         putU32(bytes, 20, 24)
-        // END, then unknown EXTCMD, INTCMD, MODCMD and PROGCMD heads.
+        // END, then unknown EXTCMD, INTCMD, MODCMD, PROGCMD and TYPE_STRUCT heads.
         putU16(bytes, 0x60, 0x200F)
         putU16(bytes, 0x62, 0x10)
         putU16(bytes, 0x64, 0x2009)
