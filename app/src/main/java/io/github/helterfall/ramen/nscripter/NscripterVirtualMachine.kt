@@ -911,7 +911,7 @@ class NscripterVirtualMachine(
     private fun resolveString(raw: String): String = interpolate(nscripterUnquote(raw))
 
     private fun stripInlineTextControls(raw: String): String =
-        raw.replace(Regex("(?i)!sd|!s\s*\d+|!w\s*\d+"), "")
+        raw.replace(Regex("(?i)!sd|!s\\s*\\d+|!w\\s*\\d+"), "")
             .replace("^", "")
 
     private fun interpolate(raw: String): String =
