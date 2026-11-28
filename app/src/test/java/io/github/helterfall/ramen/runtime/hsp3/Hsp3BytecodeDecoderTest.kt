@@ -551,6 +551,98 @@ class Hsp3BytecodeDecoderTest {
     }
 
     @Test
+    fun typeStructWithExflagOneIsCommandBoundaryAndIfTarget() {
+        val words = listOf(
+            0x200B, Hsp3BytecodeDecoder.CMP_CMD_IF,
+            2, // raw skip from the word immediately after this offset to TYPE_STRUCT
+            0x0004, 1, // condition
+            0x2005, 0x14, // TYPE_STRUCT + EXFLG_1: valid command boundary
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+        )
+        withProgram(createAx(words)) { program ->
+            val decoder = Hsp3BytecodeDecoder()
+            val instructions = decoder.decode(program)
+            val conditional = instructions[0] as Hsp3Instruction.JumpIfFalse
+            assertEquals(1, conditional.targetInstruction)
+            val structCommand = instructions[1] as Hsp3Instruction.Unsupported
+            assertEquals(Hsp3BytecodeDecoder.TYPE_STRUCT, structCommand.commandType)
+            assertEquals(0x14, structCommand.commandId)
+            assertTrue(structCommand.detail.contains("command boundary is preserved"))
+            assertEquals(Hsp3Instruction.End, instructions[2])
+            assertTrue(decoder.diagnostics.none { it.message.contains("not a command boundary") })
+        }
+    }
+
+    @Test
+    fun otGotoAndGosubTargetsResolveToTypeStructCommandBoundary() {
+        for (programCommand in listOf(
+            Hsp3BytecodeDecoder.PROGCMD_GOTO,
+            Hsp3BytecodeDecoder.PROGCMD_GOSUB
+        )) {
+            val words = listOf(
+                0x200F, programCommand,
+                0x0007, 0, // OT label 0
+                0x2005, 0x14, // TYPE_STRUCT + EXFLG_1
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+            )
+            // OT stores CS offsets in 16-bit words; TYPE_STRUCT starts at word 4.
+            withProgram(createAx(words, objectTempWordOffsets = listOf(4))) { program ->
+                val instructions = Hsp3BytecodeDecoder().decode(program)
+                when (programCommand) {
+                    Hsp3BytecodeDecoder.PROGCMD_GOTO ->
+                        assertEquals(1, (instructions[0] as Hsp3Instruction.Jump).targetInstruction)
+                    Hsp3BytecodeDecoder.PROGCMD_GOSUB ->
+                        assertEquals(1, (instructions[0] as Hsp3Instruction.Gosub).targetInstruction)
+                }
+                assertTrue(instructions[1] is Hsp3Instruction.Unsupported)
+                assertEquals(Hsp3Instruction.End, instructions[2])
+            }
+        }
+    }
+
+    @Test
+    fun ifBranchTargetInsideTokenIsRejectedAsNonBoundary() {
+        val words = listOf(
+            0x200B, Hsp3BytecodeDecoder.CMP_CMD_IF,
+            1, // points into the condition token, not at a command
+            0x0004, 1,
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+        )
+        withProgram(createAx(words)) { program ->
+            val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                Hsp3BytecodeDecoder().decode(program)
+            }
+            assertTrue(error.message!!.contains("not a command boundary"))
+        }
+    }
+
+    @Test
+    fun typeStructWithoutCommandFlagRemainsAnExpressionOperand() {
+        val words = listOf(
+            0x2009, Hsp3CommandIds.MES,
+            0x0005, 0x14, // TYPE_STRUCT without EXFLG_1: expression value, not a head
+            0x0004, 7,
+            0x0000, Hsp3BytecodeDecoder.CALCCODE_ADD,
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+        )
+        withProgram(createAx(words)) { program ->
+            val decoder = Hsp3BytecodeDecoder()
+            val instructions = decoder.decode(program)
+            assertEquals(2, instructions.size)
+            val mes = instructions[0] as Hsp3Instruction.NativeCommand
+            assertEquals(
+                Hsp3RuntimeValue.IntegerValue(7),
+                mes.arguments.single()!!.evaluate(
+                    variable = { Hsp3RuntimeValue.IntegerValue(0) },
+                    systemVariable = { Hsp3RuntimeValue.IntegerValue(0) }
+                )
+            )
+            assertEquals(Hsp3Instruction.End, instructions[1])
+            assertTrue(decoder.diagnostics.any { it.tokenType == Hsp3BytecodeDecoder.TYPE_STRUCT })
+        }
+    }
+
+    @Test
     fun parameterBoundaryCommandShapedTokenIsNotScannedAsACommandHead() {
         val words = listOf(
             0x2009, Hsp3CommandIds.MES,

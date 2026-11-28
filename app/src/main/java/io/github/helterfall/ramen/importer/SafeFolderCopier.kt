@@ -1,7 +1,5 @@
 package io.github.helterfall.ramen.importer
 
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -59,6 +57,7 @@ class SafeFolderCopier(
         var fileCount = 0
         var directoryCount = 0
         var totalBytes = 0L
+        val copyBuffer = ByteArray(COPY_BUFFER_SIZE_BYTES)
 
         fun copyNode(node: FolderEntryNode, parent: File, parentRelativePath: String, depth: Int) {
             entryCount += 1
@@ -94,12 +93,15 @@ class SafeFolderCopier(
                 throw IOException("The selected folder contains an unsafe path.")
             }
 
-            if (node.isDirectory) {
+            val isDirectory = node.isDirectory
+            if (isDirectory) {
                 if (!output.mkdirs() && !output.isDirectory) {
                     throw IOException("Could not create an imported folder.")
                 }
                 directoryCount += 1
 
+                // The SAF adapter materializes each child row from one provider query.
+                // Keep this as the only enumeration call for this directory.
                 val children = node.listChildren()
                 if (children.size > maxEntries - entryCount) {
                     throw IOException("The selected folder contains too many entries.")
@@ -110,16 +112,17 @@ class SafeFolderCopier(
                 return
             }
 
+            val declaredSizeBytes = node.declaredSizeBytes?.takeIf { it > 0L }
             var entryBytes = 0L
-            BufferedInputStream(node.openInputStream()).use { input ->
+            node.openInputStream().use { input ->
                 StorageGuardedOutputStream(
-                    delegate = BufferedOutputStream(FileOutputStream(output, false)),
+                    delegate = FileOutputStream(output, false),
                     guard = StorageSpaceGuard(canonicalRoot)
                 ).use { stream ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-
+                    // Large reads reduce ContentResolver/provider round-trips for
+                    // packages containing many medium and large game assets.
                     while (true) {
-                        val read = input.read(buffer)
+                        val read = input.read(copyBuffer)
                         if (read < 0) break
                         if (read == 0) continue
 
@@ -130,9 +133,12 @@ class SafeFolderCopier(
                         } catch (overflow: ArithmeticException) {
                             throw IOException("Imported folder size exceeds the supported counter range.", overflow)
                         }
-                        stream.write(buffer, 0, read)
+                        stream.write(copyBuffer, 0, read)
                     }
                 }
+            }
+            if (declaredSizeBytes != null && declaredSizeBytes != entryBytes) {
+                throw IOException("A selected file changed size or could not be read completely.")
             }
             fileCount += 1
         }
@@ -172,6 +178,7 @@ class SafeFolderCopier(
     }
 
     companion object {
+        private const val COPY_BUFFER_SIZE_BYTES = 128 * 1024
         private const val MAX_PATH_LENGTH = 4_096
         private const val MAX_SEGMENT_LENGTH = 255
         private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:")

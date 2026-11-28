@@ -19,8 +19,9 @@ private class Hsp3DecodeException(val token:Hsp3Token?,message:String,cause:Thro
  * OpenHSP CS expression reader and command-argument decoder.
  *
  * CS values are 16-bit-word tokens (or 32-bit payload tokens). EXFLG_1 marks
- * command heads; EXFLG_2 marks subsequent argument boundaries; EXFLG_0 is the
- * compiler's single-literal fast-path flag; EXFLG_3 selects a 32-bit value.
+ * command heads, including TYPE_STRUCT (OpenHSP routes it through cmdfunc_var);
+ * EXFLG_2 marks default-argument boundaries; EXFLG_0 is the single-literal
+ * fast-path flag; EXFLG_3 selects a 32-bit value.
  * All CALCCODE_* markers are binary in OpenHSP. Unary minus is lowered by the
  * compiler to "operand, -1, MUL"; EXFLG_2 is an argument boundary, while '?'
  * is the explicit omitted-argument marker.
@@ -58,22 +59,24 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             val command=tokens[index]
             val end=heads.getOrNull(ordinal+1) ?: tokens.size
             try {
-                val decoded = if (command.type == TYPE_VAR) {
-                    decodeAssignment(program, command, tokens, index + 1, end)
-                } else {
-                    val groups = if (
-                        command.type == TYPE_PROGCMD &&
-                        command.value.toInt() == PROGCMD_REPEAT &&
-                        tokens.getOrNull(index + 1)?.type == TYPE_LABEL
-                    ) {
-                        // OpenHSP CheckInternalProgCMD inserts the repeat exit OT label
-                        // as a raw token, without EXFLG_2, before user count arguments.
-                        listOf(listOf(tokens[index + 1])) +
-                            readArgumentGroups(tokens, index + 2, end)
-                    } else {
-                        readArgumentGroups(tokens, index + 1, end)
+                val decoded = when (command.type) {
+                    TYPE_VAR -> decodeAssignment(program, command, tokens, index + 1, end)
+                    TYPE_STRUCT -> decodeStructCommand(program, command)
+                    else -> {
+                        val groups = if (
+                            command.type == TYPE_PROGCMD &&
+                            command.value.toInt() == PROGCMD_REPEAT &&
+                            tokens.getOrNull(index + 1)?.type == TYPE_LABEL
+                        ) {
+                            // OpenHSP CheckInternalProgCMD inserts the repeat exit OT label
+                            // as a raw token, without EXFLG_2, before user count arguments.
+                            listOf(listOf(tokens[index + 1])) +
+                                readArgumentGroups(tokens, index + 2, end)
+                        } else {
+                            readArgumentGroups(tokens, index + 1, end)
+                        }
+                        decodeCommand(program, command, groups.map { decodeExpression(it, program) })
                     }
-                    decodeCommand(program, command, groups.map { decodeExpression(it, program) })
                 }
                 pending += decoded
                 if(isUnsupportedCommand(command)) diagnosticBuffer+=Hsp3DecodeDiagnostic(
@@ -93,6 +96,31 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         return pending.map { it.create(map,pending.size) }
     }
 
+    /**
+     * OpenHSP registers TYPE_STRUCT with the same command handler as TYPE_VAR.
+     * Its value addresses MINFO, not a normal variable slot, so retain a
+     * non-executable instruction while still registering its exact CS boundary.
+     */
+    private fun decodeStructCommand(program: Hsp3Program, command: Hsp3Token): PendingInstruction {
+        val moduleParameterCount = program.moduleInfoSegment.sizeBytes / STRUCTPRM_RECORD_BYTES
+        val moduleIndex = command.value
+        val detail = if (moduleIndex in 0 until moduleParameterCount.toLong()) {
+            "TYPE_STRUCT command references MINFO[$moduleIndex]; module-variable execution is not implemented, but its command boundary is preserved."
+        } else {
+            "TYPE_STRUCT command references MINFO index $moduleIndex outside the declared table; command boundary is preserved."
+        }
+        return PendingInstruction(command.codeOffset) { _, _ ->
+            Hsp3Instruction.Unsupported(
+                commandType = TYPE_STRUCT,
+                commandId = moduleIndex.toInt(),
+                codeOffset = command.codeOffset,
+                tokenType = TYPE_STRUCT,
+                tokenValue = moduleIndex,
+                detail = detail
+            )
+        }
+    }
+
     private fun isCommandHead(token: Hsp3Token): Boolean {
         if (token.extensionFlags and EXFLG_1 == 0 ||
             token.extensionFlags and EXFLG_2 != 0
@@ -100,7 +128,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         val id = token.value.toInt()
         return when (token.type) {
             TYPE_VAR -> true
-            TYPE_INTCMD, TYPE_EXTCMD, TYPE_CMPCMD, TYPE_PROGCMD,
+            TYPE_STRUCT, TYPE_INTCMD, TYPE_EXTCMD, TYPE_CMPCMD, TYPE_PROGCMD,
             TYPE_MODCMD, TYPE_DLLFUNC, TYPE_DLLCTRL, TYPE_USERDEF -> id in 0..0x0FFF
             else -> false
         }
@@ -252,21 +280,31 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         stack.addLast(Hsp3ExpressionNode.ExternalFunction(t.type, t.value.toInt(), args))
                         i = nextIndex - 1
                     }
-                    TYPE_STRUCT,TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_MODCMD,
-                    TYPE_PROGCMD,TYPE_USERDEF -> {
-                        if(t.type!=TYPE_STRUCT) {
-                            val next=tokens.getOrNull(i+1)
-                            if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
-                                // OpenHSP dispatches these through HSP3TYPEINFO.reffunc.
-                                // A callback may consume its own argument list; discard
-                                // the balanced region as one opaque return value here.
-                                i=skipParenthesized(tokens,i+1)-1
-                            }
+                    TYPE_STRUCT -> {
+                        val moduleParameterCount =
+                            program.moduleInfoSegment.sizeBytes / STRUCTPRM_RECORD_BYTES
+                        val index = t.value
+                        val detail = if (index in 0 until moduleParameterCount.toLong()) {
+                            "TYPE_STRUCT references MINFO[$index]; module value remains opaque in this runtime profile."
+                        } else {
+                            "TYPE_STRUCT references MINFO index $index outside the declared table; retained as an opaque value."
+                        }
+                        diagnosticBuffer += Hsp3DecodeDiagnostic(
+                            t.codeOffset, t.type, t.value, t.extensionFlags, detail
+                        )
+                        stack.addLast(Hsp3ExpressionNode.Opaque(t.type, t.value.toInt()))
+                    }
+                    TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_MODCMD,TYPE_PROGCMD,TYPE_USERDEF -> {
+                        val next=tokens.getOrNull(i+1)
+                        if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
+                            // OpenHSP dispatches these through HSP3TYPEINFO.reffunc.
+                            // A callback may consume its own argument list; discard
+                            // the balanced region as one opaque return value here.
+                            i=skipParenthesized(tokens,i+1)-1
                         }
                         diagnosticBuffer+=Hsp3DecodeDiagnostic(
                             t.codeOffset,t.type,t.value,t.extensionFlags,
-                            if(t.type==TYPE_STRUCT) "TYPE_STRUCT needs module metadata; retained as one opaque value."
-                            else "Token type ${t.type} has no runtime resolver; retained as one opaque value."
+                            "Token type ${t.type} has no runtime resolver; retained as one opaque value."
                         )
                         stack.addLast(Hsp3ExpressionNode.Opaque(t.type,t.value.toInt()))
                     }
@@ -744,6 +782,8 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val EXFLG_1 = 0x2000
         const val EXFLG_2 = 0x4000
         const val EXFLG_3 = 0x8000
+
+        private const val STRUCTPRM_RECORD_BYTES = 8
 
         const val CALCCODE_ADD = 0
         const val CALCCODE_SUB = 1

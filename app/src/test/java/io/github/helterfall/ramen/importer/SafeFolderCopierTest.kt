@@ -45,6 +45,63 @@ class SafeFolderCopierTest {
     }
 
     @Test
+    fun readsFolderFilesInLargeChunksAndChecksDeclaredSize() {
+        val payload = ByteArray(512 * 1024) { (it and 0xFF).toByte() }
+        val source = object : ByteArrayInputStream(payload) {
+            var largestRequestedRead = 0
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                largestRequestedRead = maxOf(largestRequestedRead, length)
+                return super.read(buffer, offset, length)
+            }
+        }
+        val file = object : FolderEntryNode {
+            override val name = "large.dat"
+            override val sourceId = "provider://large.dat"
+            override val isDirectory = false
+            override val declaredSizeBytes = payload.size.toLong()
+            override fun listChildren(): List<FolderEntryNode> = emptyList()
+            override fun openInputStream(): InputStream = source
+        }
+        val root = object : FolderEntryNode {
+            override val name = "root"
+            override val sourceId = "provider://root"
+            override val isDirectory = true
+            override val declaredSizeBytes: Long? = null
+            override fun listChildren(): List<FolderEntryNode> = listOf(file)
+            override fun openInputStream(): InputStream =
+                throw IOException("A directory cannot be opened as a file.")
+        }
+        val destination = Files.createTempDirectory("ramen-folder-buffer").toFile()
+
+        try {
+            val summary = SafeFolderCopier().copyContents(root, File(destination, "game"))
+            assertEquals(payload.size.toLong(), summary.totalBytes)
+            assertTrue(source.largestRequestedRead >= 64 * 1024)
+            assertTrue(File(destination, "game/large.dat").readBytes().contentEquals(payload))
+        } finally {
+            destination.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsChangedOrTruncatedFileAgainstProviderMetadata() {
+        val root = FakeNode(
+            name = "root",
+            directory = true,
+            children = listOf(FakeNode("truncated.bin", bytes = byteArrayOf(1, 2, 3), declaredSize = 4L))
+        )
+        val destination = Files.createTempDirectory("ramen-folder-size-mismatch").toFile()
+        try {
+            org.junit.Assert.assertThrows(IOException::class.java) {
+                SafeFolderCopier().copyContents(root, File(destination, "game"))
+            }
+        } finally {
+            destination.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsTraversalNames() {
         val root = FakeNode(
             name = "root",
@@ -110,7 +167,8 @@ class SafeFolderCopierTest {
         override val name: String?,
         private val directory: Boolean = false,
         private val bytes: ByteArray = byteArrayOf(),
-        private val children: List<FakeNode> = emptyList()
+        private val children: List<FakeNode> = emptyList(),
+        private val declaredSize: Long? = null
     ) : FolderEntryNode {
         override val sourceId: String
             get() = name ?: "unnamed"
@@ -119,7 +177,7 @@ class SafeFolderCopierTest {
             get() = directory
 
         override val declaredSizeBytes: Long?
-            get() = if (directory) null else bytes.size.toLong()
+            get() = if (directory) null else declaredSize ?: bytes.size.toLong()
 
         override fun listChildren(): List<FolderEntryNode> = children
 
