@@ -714,6 +714,113 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun setwindowMinusOneUsesSelectedDefaultTextSpeed() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            defaultspeed 50, 20, 0
+            game
+            *start
+            setwindow 0, 0, 20, 4, 12, 16, 0, 0, -1, 0, 0, #999999, 0, 0, 799, 599
+            AB@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.TimedWait)
+        assertEquals(20, (first as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("A", first.scene.dialogue)
+    }
+
+    @Test
+    fun backgroundCommandRunsItsDefinedDisplayEffect() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            effect 4, 13, 900
+            game
+            *start
+            bg "scene.jpg", 4
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val frame = vm.resume()
+        assertTrue(frame is NscripterVmYield.Frame)
+        assertEquals("scene.jpg", (frame as NscripterVmYield.Frame).scene.background)
+        assertEquals(13, frame.effectType)
+        assertEquals(900, frame.effectDurationMillis)
+    }
+
+    @Test
+    fun textGosubRunsAtScriptClickWaitsAndReturnsToCaller() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            textgosub *native_menu
+            game
+            *start
+            Hello@
+            textclear
+            after-menu
+            end
+            *native_menu
+            textclear
+            Native menu@
+            return
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val beforeMenu = vm.resume()
+        assertTrue(beforeMenu is NscripterVmYield.Dialogue)
+        assertEquals("Hello\\n", (beforeMenu as NscripterVmYield.Dialogue).scene.dialogue)
+
+        assertTrue(vm.acceptTap())
+        val menu = vm.resume()
+        assertTrue(menu is NscripterVmYield.Dialogue)
+        assertEquals("Native menu\\n", (menu as NscripterVmYield.Dialogue).scene.dialogue)
+
+        // A click inside textgosub handles its own wait instead of recursing.
+        assertTrue(vm.acceptTap())
+        val resumed = vm.resume()
+        assertTrue(resumed is NscripterVmYield.Dialogue)
+        assertEquals("after-menu", (resumed as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun compatibilityDirectivesAreAcceptedAndAudioDefaultsAreForwarded() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            spi "jpgplgin.dll|jpg"
+            versionstr "NarcissuRus 1.0"
+            cdfadeout 500
+            defmp3vol 65
+            defsevol 70
+            defvoicevol 80
+            globalon
+            kidokuskip
+            killmenu 0
+            mode_ext
+            mode_wave_demo
+            usewheel
+            game
+            *start
+            ready
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.Dialogue)
+        assertTrue(vm.snapshot().useWheel)
+        val volumeActions = vm.takeAudioActions()
+        assertEquals(listOf(65, 70, 80), volumeActions.map { it.volumePercent })
+        assertEquals(listOf(50, -1, 0), volumeActions.map { it.channel })
+    }
+
+    @Test
     fun printUsesConfiguredEffectTypeAndDuration() {
         val program = NscripterScriptProgram.parse(
             """
