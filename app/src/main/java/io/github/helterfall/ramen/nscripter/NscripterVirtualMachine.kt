@@ -35,7 +35,7 @@ data class NscripterTextWindow(
     val lines: Int = 16, val fontSizeX: Int = 26, val fontSizeY: Int = 26,
     val pitchX: Int = 0, val pitchY: Int = 2, val speed: Int = 0,
     val bold: Boolean = true, val shadow: Boolean = true,
-    val isWindow: Boolean = true, val color: String = "#999999",
+    val isWindow: Boolean = false, val color: String = "#999999",
     val backgroundImage: String? = null,
     val textAreaWidthPixels: Int? = null
 ) : Serializable
@@ -282,7 +282,10 @@ class NscripterVirtualMachine(
                     // Preserve the full logical canvas size and place it at the requested origin.
                     val right = if (hasColorBounds) value(args[boundsStart + 2]) else left + program.screenWidth - 1
                     val bottom = if (hasColorBounds) value(args[boundsStart + 3]) else top + program.screenHeight - 1
+                    // ONScripter's #rrggbb form is transparent and removes the
+                    // backdrop; the Narcissu extension flag does not override that.
                     val backdropVisible = when {
+                        colorOrImage.startsWith("#") -> false
                         narcissuExtendedWindow -> value(args[12]) != 0
                         else -> !colorOrImage.equals("transparent", true) &&
                             !colorOrImage.equals("none", true) &&
