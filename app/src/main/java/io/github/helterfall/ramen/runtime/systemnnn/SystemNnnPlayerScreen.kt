@@ -529,8 +529,8 @@ fun SystemNnnPlayerScreen(
             val dst = sprite.nativeRect
             if (dst != null && (
                 dst.width <= 0 || dst.height <= 0 ||
-                    SystemNnnVisualEffectMath.isNativeRectFullyOutsideViewport(
-                        dst, rendererReferenceWidth, rendererReferenceHeight
+                    SystemNnnVisualEffectMath.isNativeLayerRectDefinitelyOutsideViewport(
+                        sprite.nativeEffectId, dst, rendererReferenceWidth, rendererReferenceHeight
                     )
                 )
             ) {
