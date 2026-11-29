@@ -204,6 +204,20 @@ internal fun SystemNnnPlayerUiState.advanceOverrapForNativeDrawFrame(): SystemNn
     )
 }
 
+/** Native CBackExecClass::SetDrawMode leaves OVERAP mode and releases its snapshots. */
+internal fun SystemNnnPlayerUiState.exitOverrapForNativeDrawMode(): SystemNnnPlayerUiState {
+    if (overrapTransitionDurationFrames <= 0 &&
+        overrapFromBitmap == null && overrapToBitmap == null
+    ) return this
+    return copy(
+        overrapFromBitmap = null,
+        overrapToBitmap = null,
+        overrapTransitionDurationFrames = 0,
+        overrapFramesElapsed = 0,
+        overrapProgress = 1f
+    )
+}
+
 /**
  * Resource lookup contract used by scene commands. Scene resources may be
  * requested by GTB name, by an explicit GTB table index, or by block offset.
@@ -2303,6 +2317,12 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         // once because the native back-exec scheduler prints at least
                         // one frame before continuing.
                         val drawFrames = command.frameCount.coerceAtLeast(1).coerceAtMost(9_999)
+                        val startsPreparedOverrap = command.overrapParameters != null && overrapPrepared
+                        if (!startsPreparedOverrap) {
+                            // Native CBackExecClass::SetDrawMode switches m_backExecMode
+                            // to DRAW; stale OVERAP snapshots must not bleed into this scene.
+                            uiState = uiState.exitOverrapForNativeDrawMode()
+                        }
                         validateNativeBankIdentity(
                             pendingBackgroundBankNamespace,
                             pendingBackgroundBankSlot
@@ -2382,7 +2402,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
                             screenEffectParameters = pendingScreenEffectParameters,
                             screenEffectCommandOffset = pendingScreenEffectCommandOffset,
                             screenEffectLayerIndex = pendingScreenEffectLayerIndex,
-                            pendingDrawFrameCount = if (command.overrapParameters != null && overrapPrepared) {
+                            pendingDrawFrameCount = if (startsPreparedOverrap) {
                                 null
                             } else {
                                 drawFrames
@@ -2400,7 +2420,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
                             screenEffectId = pendingScreenEffectId,
                             screenEffectParameters = pendingScreenEffectParameters
                         )
-                        if (command.overrapParameters != null && overrapPrepared) {
+                        if (startsPreparedOverrap) {
                             requestScreenCapture(
                                 SystemNnnScreenCapturePurpose.OVERRAP_TARGET,
                                 command.overrapParameters
