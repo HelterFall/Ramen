@@ -651,7 +651,7 @@ class Hsp3VirtualMachineTest {
 
         val storage = MemoryFileStorage(
             mutableMapOf(
-                "input.txt" to "red\\ngreen\\nblue".toByteArray(Hsp3StringEncoding.WINDOWS_31J),
+                "input.txt" to "red\ngreen\nblue".toByteArray(Hsp3StringEncoding.WINDOWS_31J),
                 "saved.txt" to ByteArray(0)
             )
         )
@@ -688,7 +688,7 @@ class Hsp3VirtualMachineTest {
         assertEquals(1, snapshot.variables[7])
         assertEquals(Hsp3RuntimeValue.StringValue("blue"), snapshot.values[8])
         assertEquals(
-            "alpha\\nbeta",
+            "alpha\nbeta",
             String(storage.files.getValue("saved.txt"), Hsp3StringEncoding.WINDOWS_31J)
         )
     }
