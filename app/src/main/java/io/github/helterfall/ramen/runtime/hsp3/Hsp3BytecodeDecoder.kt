@@ -63,7 +63,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             try {
                 val decoded = when (command.type) {
                     TYPE_VAR -> decodeAssignment(program, command, tokens, index + 1, end)
-                    TYPE_STRUCT -> decodeStructCommand(program, command)
+                    TYPE_STRUCT -> decodeStructCommand(program, command, tokens, index + 1, end)
                     TYPE_INTCMD -> if (command.value.toInt() == INTCMD_ONCMD) {
                         decodeOnCmdCommand(program, command, tokens, index + 1, end)
                     } else {
@@ -113,7 +113,11 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             }
         }
         val map=pending.mapIndexed { i,item -> item.codeOffset to i }.toMap()
-        return pending.map { it.create(map,pending.size) }
+        return pending.map { item ->
+            item.create(map,pending.size).also { instruction ->
+                instruction.sourceCodeOffset = item.codeOffset
+            }
+        }
     }
 
     /**
@@ -121,22 +125,76 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
      * Its value addresses MINFO, not a normal variable slot, so retain a
      * non-executable instruction while still registering its exact CS boundary.
      */
-    private fun decodeStructCommand(program: Hsp3Program, command: Hsp3Token): PendingInstruction {
-        val moduleParameterCount = program.moduleInfoSegment.sizeBytes / STRUCTPRM_RECORD_BYTES
-        val moduleIndex = command.value
-        val detail = if (moduleIndex in 0 until moduleParameterCount.toLong()) {
-            "TYPE_STRUCT command references MINFO[$moduleIndex]; module-variable execution is not implemented, but its command boundary is preserved."
-        } else {
-            "TYPE_STRUCT command references MINFO index $moduleIndex outside the declared table; command boundary is preserved."
+    private fun decodeStructCommand(
+        program: Hsp3Program,
+        command: Hsp3Token,
+        tokens: List<Hsp3Token>,
+        startIndex: Int,
+        endIndex: Int
+    ): PendingInstruction {
+        val moduleIndex = checkedIndex(
+            command.value,
+            program.moduleInfoSegment.sizeBytes / STRUCTPRM_RECORD_BYTES.toLong(),
+            "module parameter"
+        )
+        val assignment = tokens.subList(startIndex, endIndex)
+        if (assignment.isEmpty()) {
+            throw IOException("TYPE_STRUCT MINFO[$moduleIndex] requires an assignment expression in command position.")
         }
+        val operator = assignment.firstOrNull()
+            ?.takeIf { it.type == TYPE_MARK }
+            ?.value?.toInt()
+            ?: throw IOException("TYPE_STRUCT MINFO[$moduleIndex] is missing its assignment operator.")
+        if (operator !in CALCCODE_ADD..CALCCODE_LR) {
+            throw IOException("Unsupported TYPE_STRUCT assignment operator $operator.")
+        }
+        val expressionTokens = assignment.drop(1).mapIndexed { index, token ->
+            if (index == 0) token.copy(extensionFlags = token.extensionFlags and EXFLG_2.inv())
+            else token
+        }
+        val groups = readArgumentGroups(expressionTokens, 0, expressionTokens.size)
+            .filter { it.isNotEmpty() }
+        val expression = groups.firstOrNull()?.let { decodeExpression(it, program) }
+            ?: throw IOException("TYPE_STRUCT MINFO[$moduleIndex] assignment is missing its value.")
         return PendingInstruction(command.codeOffset) { _, _ ->
-            Hsp3Instruction.Unsupported(
-                commandType = TYPE_STRUCT,
-                commandId = moduleIndex.toInt(),
-                codeOffset = command.codeOffset,
-                tokenType = TYPE_STRUCT,
-                tokenValue = moduleIndex,
-                detail = detail
+            Hsp3Instruction.ModuleFieldAssign(moduleIndex, operator, expression)
+        }
+    }
+
+    private fun decodeModuleCommand(
+        program: Hsp3Program,
+        command: Hsp3Token,
+        args: List<Hsp3Expression?>
+    ): PendingInstruction {
+        val functionIndex = checkedIndex(
+            command.value,
+            program.functionInfoSegment.sizeBytes / FUNCTIONDAT_RECORD_BYTES.toLong(),
+            "module function"
+        )
+        val function = program.externalLibraries.functionAt(functionIndex)
+            ?: throw IOException("TYPE_MODCMD references missing FINFO[$functionIndex].")
+        if (function.libraryIndex != STRUCTDAT_INDEX_FUNC) {
+            return PendingInstruction(command.codeOffset) { _, _ ->
+                Hsp3Instruction.Unsupported(
+                    TYPE_MODCMD, functionIndex, command.codeOffset, TYPE_MODCMD,
+                    command.value, "TYPE_MODCMD FINFO[$functionIndex] is not a deffunc command."
+                )
+            }
+        }
+        if (function.objectTempIndex < 0) {
+            return PendingInstruction(command.codeOffset) { _, _ ->
+                Hsp3Instruction.Unsupported(
+                    TYPE_MODCMD, functionIndex, command.codeOffset, TYPE_MODCMD,
+                    command.value, "TYPE_MODCMD FINFO[$functionIndex] has no valid OT entry."
+                )
+            }
+        }
+        val target = program.labelCodeOffset(function.objectTempIndex).toInt()
+        return PendingInstruction(command.codeOffset) { addressMap, count ->
+            Hsp3Instruction.ModuleCall(
+                functionIndex,
+                args,
+                resolveTarget(target, addressMap, count, program.codeSegment.sizeBytes)
             )
         }
     }
@@ -300,20 +358,32 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         i = nextIndex - 1
                     }
                     TYPE_STRUCT -> {
-                        val moduleParameterCount =
-                            program.moduleInfoSegment.sizeBytes / STRUCTPRM_RECORD_BYTES
-                        val index = t.value
-                        val detail = if (index in 0 until moduleParameterCount.toLong()) {
-                            "TYPE_STRUCT references MINFO[$index]; module value remains opaque in this runtime profile."
-                        } else {
-                            "TYPE_STRUCT references MINFO index $index outside the declared table; retained as an opaque value."
-                        }
-                        diagnosticBuffer += Hsp3DecodeDiagnostic(
-                            t.codeOffset, t.type, t.value, t.extensionFlags, detail
+                        val index = checkedIndex(
+                            t.value,
+                            program.moduleInfoSegment.sizeBytes / STRUCTPRM_RECORD_BYTES.toLong(),
+                            "module parameter"
                         )
-                        stack.addLast(Hsp3ExpressionNode.Opaque(t.type, t.value.toInt()))
+                        stack.addLast(Hsp3ExpressionNode.ModuleField(index))
                     }
-                    TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_MODCMD,TYPE_PROGCMD,TYPE_USERDEF -> {
+                    TYPE_MODCMD -> {
+                        val info = program.externalLibraries.functionAt(checkedIndex(
+                            t.value,
+                            program.functionInfoSegment.sizeBytes / FUNCTIONDAT_RECORD_BYTES.toLong(),
+                            "module function"
+                        )) ?: throw IOException("TYPE_MODCMD references missing FINFO[${t.value}].")
+                        if (info.libraryIndex != STRUCTDAT_INDEX_CFUNC || info.objectTempIndex < 0) {
+                            throw IOException("TYPE_MODCMD FINFO[${t.value}] is not a callable defcfunc entry.")
+                        }
+                        val (args, nextIndex) = readParenthesizedArguments(tokens, i + 1, program)
+                        val target = program.labelCodeOffset(info.objectTempIndex).toInt()
+                        stack.addLast(
+                            Hsp3ExpressionNode.ExternalFunction(
+                                TYPE_MODCMD, t.value.toInt(), args, target
+                            )
+                        )
+                        i = nextIndex - 1
+                    }
+                    TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_PROGCMD,TYPE_USERDEF -> {
                         val next=tokens.getOrNull(i+1)
                         if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
                             // OpenHSP dispatches these through HSP3TYPEINFO.reffunc.
@@ -506,7 +576,8 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                     }
                 }
             }
-            TYPE_DLLFUNC, TYPE_DLLCTRL, TYPE_MODCMD -> PendingInstruction(pc) { _, _ ->
+            TYPE_MODCMD -> decodeModuleCommand(program, command, args)
+            TYPE_DLLFUNC, TYPE_DLLCTRL -> PendingInstruction(pc) { _, _ ->
                 Hsp3Instruction.NativeCommand(command.type, commandId, args)
             }
             TYPE_PROGCMD -> decodeProgramCommand(program, command, args)
@@ -540,7 +611,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                     else Hsp3Instruction.Gosub(index)
                 }
             }
-            PROGCMD_RETURN -> PendingInstruction(pc) { _, _ -> Hsp3Instruction.Return }
+            PROGCMD_RETURN -> PendingInstruction(pc) { _, _ -> Hsp3Instruction.Return(args.firstOrNull()) }
             PROGCMD_BREAK -> {
                 val target = requiredLabelOffset(program, args.firstOrNull(), "break")
                 PendingInstruction(pc) { addressMap, count ->
@@ -579,6 +650,24 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         countExpression = countExpression
                     )
                 }
+            }
+            PROGCMD_NEWMOD -> {
+                val destination = requiredVariable(args.firstOrNull(), "newmod destination")
+                if (destination.indices.isNotEmpty()) {
+                    throw IOException("HSP newmod requires a plain destination variable.")
+                }
+                val tag = (args.getOrNull(1)?.root as? Hsp3ExpressionNode.ModuleField)
+                    ?: throw IOException("HSP newmod requires a TYPE_STRUCT module tag.")
+                PendingInstruction(pc) { _, _ ->
+                    Hsp3Instruction.ModuleCreate(destination.index, tag.parameterIndex, args.drop(2))
+                }
+            }
+            PROGCMD_DELMOD -> {
+                val destination = requiredVariable(args.firstOrNull(), "delmod destination")
+                if (destination.indices.isNotEmpty()) {
+                    throw IOException("HSP delmod requires a plain module variable.")
+                }
+                PendingInstruction(pc) { _, _ -> Hsp3Instruction.ModuleDelete(destination.index) }
             }
             PROGCMD_DIM, PROGCMD_SDIM -> {
                 val destination = requiredVariable(args.firstOrNull(), "dim destination")
@@ -901,6 +990,11 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val TYPE_DNUM = 3
         const val TYPE_INUM = 4
         const val TYPE_STRUCT = 5
+        private const val FUNCTIONDAT_RECORD_BYTES = 28
+        private const val STRUCTPRM_SUBID_STACK = -1
+        private const val STRUCTDAT_INDEX_FUNC = -1
+        private const val STRUCTDAT_INDEX_CFUNC = -2
+        private const val STRUCTDAT_INDEX_STRUCT = -3
         const val TYPE_XLABEL = 6
         const val TYPE_LABEL = 7
         const val TYPE_INTCMD = 8
@@ -972,6 +1066,8 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val PROGCMD_AWAIT = 0x08
         const val PROGCMD_END = 0x10
         const val PROGCMD_STOP = 0x11
+        const val PROGCMD_NEWMOD = 0x12
+        const val PROGCMD_DELMOD = 0x14
         const val PROGCMD_RANDOMIZE = 0x11
         const val PROGCMD_ON = 0x19
 
@@ -1042,11 +1138,13 @@ sealed class Hsp3ExpressionNode {
     ) : Hsp3ExpressionNode()
     data class SystemVariable(val index: Int, val external: Boolean = false) : Hsp3ExpressionNode()
     data class Opaque(val tokenType:Int,val tokenValue:Int) : Hsp3ExpressionNode()
+    data class ModuleField(val parameterIndex: Int) : Hsp3ExpressionNode()
     data class Function(val id: Int, val arguments: List<Hsp3Expression?>) : Hsp3ExpressionNode()
     data class ExternalFunction(
         val commandType: Int,
         val id: Int,
-        val arguments: List<Hsp3Expression?>
+        val arguments: List<Hsp3Expression?>,
+        val targetCodeOffsetBytes: Int? = null
     ) : Hsp3ExpressionNode()
     data class Binary(
         val operator: Int,
@@ -1098,9 +1196,14 @@ class Hsp3Expression internal constructor(
         externalSystemVariable: (Int) -> Hsp3RuntimeValue = systemVariable,
         externalFunction: (Int, Int, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue = { _, _, _ ->
             Hsp3RuntimeValue.IntegerValue(0)
-        }
+        },
+        moduleField: (Int) -> Hsp3RuntimeValue = {
+            throw IOException("HSP module field $it was evaluated without an active module frame.")
+        },
+        moduleFunction: ((Int, Int, List<Hsp3RuntimeValue?>, Int) -> Hsp3RuntimeValue)? = null
     ): Hsp3RuntimeValue = evaluateNode(
-        root, variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction
+        root, variable, systemVariable, function, arrayVariable, externalSystemVariable,
+        externalFunction, moduleField, moduleFunction
     )
 
     fun singleVariableReference(): Int? =
@@ -1124,7 +1227,9 @@ class Hsp3Expression internal constructor(
         function: (Int, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue,
         arrayVariable: (Int, List<Int>) -> Hsp3RuntimeValue,
         externalSystemVariable: (Int) -> Hsp3RuntimeValue,
-        externalFunction: (Int, Int, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue
+        externalFunction: (Int, Int, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue,
+        moduleField: (Int) -> Hsp3RuntimeValue,
+        moduleFunction: ((Int, Int, List<Hsp3RuntimeValue?>, Int) -> Hsp3RuntimeValue)?
     ): Hsp3RuntimeValue = when (node) {
         is Hsp3ExpressionNode.Literal -> node.value
         is Hsp3ExpressionNode.Variable -> {
@@ -1135,7 +1240,7 @@ class Hsp3Expression internal constructor(
                     node.index,
                     node.indices.map { indexExpression ->
                         indexExpression.evaluate(
-                            variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction
+                            variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction, moduleField, moduleFunction
                         ).asInt()
                     }
                 )
@@ -1145,6 +1250,7 @@ class Hsp3Expression internal constructor(
             externalSystemVariable(node.index)
         } else systemVariable(node.index)
         is Hsp3ExpressionNode.Opaque -> Hsp3RuntimeValue.IntegerValue(0)
+        is Hsp3ExpressionNode.ModuleField -> moduleField(node.parameterIndex)
         is Hsp3ExpressionNode.Function -> function(
             node.id,
             node.arguments.map { argument ->
@@ -1153,19 +1259,33 @@ class Hsp3Expression internal constructor(
                 )
             }
         )
-        is Hsp3ExpressionNode.ExternalFunction -> externalFunction(
-            node.commandType,
-            node.id,
-            node.arguments.map { argument ->
+        is Hsp3ExpressionNode.ExternalFunction -> {
+            val evaluatedArguments = node.arguments.map { argument ->
                 argument?.evaluate(
-                    variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction
+                    variable, systemVariable, function, arrayVariable, externalSystemVariable,
+                    externalFunction, moduleField, moduleFunction
                 )
             }
-        )
+            if (node.commandType == Hsp3BytecodeDecoder.TYPE_MODCMD &&
+                node.targetCodeOffsetBytes != null && moduleFunction != null
+            ) {
+                moduleFunction(
+                    node.commandType, node.id, evaluatedArguments, node.targetCodeOffsetBytes
+                )
+            } else {
+                externalFunction(node.commandType, node.id, evaluatedArguments)
+            }
+        }
         is Hsp3ExpressionNode.Binary -> applyBinary(
             node.operator,
-            evaluateNode(node.left, variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction),
-            evaluateNode(node.right, variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction)
+            evaluateNode(
+                node.left, variable, systemVariable, function, arrayVariable,
+                externalSystemVariable, externalFunction, moduleField, moduleFunction
+            ),
+            evaluateNode(
+                node.right, variable, systemVariable, function, arrayVariable,
+                externalSystemVariable, externalFunction, moduleField, moduleFunction
+            )
         )
     }
 
