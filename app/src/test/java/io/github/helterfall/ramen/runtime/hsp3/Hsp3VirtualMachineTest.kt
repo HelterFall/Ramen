@@ -1129,7 +1129,7 @@ class Hsp3VirtualMachineTest {
     @Test
     fun deepNestedGosubAndRepeatStacksDoNotHitArtificialDepthCaps() {
         val gosub = mutableListOf<Hsp3Instruction>()
-        val nesting = 64
+        val nesting = 300
         for (index in 0 until nesting) {
             gosub += Hsp3Instruction.Gosub(2 + index * 2)
             gosub += if (index == 0) Hsp3Instruction.End else Hsp3Instruction.Return()
