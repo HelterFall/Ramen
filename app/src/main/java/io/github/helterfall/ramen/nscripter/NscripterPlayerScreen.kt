@@ -57,6 +57,7 @@ fun NscripterPlayerScreen(
     errorMessage: String?,
     onTap: () -> Unit,
     onButton: (Int) -> Unit,
+    onWheel: (Int) -> Unit,
     onChoice: (Int) -> Unit,
     onMenu: (String) -> Unit,
     menuVisible: Boolean,
@@ -103,15 +104,23 @@ fun NscripterPlayerScreen(
                     }
                 }
                 .pointerInteropFilter { event ->
-                    val secondaryButton =
-                        event.buttonState and MotionEvent.BUTTON_SECONDARY != 0
-                    val rightClick = event.action == MotionEvent.ACTION_BUTTON_PRESS &&
-                        event.actionButton == MotionEvent.BUTTON_SECONDARY && secondaryButton
-                    if (canInvokeTextGosub && rightClick) {
-                        onInvokeTextGosub()
-                        true
+                    if (scene.useWheel && event.action == MotionEvent.ACTION_SCROLL) {
+                        val wheel = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                        if (wheel != 0f) {
+                            onWheel(if (wheel > 0f) -2 else -3)
+                            true
+                        } else false
                     } else {
-                        false
+                        val secondaryButton =
+                            event.buttonState and MotionEvent.BUTTON_SECONDARY != 0
+                        val rightClick = event.action == MotionEvent.ACTION_BUTTON_PRESS &&
+                            event.actionButton == MotionEvent.BUTTON_SECONDARY && secondaryButton
+                        if (canInvokeTextGosub && rightClick) {
+                            onInvokeTextGosub()
+                            true
+                        } else {
+                            false
+                        }
                     }
                 }
                 .clickable(
@@ -285,7 +294,7 @@ fun NscripterPlayerScreen(
                                     width = maxWidth * (window.width.coerceAtLeast(1).toFloat() / canvasWidth),
                                     height = maxHeight * (window.height.coerceAtLeast(1).toFloat() / canvasHeight)
                                 )
-                                .background(parseWindowColor(window.color))
+                                .background(parseTextWindowBackgroundColor(window.color))
                         )
                     }
                 }
@@ -382,6 +391,11 @@ private fun parseWindowColor(value: String): Color {
         ?: return Color.Transparent
     return if (value.length == 7) Color(parsed).copy(alpha = 0.58f) else Color(parsed)
 }
+
+// ONScripter treats a #RRGGBB text-window color as transparent: it removes
+// the backdrop surface instead of painting a translucent rectangle.
+private fun parseTextWindowBackgroundColor(value: String): Color =
+    if (value.startsWith("#")) Color.Transparent else parseWindowColor(value)
 
 private fun parseTextColor(value: String): Color =
     runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(Color.White)
