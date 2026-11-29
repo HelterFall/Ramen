@@ -581,9 +581,10 @@ class NscripterVirtualMachine(
                 if (textGosubDestination != null && textGosubCallStackDepth == null) {
                     enterTextGosub()
                 } else {
+                    val clearPage = waitState == WaitState.TAP || waitState == WaitState.PAGE
                     waitState = WaitState.NONE
                     scene = scene.copy(
-                        dialogue = if (waitState == WaitState.PAGE || waitState == WaitState.TAP) "" else scene.dialogue,
+                        dialogue = if (clearPage) "" else scene.dialogue,
                         clickIndicatorVisible = false,
                         clickIndicatorX = 0, clickIndicatorY = 0, isTyping = false
                     )
