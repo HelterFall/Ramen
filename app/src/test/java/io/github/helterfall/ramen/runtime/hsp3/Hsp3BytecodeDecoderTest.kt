@@ -273,7 +273,7 @@ class Hsp3BytecodeDecoderTest {
                 0x4007, 0,
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             ),
-            objectTempWordOffsets = listOf(4)
+            objectTempWordOffsets = listOf(8)
         )
         withProgram(gotoProgram) { program ->
             val branch = Hsp3BytecodeDecoder().decode(program).first() as Hsp3Instruction.OnBranch
@@ -610,7 +610,17 @@ class Hsp3BytecodeDecoderTest {
             0x1E, 0x20, 0x23, 0x29, 0x2A, 0x31, 0x34, 0x36
         )
         ids.forEach { id ->
-            withProgram(createNativeCommandProgram(id)) { program ->
+            val programBytes = if (id == Hsp3CommandIds.GETKEY) {
+                createAx(listOf(
+                    0x2009, id,
+                    0x0001, 0, // destination variable reference
+                    0x0004, 1, // key code
+                    0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+                ))
+            } else {
+                createNativeCommandProgram(id)
+            }
+            withProgram(programBytes) { program ->
                 val decoded = Hsp3BytecodeDecoder().decode(program).first()
                 if (id == Hsp3CommandIds.GETKEY) {
                     assertTrue("getkey should decode as a variable-reference instruction", decoded is Hsp3Instruction.GetKey)
@@ -683,7 +693,7 @@ class Hsp3BytecodeDecoderTest {
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             )
             // OT stores CS offsets in 16-bit words; TYPE_STRUCT starts at word 4.
-            withProgram(createAx(words, objectTempWordOffsets = listOf(8))) { program ->
+            withProgram(createAx(words, objectTempWordOffsets = listOf(4))) { program ->
                 val instructions = Hsp3BytecodeDecoder().decode(program)
                 when (programCommand) {
                     Hsp3BytecodeDecoder.PROGCMD_GOTO ->
