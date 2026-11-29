@@ -69,22 +69,24 @@ class NscripterStaticScannerTest {
         val root = Files.createTempDirectory("narcissu-compatibility-scan").toFile()
         try {
             File(root, "0.utf").writeText(
-                "*define\\n" +
-                    "spi \\"jpgplgin.dll|jpg\\"\\n" +
-                    "versionstr \\"NarcissuRus 1.0\\"\\n" +
-                    "cdfadeout 500\\n" +
-                    "defmp3vol 65\\n" +
-                    "defsevol 70\\n" +
-                    "defvoicevol 80\\n" +
-                    "globalon\\n" +
-                    "kidokuskip\\n" +
-                    "killmenu 0\\n" +
-                    "mode_ext\\n" +
-                    "mode_wave_demo\\n" +
-                    "usewheel\\n" +
-                    "game\\n" +
-                    "*start\\n" +
-                    "ready\\n"
+                """
+                *define
+                spi "jpgplgin.dll|jpg"
+                versionstr "NarcissuRus 1.0"
+                cdfadeout 500
+                defmp3vol 65
+                defsevol 70
+                defvoicevol 80
+                globalon
+                kidokuskip
+                killmenu 0
+                mode_ext
+                mode_wave_demo
+                usewheel
+                game
+                *start
+                ready
+                """.trimIndent()
             )
             val report = NscripterStaticScanner().scan(root)
             assertTrue(report.unsupportedDirectives.isEmpty())
