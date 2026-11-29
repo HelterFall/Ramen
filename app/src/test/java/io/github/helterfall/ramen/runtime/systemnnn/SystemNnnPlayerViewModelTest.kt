@@ -958,6 +958,45 @@ class SystemNnnPlayerViewModelTest {
     }
 
     @Test
+    fun clearAllImageLayersIsPublishedBeforePrepareOverrapCapture() {
+        val offsets = recordOffsets()
+        val decoder = FakeDecoder(
+            mapOf(
+                offsets[0] to SystemNnnDecodedCommand.SetImageLayerEffect(
+                    nextCommandOffset = offsets[1],
+                    layerIndex = 4,
+                    effectId = 17,
+                    parameters = listOf(30, 2, 4, 0, 0, 0)
+                ),
+                offsets[1] to SystemNnnDecodedCommand.Dialogue(
+                    nextCommandOffset = offsets[2],
+                    textEntryOffset = textOffset(0)
+                ),
+                offsets[2] to SystemNnnDecodedCommand.ClearAllImageLayers(
+                    nextCommandOffset = offsets[3]
+                ),
+                offsets[3] to SystemNnnDecodedCommand.NativeSystemFunction(
+                    nextCommandOffset = offsets[4],
+                    functionId = 0x0011,
+                    parameters = emptyList()
+                )
+            )
+        )
+        val viewModel = SystemNnnPlayerViewModel()
+
+        viewModel.start(testScript(), decoder, EmptyAssets)
+        assertTrue(viewModel.uiState.layerEffects.any { it.layerIndex == 4 })
+
+        viewModel.onScreenTap()
+        viewModel.onScreenTap()
+
+        assertEquals(SystemNnnScreenCapturePurpose.PREPARE_OVERRAP, viewModel.uiState.screenCapturePurpose)
+        assertTrue(viewModel.uiState.sprites.isEmpty())
+        assertTrue(viewModel.uiState.bufferedSprites.isEmpty())
+        assertTrue(viewModel.uiState.layerEffects.isEmpty())
+    }
+
+    @Test
     fun nativeSystemFunctionsUpdateRuntimeStateAndGatePlayerInput() {
         val offsets = recordOffsets(List(12) { 3 })
         val commandMap = linkedMapOf<Long, SystemNnnDecodedCommand>()
