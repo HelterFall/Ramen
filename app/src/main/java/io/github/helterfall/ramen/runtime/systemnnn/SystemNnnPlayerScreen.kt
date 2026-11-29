@@ -1511,8 +1511,8 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         SystemNnnVisualEffectMath.moveRect(frame, durationFrames, fromRect, nativeRect)
     } else nativeRect
     val stretchBaseRect = movedRect ?: SystemNnnNativeRect(
-        x = (safeReferenceWidth.roundToInt() - sprite.bitmap.width) / 2,
-        y = (safeReferenceHeight.roundToInt() - sprite.bitmap.height) / 2,
+        x = (referenceWidth.coerceAtLeast(1f).roundToInt() - sprite.bitmap.width) / 2,
+        y = (referenceHeight.coerceAtLeast(1f).roundToInt() - sprite.bitmap.height) / 2,
         width = sprite.bitmap.width,
         height = sprite.bitmap.height
     )
