@@ -177,13 +177,13 @@ class SystemNnnPlayerScreenCompositionTest {
                 val color = pixels[x, y]
                 brightest = maxOf(brightest, (color.red + color.green + color.blue) / 3f)
             }
-            val record = "after=\${prefix.last()} center=#%08X brightProbe=%.3f".format(
+            val record = "after=${prefix.last()} center=#%08X brightProbe=%.3f".format(
                 center.toArgb(), brightest
             )
             measured += record
             android.util.Log.i("SystemNnnStep131Probe", record)
             assertTrue(
-                "Step 131 bright ev0601a sample was lost at layer \${prefix.last()}: $measured",
+                "Step 131 bright ev0601a sample was lost at layer ${prefix.last()}: $measured",
                 brightest > 0.52f
             )
             if (index == 0) {
@@ -199,7 +199,7 @@ class SystemNnnPlayerScreenCompositionTest {
     fun step157FlashLayer13RemainsAboveTextWithDrawDrivenFadeIn() {
         composeRule.mainClock.autoAdvance = false
 
-        val textBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+        val textBitmap = Bitmap.createBitmap(800, 89, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.WHITE)
             setHasAlpha(true)
         }
@@ -208,7 +208,7 @@ class SystemNnnPlayerScreenCompositionTest {
                 resourceId = "taopmes01",
                 bitmap = textBitmap,
                 layerIndex = 12,
-                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeRect = SystemNnnNativeRect(1, 250, 800, 89),
                 nativeEffectId = 0
             )
         )
