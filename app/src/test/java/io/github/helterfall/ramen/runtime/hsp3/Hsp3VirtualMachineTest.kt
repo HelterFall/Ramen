@@ -726,12 +726,20 @@ class Hsp3VirtualMachineTest {
                     Hsp3BytecodeDecoder.INTCMD_NOTELOAD,
                     listOf(string("large.txt"))
                 ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_INTCMD,
+                    Hsp3BytecodeDecoder.INTCMD_NOTEADD,
+                    listOf(string("noteadd also grows the selected buffer"))
+                ),
                 Hsp3Instruction.End
             )
         )
 
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
-        assertEquals(Hsp3RuntimeValue.StringValue(contents), snapshot.values[4])
+        assertEquals(
+            Hsp3RuntimeValue.StringValue(contents + "\\nnoteadd also grows the selected buffer"),
+            snapshot.values[4]
+        )
     }
 
     @Test
