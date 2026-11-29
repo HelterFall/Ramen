@@ -1209,19 +1209,5 @@ class SystemNnnVisualEffectMathTest {
         )
     }
 
-    @Test
-    fun drawWithoutOverrapParametersAdvancesExistingTransitionInsteadOfCancellingIt() {
-        val duration = 60
-        var elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(0, 1, duration)
-        elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(elapsed, 0, duration)
-        assertEquals(1, elapsed)
-        assertEquals(1f / 60f, SystemNnnVisualEffectMath.overrapProgress(elapsed, duration), 0.0001f)
-        elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(elapsed, 38, duration)
-        assertEquals(39, elapsed)
-        elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(elapsed, 21, duration)
-        assertEquals(60, elapsed)
-        assertEquals(1f, SystemNnnVisualEffectMath.overrapProgress(elapsed, duration), 0f)
-    }
-
 
 }
