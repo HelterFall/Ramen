@@ -787,8 +787,8 @@ class Hsp3VirtualMachineTest {
             libraries = emptyList(),
             functions = listOf(
                 Hsp3ExternalFunctionInfo(
-                    index = 0, libraryIndex = -3, subId = 0, parameterIndex = 1,
-                    parameterCount = 1, nameIndex = 0, name = "counter",
+                    index = 0, libraryIndex = -3, subId = 0, parameterIndex = 0,
+                    parameterCount = 2, nameIndex = 0, name = "counter",
                     libraryName = "<HSP module>", stackBytes = 4, flags = 0
                 ),
                 Hsp3ExternalFunctionInfo(
@@ -841,8 +841,8 @@ class Hsp3VirtualMachineTest {
             libraries = emptyList(),
             functions = listOf(
                 Hsp3ExternalFunctionInfo(
-                    index = 0, libraryIndex = -3, subId = 0, parameterIndex = 1,
-                    parameterCount = 1, nameIndex = 0, name = "counter",
+                    index = 0, libraryIndex = -3, subId = 0, parameterIndex = 0,
+                    parameterCount = 2, nameIndex = 0, name = "counter",
                     libraryName = "<HSP module>", stackBytes = 4, flags = 0
                 ),
                 Hsp3ExternalFunctionInfo(
