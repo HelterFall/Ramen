@@ -991,6 +991,29 @@ class Hsp3VirtualMachine(
                 Hsp3CommandIds.CELPUT -> graphics.celput(
                     intArg(0, 1), intArg(1), doubleArg(2, 1.0), doubleArg(3, 1.0), doubleArg(4)
                 )
+                0x03 -> {
+                    val result = graphics.dialog(stringArg(0), intArg(1), stringArg(2))
+                    hspStat = result
+                    statValue = result
+                }
+                0x0E -> graphics.syscolor(intArg(0))
+                0x28 -> {
+                    val destination = requiredVariable(args.getOrNull(0), "mesbox destination")
+                    val value = readVariable(
+                        destination.index,
+                        destination.indices.map { evaluate(it).asInt() }
+                    ).asString()
+                    val position = graphics.currentPosition()
+                    graphics.mesbox(
+                        value,
+                        intArg(1, position.first),
+                        intArg(2, position.second),
+                        intArg(3, 1),
+                        intArg(4, -1)
+                    )
+                }
+                0x30 -> graphics.clrobj(intArg(0), intArg(1, -1))
+                0x33 -> graphics.objmode(intArg(0), intArg(1))
                 else -> throw IOException("Unsupported HSP graphics command ID ${command.commandId}.")
             }
             return
