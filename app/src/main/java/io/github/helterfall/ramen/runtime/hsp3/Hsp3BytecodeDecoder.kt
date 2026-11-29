@@ -213,14 +213,13 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
     }
 
     private fun isUnsupportedCommand(t:Hsp3Token):Boolean = when(t.type) {
-        TYPE_DLLFUNC, TYPE_DLLCTRL -> false
-        TYPE_MODCMD -> false
+        TYPE_DLLFUNC, TYPE_DLLCTRL, TYPE_MODCMD, TYPE_STRUCT -> false
         TYPE_EXTCMD -> t.value.toInt() !in SUPPORTED_EXT_COMMANDS
         TYPE_INTCMD -> t.value.toInt() !in SUPPORTED_INTCMD_COMMANDS
         TYPE_PROGCMD -> t.value.toInt() !in setOf(
             PROGCMD_GOTO,PROGCMD_GOSUB,PROGCMD_RETURN,PROGCMD_BREAK,PROGCMD_REPEAT,
             PROGCMD_LOOP,PROGCMD_CONTINUE,PROGCMD_DIM,PROGCMD_SDIM,PROGCMD_WAIT,
-            PROGCMD_AWAIT,PROGCMD_END,PROGCMD_STOP
+            PROGCMD_AWAIT,PROGCMD_END,PROGCMD_STOP,PROGCMD_NEWMOD,PROGCMD_DELMOD
         )
         else -> t.type!=TYPE_VAR && t.type!=TYPE_CMPCMD
     }
