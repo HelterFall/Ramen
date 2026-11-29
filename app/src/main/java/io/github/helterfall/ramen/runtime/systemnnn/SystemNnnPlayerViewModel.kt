@@ -205,9 +205,11 @@ internal fun SystemNnnPlayerUiState.advanceOverrapForNativeDrawFrame(): SystemNn
 }
 
 /** Native CBackExecClass::SetDrawMode leaves OVERAP mode and releases its snapshots. */
-internal fun SystemNnnPlayerUiState.exitOverrapForNativeDrawMode(): SystemNnnPlayerUiState {
-    if (overrapTransitionDurationFrames <= 0 &&
-        overrapFromBitmap == null && overrapToBitmap == null
+internal fun SystemNnnPlayerUiState.applyNativeDrawMode(
+    startsPreparedOverrap: Boolean
+): SystemNnnPlayerUiState {
+    if (startsPreparedOverrap || (overrapTransitionDurationFrames <= 0 &&
+        overrapFromBitmap == null && overrapToBitmap == null)
     ) return this
     return copy(
         overrapFromBitmap = null,
@@ -2318,11 +2320,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         // one frame before continuing.
                         val drawFrames = command.frameCount.coerceAtLeast(1).coerceAtMost(9_999)
                         val startsPreparedOverrap = command.overrapParameters != null && overrapPrepared
-                        if (!startsPreparedOverrap) {
-                            // Native CBackExecClass::SetDrawMode switches m_backExecMode
-                            // to DRAW; stale OVERAP snapshots must not bleed into this scene.
-                            uiState = uiState.exitOverrapForNativeDrawMode()
-                        }
+                        // Native CBackExecClass::SetDrawMode switches m_backExecMode
+                        // to DRAW; stale OVERAP snapshots must not bleed into this scene.
+                        uiState = uiState.applyNativeDrawMode(startsPreparedOverrap)
                         validateNativeBankIdentity(
                             pendingBackgroundBankNamespace,
                             pendingBackgroundBankSlot
