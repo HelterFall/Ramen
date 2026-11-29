@@ -291,7 +291,13 @@ internal object SystemNnnVisualEffectMath {
      * The output is screen-width by para[1] rows. Source X uses the native
      * 16.16 accumulator and source Y is sampled once per output row.
      */
-    fun cloudWarpPixels(
+        /**
+     * Native CEffectCloud only advances its scroll offsets after CountUp
+     * increments the effect counter. A zero CountMax never advances.
+     */
+    fun cloudShouldAdvance(countMax: Int): Boolean = countMax > 0
+
+fun cloudWarpPixels(
         frame: Long,
         parameters: List<Int>,
         sourcePixels: IntArray,
