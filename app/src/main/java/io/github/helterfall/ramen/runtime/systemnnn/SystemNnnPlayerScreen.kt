@@ -809,7 +809,7 @@ fun SystemNnnPlayerScreen(
                     val screenEffectLayerIndex =
                         inlineHaikeiYureLayerEffect?.layerIndex ?: state.screenEffectLayerIndex ?: 10
                     val layerPositionedScreenEffect = !inlineHaikeiYure &&
-                        state.screenEffectId in NATIVE_SCREEN_BUFFER_RENDER_EFFECTS
+                        state.screenEffectId?.let { it in NATIVE_SCREEN_BUFFER_RENDER_EFFECTS } == true
                     if (layerPositionedScreenEffect) {
                         // Native CAllEffect::Print executes screen-buffer effects
                         // in ascending layer order, after the bitmap at that layer.
@@ -893,7 +893,7 @@ fun SystemNnnPlayerScreen(
                         )
                     }
                 }
-                if (!inlineHaikeiYure && state.screenEffectId !in NATIVE_SCREEN_BUFFER_RENDER_EFFECTS) {
+                if (!inlineHaikeiYure && state.screenEffectId?.let { it in NATIVE_SCREEN_BUFFER_RENDER_EFFECTS } != true) {
                     state.screenEffectId?.let { effectId ->
                         SystemNnnScreenEffectOverlay(
                             effectId = effectId,
@@ -1541,7 +1541,9 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     // CEffectCloud::Print only advances m_x/m_y after CAllEffect::CountUp
     // has incremented count. With para[0] == countMax == 0, native count
     // never advances and CLOUD is a static perspective layer.
-    val cloudCanAdvance = isCloud && (parameters.firstOrNull() ?: 9_999) > 0
+    val cloudCanAdvance = isCloud && SystemNnnVisualEffectMath.cloudShouldAdvance(
+        parameters.firstOrNull() ?: 9_999
+    )
     LaunchedEffect(animationKey, nativeFrameMillis, cloudCanAdvance) {
         if (cloudCanAdvance) {
             while (true) {
