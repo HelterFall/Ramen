@@ -414,7 +414,18 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         val pc = command.codeOffset
         val commandId = command.value.toInt()
         return when (command.type) {
-            TYPE_EXTCMD -> if (commandId in SUPPORTED_EXT_COMMANDS) {
+            TYPE_EXTCMD -> if (commandId == Hsp3CommandIds.GETKEY) {
+                val destination = requiredVariable(args.getOrNull(0), "getkey destination")
+                val keyCode = args.getOrNull(1)
+                    ?: constantExpression(Hsp3RuntimeValue.IntegerValue(1))
+                PendingInstruction(pc) { _, _ ->
+                    Hsp3Instruction.GetKey(
+                        destinationVariable = destination.index,
+                        keyCode = keyCode,
+                        destinationIndices = destination.indices
+                    )
+                }
+            } else if (commandId in SUPPORTED_EXT_COMMANDS) {
                 PendingInstruction(pc) { _, _ ->
                     Hsp3Instruction.NativeCommand(TYPE_EXTCMD, commandId, args)
                 }
