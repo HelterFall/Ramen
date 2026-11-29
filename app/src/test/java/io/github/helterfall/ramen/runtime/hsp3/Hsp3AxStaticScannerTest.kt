@@ -17,7 +17,7 @@ class Hsp3AxStaticScannerTest {
             val report = Hsp3AxStaticScanner.scan(Hsp3BytecodeLoader().load(ax))
             val json = report.toJson()
             assertEquals(6, report.opcodeCount)
-            assertEquals(4, report.unsupportedCommands.size)
+            assertEquals(5, report.unsupportedCommands.size)
             assertTrue(json.contains("\"format\": \"ramen-hsp3-scan-v1\""))
             assertTrue(json.contains("\"hspVersion\": 769"))
             assertTrue(json.contains("\"tokenType\": 15, \"id\": 16, \"count\": 1"))
@@ -27,12 +27,17 @@ class Hsp3AxStaticScannerTest {
             assertTrue(json.contains("\"tokenType\": 12, \"id\": 68, \"count\": 1"))
             assertTrue(json.contains("\"tokenType\": 5, \"id\": 20, \"count\": 1"))
             assertTrue(report.unsupportedCommands.any {
+                it.tokenType == Hsp3BytecodeDecoder.TYPE_MODCMD &&
+                    it.opcodeId == 0x44 && it.codeOffset == 12
+            })
+            assertTrue(report.unsupportedCommands.any {
                 it.tokenType == Hsp3BytecodeDecoder.TYPE_STRUCT &&
                     it.opcodeId == 0x14 && it.codeOffset == 20
             })
             assertTrue(json.contains("\"unsupportedCommands\""))
             assertTrue(json.contains("\"codeOffset\": 4"))
             assertTrue(json.contains("\"codeOffset\": 8"))
+            assertTrue(json.contains("\"codeOffset\": 12"))
             assertTrue(json.contains("\"codeOffset\": 16"))
         } finally {
             directory.deleteRecursively()
