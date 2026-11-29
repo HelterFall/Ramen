@@ -802,7 +802,8 @@ fun SystemNnnPlayerScreen(
                                     referenceWidth = referenceWidth,
                                     referenceHeight = referenceHeight,
                                     frameTimeMillis = state.nativeRuntime.frameTimeMillis,
-                                    onBitmapDisposed = onBitmapDisposed
+                                    onBitmapDisposed = onBitmapDisposed,
+                                    drawDrivenEffectFrame = screenEffectFrame
                                 )
                             }
                         }
@@ -819,7 +820,8 @@ fun SystemNnnPlayerScreen(
                                 referenceWidth = referenceWidth,
                                 referenceHeight = referenceHeight,
                                 frameTimeMillis = state.nativeRuntime.frameTimeMillis,
-                                onBitmapDisposed = onBitmapDisposed
+                                onBitmapDisposed = onBitmapDisposed,
+                                drawDrivenEffectFrame = screenEffectFrame
                             )
                         }
                     } else {
@@ -1191,7 +1193,8 @@ private fun BoxScope.SystemNnnRenderNativeLayer(
     referenceWidth: Float,
     referenceHeight: Float,
     frameTimeMillis: Int,
-    onBitmapDisposed: (Bitmap) -> Unit
+    onBitmapDisposed: (Bitmap) -> Unit,
+    drawDrivenEffectFrame: Int? = null
 ) {
     val sprite = spritesByLayer[layerIndex]
     if (sprite != null && layerIndex !in hiddenPartnerLayers) {
@@ -1212,7 +1215,11 @@ private fun BoxScope.SystemNnnRenderNativeLayer(
     standaloneLayerEffects.filter { it.layerIndex == layerIndex }.forEach { effect ->
         key("layer-effect-" + effect.layerIndex + "-" + effect.effectId + "-" + (effect.commandOffset ?: 0L)) {
             when (effect.effectId) {
-                10, 11 -> SystemNnnStandaloneLayerFade(effect = effect, frameTimeMillis = frameTimeMillis)
+                10, 11 -> SystemNnnStandaloneLayerFade(
+                    effect = effect,
+                    frameTimeMillis = frameTimeMillis,
+                    drawDrivenFrame = drawDrivenEffectFrame
+                )
                 17 -> SystemNnnStandaloneLayerFlash(effect = effect, frameTimeMillis = frameTimeMillis)
                 29 -> SystemNnnStandaloneLayerSuna(
                     effect = effect,
@@ -2034,21 +2041,44 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
 @Composable
 private fun BoxScope.SystemNnnStandaloneLayerFade(
     effect: SystemNnnActiveLayerEffect,
-    frameTimeMillis: Int
+    frameTimeMillis: Int,
+    drawDrivenFrame: Int? = null
 ) {
     val parameters = effect.parameters
     val duration = SystemNnnVisualEffectMath.nativeEffectDurationFrames(
         effect.effectId, parameters
     )
     val animationKey = listOf(effect.layerIndex, effect.effectId, effect.commandOffset, parameters)
-    var frame by remember(animationKey) { mutableIntStateOf(0) }
-    LaunchedEffect(animationKey, frameTimeMillis) {
+    var wallClockFrame by remember(animationKey) { mutableIntStateOf(0) }
+    LaunchedEffect(animationKey, frameTimeMillis, drawDrivenFrame == null) {
+        if (drawDrivenFrame != null) return@LaunchedEffect
         for (currentFrame in 0..duration) {
-            frame = currentFrame
+            wallClockFrame = currentFrame
             if (currentFrame < duration) delay(frameTimeMillis.coerceAtLeast(1).toLong())
         }
     }
+    val frame = SystemNnnVisualEffectMath.layerEffectFrame(
+        drawDrivenFrame = drawDrivenFrame,
+        wallClockFrame = wallClockFrame,
+        durationFrames = duration
+    )
     val fade = checkNotNull(SystemNnnVisualEffectMath.screenFade(effect.effectId, frame, parameters))
+    LaunchedEffect(animationKey, frame, duration, drawDrivenFrame == null) {
+        SystemNnnDiagnosticLog.active?.recordTrace(
+            "layer_effect_animation_frame",
+            mapOf(
+                "layerIndex" to effect.layerIndex,
+                "effect_id" to effect.effectId,
+                "effectName" to SystemNnnVisualEffectMath.observedEffectName(effect.effectId),
+                "currentFrame" to frame,
+                "durationFrames" to duration,
+                "alpha" to fade.alpha,
+                "clock" to if (drawDrivenFrame == null) "wall_clock" else "draw_frame"
+            ),
+            summary = "layer=" + effect.layerIndex + " effect=" + effect.effectId +
+                " frame=" + frame + " alpha=" + fade.alpha
+        )
+    }
     Box(
         Modifier.fillMaxSize().background(
             Color(

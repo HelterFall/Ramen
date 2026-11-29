@@ -163,6 +163,33 @@ internal object SystemNnnVisualEffectMath {
         return SystemNnnVisualColor(red, green, blue)
     }
 
+    /** Select the native effect clock: Draw-driven when supplied, wall clock otherwise. */
+    fun layerEffectFrame(
+        drawDrivenFrame: Int?,
+        wallClockFrame: Int,
+        durationFrames: Int
+    ): Int = (drawDrivenFrame ?: wallClockFrame).coerceIn(0, durationFrames.coerceAtLeast(0))
+
+    /** CPU reference for one SRC_OVER pixel, including Canvas.drawImage alpha. */
+    fun sourceOverArgb(destination: Int, source: Int, drawAlpha: Float = 1f): Int {
+        val sourceAlpha = ((source ushr 24) and 0xFF) / 255f * drawAlpha.coerceIn(0f, 1f)
+        val destinationAlpha = ((destination ushr 24) and 0xFF) / 255f
+        val outputAlpha = sourceAlpha + destinationAlpha * (1f - sourceAlpha)
+        if (outputAlpha <= 0f) return 0
+
+        fun channel(shift: Int): Int {
+            val sourceChannel = (source ushr shift) and 0xFF
+            val destinationChannel = (destination ushr shift) and 0xFF
+            val premultiplied = sourceChannel * sourceAlpha +
+                destinationChannel * destinationAlpha * (1f - sourceAlpha)
+            return (premultiplied / outputAlpha).roundToInt().coerceIn(0, 255)
+        }
+
+        val alpha = (outputAlpha * 255f).roundToInt().coerceIn(0, 255)
+        return (alpha shl 24) or (channel(16) shl 16) or
+            (channel(8) shl 8) or channel(0)
+    }
+
     fun screenFade(effectId: Int, frame: Int, parameters: List<Int>): SystemNnnScreenFade? {
         if (effectId != 10 && effectId != 11) return null
         val duration = (parameters.firstOrNull() ?: 20).coerceIn(1, 9_999)
@@ -1097,6 +1124,29 @@ internal object SystemNnnVisualEffectMath {
             width = destinationWidth.toFloat(),
             height = destinationHeight.toFloat()
         )
+    }
+
+    /** Map a logical viewport pixel back to its full STRETCHBLT source pixel. */
+    fun stretchBltSourcePixelAtViewportPoint(
+        placement: SystemNnnStretchBltPlacement,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        viewportX: Int,
+        viewportY: Int
+    ): Pair<Int, Int>? {
+        if (bitmapWidth <= 0 || bitmapHeight <= 0 ||
+            placement.width <= 0f || placement.height <= 0f
+        ) return null
+        val relativeX = viewportX - placement.left
+        val relativeY = viewportY - placement.top
+        if (relativeX < 0f || relativeY < 0f ||
+            relativeX >= placement.width || relativeY >= placement.height
+        ) return null
+        val sourceX = (relativeX * bitmapWidth / placement.width).roundToInt()
+            .coerceIn(0, bitmapWidth - 1)
+        val sourceY = (relativeY * bitmapHeight / placement.height).roundToInt()
+            .coerceIn(0, bitmapHeight - 1)
+        return sourceX to sourceY
     }
 
     /** Native STRETCHBLT color add/subtract; disabled means an unmodified source. */

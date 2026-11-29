@@ -83,6 +83,121 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun film18DrawFrameSynchronizesLayerElevenFadeWithHaikeiYure() {
+        val parameters = listOf(60, 0, 0, 0, 0)
+        val fadeFrame = SystemNnnVisualEffectMath.layerEffectFrame(
+            drawDrivenFrame = 99,
+            wallClockFrame = 24,
+            durationFrames = 60
+        )
+
+        assertEquals(60, fadeFrame)
+        assertEquals(
+            0f,
+            checkNotNull(SystemNnnVisualEffectMath.screenFade(10, fadeFrame, parameters)).alpha,
+            0f
+        )
+        assertEquals(
+            0.6f,
+            checkNotNull(SystemNnnVisualEffectMath.screenFade(10, 24, parameters)).alpha,
+            0.001f
+        )
+    }
+
+    @Test
+    fun film18Ev0601aPixelSurvivesAllSevenLayersAndTranslucentTaoppt01() {
+        val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
+            screenWidth = 800f,
+            screenHeight = 600f,
+            destinationX = -50,
+            destinationY = 0,
+            bitmapWidth = 900,
+            bitmapHeight = 600,
+            scaleX = 1.01f,
+            scaleY = 1.01f,
+            pivot = SystemNnnVisualOffset(0f, 0f)
+        ))
+        assertEquals(-139f, placement.left, 0.001f)
+        assertEquals(-3f, placement.top, 0.001f)
+        assertEquals(909f, placement.width, 0.001f)
+        assertEquals(606f, placement.height, 0.001f)
+
+        // Source pixel (225,150) maps near logical (88,149), not at screen center.
+        assertEquals(
+            225 to 150,
+            SystemNnnVisualEffectMath.stretchBltSourcePixelAtViewportPoint(
+                placement, 900, 600, viewportX = 88, viewportY = 149
+            )
+        )
+
+        // Reference SRC_OVER pixel buffer for layers 0,1,6,7,8,9,10,11.
+        var pixel = SystemNnnVisualEffectMath.sourceOverArgb(0x00000000, 0xFF000000.toInt())
+        pixel = SystemNnnVisualEffectMath.sourceOverArgb(pixel, 0xFFF6F5F5.toInt())
+
+        // OLDFILM and KE are sparse; this logical pixel has no scratch or particle coverage.
+        val oldFilm = SystemNnnVisualEffectMath.oldFilmMarks(
+            frame = 99L,
+            parameters = listOf(20, 0, 0, 800, 600, 5, 1, 21, 19, 9, 200, 80, 30),
+            screenWidth = 800,
+            screenHeight = 600,
+            seed = 6 xor 0xB24
+        )
+        assertFalse(oldFilm.any {
+            88 >= it.x && 88 < it.x + it.width && 149 >= it.y && 149 < it.y + it.height
+        })
+        val particles = SystemNnnNativeEffectRenderer.keParticles(
+            bitmapWidth = 320,
+            bitmapHeight = 160,
+            frame = 97,
+            parameters = listOf(1, 32, 32, 16, 0, 10, 5, 1, 12, 81, 4, 120),
+            screenWidth = 800,
+            screenHeight = 600
+        )
+        assertFalse(particles.any { particle ->
+            val width = particle.sourceRect.width * particle.scale
+            val height = particle.sourceRect.height * particle.scale
+            kotlin.math.abs(88f - particle.x) <= width / 2f &&
+                kotlin.math.abs(149f - particle.y) <= height / 2f
+        })
+
+        // SUNA draws a grayscale-alpha texture tile with 30% Canvas draw opacity.
+        val sunaParameters = listOf(0, 1, 10, 30, 5, 60, 0, 0, 800, 600)
+        val sunaTiles = SystemNnnNativeEffectRenderer.sunaOverlayTiles(800, 600, 99, sunaParameters)
+        val sunaTile = checkNotNull(sunaTiles.firstOrNull {
+            88 >= it.destinationX && 88 < it.destinationX + it.destinationWidth &&
+                149 >= it.destinationY && 149 < it.destinationY + it.destinationHeight
+        })
+        val texture = SystemNnnNativeEffectRenderer.sunaNoiseTexture(6 xor 0xC14)
+        val textureX = sunaTile.sourceX +
+            ((88 - sunaTile.destinationX) * sunaTile.sourceWidth / sunaTile.destinationWidth)
+        val textureY = sunaTile.sourceY +
+            ((149 - sunaTile.destinationY) * sunaTile.sourceHeight / sunaTile.destinationHeight)
+        val sunaPixel = texture[textureY * 128 + textureX]
+        pixel = SystemNnnVisualEffectMath.sourceOverArgb(pixel, sunaPixel, 0.30f)
+
+        // TRANS(9) blends the yellow-brown layer at its native 56% opacity.
+        pixel = SystemNnnVisualEffectMath.sourceOverArgb(pixel, 0xFFB88A36.toInt(), 0.56f)
+
+        // HAIKEIYURE(10) moves, but does not replace, the accumulated pixel.
+        val fadeFrame = SystemNnnVisualEffectMath.layerEffectFrame(
+            drawDrivenFrame = 99,
+            wallClockFrame = 24,
+            durationFrames = 60
+        )
+        val fade = checkNotNull(SystemNnnVisualEffectMath.screenFade(
+            10, fadeFrame, listOf(60, 0, 0, 0, 0)
+        ))
+        pixel = SystemNnnVisualEffectMath.sourceOverArgb(
+            pixel, 0xFF000000.toInt(), fade.alpha
+        )
+
+        assertEquals(255, pixel ushr 24)
+        assertTrue(((pixel ushr 16) and 0xFF) > 100)
+        assertTrue(((pixel ushr 8) and 0xFF) > 100)
+        assertTrue((pixel and 0xFF) > 40)
+    }
+
+    @Test
     fun nativeEffectContinuationAndUnregisteredIdsDoNotReplaceThePreviousEffect() {
         for (effectId in listOf(-1, 4, 5, 6, 7)) {
             assertFalse(SystemNnnVisualEffectMath.shouldApplyNativeLayerEffectCommand(effectId))
