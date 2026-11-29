@@ -3,8 +3,11 @@ package io.github.helterfall.ramen.runtime.systemnnn
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -99,16 +102,28 @@ class SystemNnnPlayerScreenCompositionTest {
 
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                Box(Modifier.size(800.dp, 600.dp).testTag("scene")) {
-                    SystemNnnNativeLayerStack(
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val logicalAspectRatio = 800f / 600f
+                    val sceneWidth = if (maxWidth.value / maxHeight.value > logicalAspectRatio) {
+                        maxHeight * logicalAspectRatio
+                    } else {
+                        maxWidth
+                    }
+                    val sceneHeight = if (maxWidth.value / maxHeight.value > logicalAspectRatio) {
+                        maxHeight
+                    } else {
+                        maxWidth / logicalAspectRatio
+                    }
+                    Box(Modifier.size(sceneWidth, sceneHeight).align(Alignment.Center).testTag("scene")) {
+                        SystemNnnNativeLayerStack(
                         orderedLayers = listOf(0, 1, 6, 7, 8, 9, 10, 11, 12),
                         spritesByLayer = sprites,
                         hiddenPartnerLayers = emptySet(),
                         changePartners = emptyMap(),
                         standaloneLayerEffects = effects,
                         stepNumber = 131L,
-                        viewportWidth = 800.dp,
-                        viewportHeight = 600.dp,
+                        viewportWidth = sceneWidth,
+                        viewportHeight = sceneHeight,
                         referenceWidth = 800f,
                         referenceHeight = 600f,
                         frameTimeMillis = 60_000,
@@ -117,7 +132,8 @@ class SystemNnnPlayerScreenCompositionTest {
                         screenEffectLayerIndex = 10,
                         inlineHaikeiYureParameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0),
                         drawDrivenEffectFrame = 70
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -125,8 +141,12 @@ class SystemNnnPlayerScreenCompositionTest {
         composeRule.waitForIdle()
         val pixels = composeRule.onNodeWithTag("scene").captureToImage().toPixelMap()
         var visiblePixelCount = 0
-        for (y in 142..156) {
-            for (x in 116..132) {
+        val sampleLeft = (100f / 800f * pixels.width).toInt()
+        val sampleRight = (172f / 800f * pixels.width).toInt()
+        val sampleTop = (132f / 600f * pixels.height).toInt()
+        val sampleBottom = (168f / 600f * pixels.height).toInt()
+        for (y in sampleTop until sampleBottom) {
+            for (x in sampleLeft until sampleRight) {
                 val color = pixels[x, y]
                 if (color.red > 0.58f && color.green > 0.46f && color.blue > 0.25f) {
                     visiblePixelCount++
@@ -163,16 +183,28 @@ class SystemNnnPlayerScreenCompositionTest {
 
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                Box(Modifier.size(800.dp, 600.dp).testTag("flash-scene")) {
-                    SystemNnnNativeLayerStack(
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val logicalAspectRatio = 800f / 600f
+                    val sceneWidth = if (maxWidth.value / maxHeight.value > logicalAspectRatio) {
+                        maxHeight * logicalAspectRatio
+                    } else {
+                        maxWidth
+                    }
+                    val sceneHeight = if (maxWidth.value / maxHeight.value > logicalAspectRatio) {
+                        maxHeight
+                    } else {
+                        maxWidth / logicalAspectRatio
+                    }
+                    Box(Modifier.size(sceneWidth, sceneHeight).align(Alignment.Center).testTag("flash-scene")) {
+                        SystemNnnNativeLayerStack(
                         orderedLayers = listOf(12, 13),
                         spritesByLayer = sprites,
                         hiddenPartnerLayers = emptySet(),
                         changePartners = emptyMap(),
                         standaloneLayerEffects = effects,
                         stepNumber = 157L,
-                        viewportWidth = 800.dp,
-                        viewportHeight = 600.dp,
+                        viewportWidth = sceneWidth,
+                        viewportHeight = sceneHeight,
                         referenceWidth = 800f,
                         referenceHeight = 600f,
                         frameTimeMillis = 10,
@@ -180,13 +212,16 @@ class SystemNnnPlayerScreenCompositionTest {
                         inlineHaikeiYure = false,
                         screenEffectLayerIndex = 10,
                         inlineHaikeiYureParameters = emptyList()
-                    )
+                        )
+                    }
                 }
             }
         }
 
-        fun centerPixelRed(): Float =
-            composeRule.onNodeWithTag("flash-scene").captureToImage().toPixelMap()[400, 300].red
+        fun centerPixelRed(): Float {
+            val pixels = composeRule.onNodeWithTag("flash-scene").captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2].red
+        }
 
         composeRule.waitForIdle()
         assertTrue("First FLASH pulse should cover taopmes01", centerPixelRed() < 0.05f)
