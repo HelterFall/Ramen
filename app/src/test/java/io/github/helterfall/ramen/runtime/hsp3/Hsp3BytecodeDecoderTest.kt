@@ -273,7 +273,7 @@ class Hsp3BytecodeDecoderTest {
                 0x4007, 0,
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             ),
-            objectTempWordOffsets = listOf(4)
+            objectTempWordOffsets = listOf(8)
         )
         withProgram(gotoProgram) { program ->
             val branch = Hsp3BytecodeDecoder().decode(program).first() as Hsp3Instruction.OnBranch
@@ -289,7 +289,7 @@ class Hsp3BytecodeDecoderTest {
                 0x4007, 0,
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             ),
-            objectTempWordOffsets = listOf(4)
+            objectTempWordOffsets = listOf(8)
         )
         withProgram(gosubProgram) { program ->
             val branch = Hsp3BytecodeDecoder().decode(program).first() as Hsp3Instruction.OnBranch
@@ -642,7 +642,7 @@ class Hsp3BytecodeDecoderTest {
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             )
             // OT stores CS offsets in 16-bit words; TYPE_STRUCT starts at word 4.
-            withProgram(createAx(words, objectTempWordOffsets = listOf(4))) { program ->
+            withProgram(createAx(words, objectTempWordOffsets = listOf(8))) { program ->
                 val instructions = Hsp3BytecodeDecoder().decode(program)
                 when (programCommand) {
                     Hsp3BytecodeDecoder.PROGCMD_GOTO ->
