@@ -47,7 +47,9 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             diagnosticBuffer+=Hsp3DecodeDiagnostic(0,null,null,0,msg)
             return listOf(Hsp3Instruction.Unsupported(TYPE_PROGCMD,0,-1,-1,0L,msg))
         }
-        val heads = tokens.indices.filter { index -> isCommandHead(tokens[index]) }
+        val heads = tokens.indices.filter { index ->
+            !isOnBranchSubcommand(tokens, index) && isCommandHead(tokens[index])
+        }
         if(heads.isEmpty()) {
             val t=tokens.first()
             val msg="No HSP3 command heads were found in the Code Segment."
@@ -62,14 +64,26 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                 val decoded = when (command.type) {
                     TYPE_VAR -> decodeAssignment(program, command, tokens, index + 1, end)
                     TYPE_STRUCT -> decodeStructCommand(program, command)
+                    TYPE_PROGCMD -> if (command.value.toInt() == PROGCMD_ON) {
+                        decodeOnCommand(program, command, tokens, index + 1, end)
+                    } else {
+                        val groups = if (
+                            command.value.toInt() == PROGCMD_REPEAT &&
+                            tokens.getOrNull(index + 1)?.type == TYPE_LABEL
+                        ) {
+                            listOf(listOf(tokens[index + 1])) +
+                                readArgumentGroups(tokens, index + 2, end)
+                        } else {
+                            readArgumentGroups(tokens, index + 1, end)
+                        }
+                        decodeProgramCommand(program, command, groups.map { decodeExpression(it, program) })
+                    }
                     else -> {
                         val groups = if (
                             command.type == TYPE_PROGCMD &&
                             command.value.toInt() == PROGCMD_REPEAT &&
                             tokens.getOrNull(index + 1)?.type == TYPE_LABEL
                         ) {
-                            // OpenHSP CheckInternalProgCMD inserts the repeat exit OT label
-                            // as a raw token, without EXFLG_2, before user count arguments.
                             listOf(listOf(tokens[index + 1])) +
                                 readArgumentGroups(tokens, index + 2, end)
                         } else {
@@ -601,6 +615,65 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         }
     }
 
+    private fun isOnBranchSubcommand(tokens: List<Hsp3Token>, index: Int): Boolean {
+        val candidate = tokens[index]
+        if (candidate.type != TYPE_PROGCMD ||
+            candidate.value.toInt() !in PROGCMD_GOTO..PROGCMD_GOSUB
+        ) return false
+        val onIndex = tokens.subList(0, index).indexOfLast {
+            it.type == TYPE_PROGCMD && it.value.toInt() == PROGCMD_ON
+        }
+        if (onIndex < 0) return false
+        // ON's embedded goto/gosub selector is part of its operand stream,
+        // not a second top-level command. A genuine intervening command ends it.
+        return tokens.subList(onIndex + 1, index).none { token ->
+            token.extensionFlags and EXFLG_1 != 0 &&
+                token.type != TYPE_LABEL &&
+                !(token.type == TYPE_MARK && token.value == '('.code.toLong())
+        }
+    }
+
+    private fun decodeOnCommand(
+        program: Hsp3Program,
+        command: Hsp3Token,
+        tokens: List<Hsp3Token>,
+        startIndex: Int,
+        endIndex: Int
+    ): PendingInstruction {
+        val selectorIndex = (startIndex until endIndex).firstOrNull { index ->
+            val token = tokens[index]
+            token.type == TYPE_PROGCMD &&
+                token.value.toInt() in PROGCMD_GOTO..PROGCMD_GOSUB
+        } ?: throw IOException("HSP on command requires goto or gosub.")
+        if (selectorIndex == startIndex) {
+            throw IOException("HSP on command is missing its selector expression.")
+        }
+        val selector = decodeExpression(tokens.subList(startIndex, selectorIndex), program)
+            ?: throw IOException("HSP on command selector cannot be empty.")
+        val selectorToken = tokens[selectorIndex]
+        val labelTokens = tokens.subList(selectorIndex + 1, endIndex)
+            .filter { it.type == TYPE_LABEL }
+        if (labelTokens.isEmpty()) {
+            throw IOException("HSP on command requires at least one label target.")
+        }
+        val targets = labelTokens.map { token ->
+            val labelIndex = checkedIndex(
+                token.value, program.objectTempSegment.sizeBytes / 4L, "on label"
+            )
+            program.labelCodeOffset(labelIndex).toInt()
+        }
+        val gosub = selectorToken.value.toInt() == PROGCMD_GOSUB
+        return PendingInstruction(command.codeOffset) { addressMap, count ->
+            Hsp3Instruction.OnBranch(
+                selector = selector,
+                targets = targets.map { target ->
+                    resolveTarget(target, addressMap, count, program.codeSegment.sizeBytes)
+                },
+                gosub = gosub
+            )
+        }
+    }
+
     private fun decodeConditionalCommand(
         program: Hsp3Program,
         command: Hsp3Token,
@@ -829,6 +902,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val PROGCMD_END = 0x10
         const val PROGCMD_STOP = 0x11
         const val PROGCMD_RANDOMIZE = 0x11
+        const val PROGCMD_ON = 0x19
 
         private const val TOKEN_TYPE_MASK = 0x0FFF
         private const val OMITTED_ARGUMENT_MARK = 63
