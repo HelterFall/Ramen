@@ -772,76 +772,24 @@ fun SystemNnnPlayerScreen(
                         inlineHaikeiYureLayerEffect?.parameters ?: state.screenEffectParameters
                     val screenEffectLayerIndex =
                         inlineHaikeiYureLayerEffect?.layerIndex ?: state.screenEffectLayerIndex ?: 10
-                    if (inlineHaikeiYure) {
-                        val split = SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(
-                            renderLayers, screenEffectLayerIndex
-                        )
-                        val movement = SystemNnnVisualEffectMath.haikeiYureOffset(
-                            screenEffectFrame, inlineHaikeiYureParameters
-                        )
-                        // Native CEffectHaikeiYure::Print(layerType=1) calls MoveScreen()
-                        // at its layer index: move the accumulated framebuffer through this layer, then draw upper layers.
-                        Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                translationX = (viewportDpWidth.toPx() *
-                                    (movement.x / referenceWidth.coerceAtLeast(1f))).roundToInt().toFloat()
-                                translationY = (viewportDpHeight.toPx() *
-                                    (movement.y / referenceHeight.coerceAtLeast(1f))).roundToInt().toFloat()
-                            }
-                        ) {
-                            split.beforeScreenEffect.forEach { layerIndex ->
-                                SystemNnnRenderNativeLayer(
-                                    layerIndex = layerIndex,
-                                    spritesByLayer = spritesByLayer,
-                                    hiddenPartnerLayers = hiddenPartnerLayers,
-                                    changePartners = changePartners,
-                                    standaloneLayerEffects = standaloneLayerEffects,
-                                    stepNumber = state.sceneStepNumber,
-                                    viewportWidth = viewportDpWidth,
-                                    viewportHeight = viewportDpHeight,
-                                    referenceWidth = referenceWidth,
-                                    referenceHeight = referenceHeight,
-                                    frameTimeMillis = state.nativeRuntime.frameTimeMillis,
-                                    onBitmapDisposed = onBitmapDisposed,
-                                    drawDrivenEffectFrame = screenEffectFrame
-                                )
-                            }
-                        }
-                        split.afterScreenEffect.forEach { layerIndex ->
-                            SystemNnnRenderNativeLayer(
-                                layerIndex = layerIndex,
-                                spritesByLayer = spritesByLayer,
-                                hiddenPartnerLayers = hiddenPartnerLayers,
-                                changePartners = changePartners,
-                                standaloneLayerEffects = standaloneLayerEffects,
-                                stepNumber = state.sceneStepNumber,
-                                viewportWidth = viewportDpWidth,
-                                viewportHeight = viewportDpHeight,
-                                referenceWidth = referenceWidth,
-                                referenceHeight = referenceHeight,
-                                frameTimeMillis = state.nativeRuntime.frameTimeMillis,
-                                onBitmapDisposed = onBitmapDisposed,
-                                drawDrivenEffectFrame = screenEffectFrame
-                            )
-                        }
-                    } else {
-                        renderLayers.forEach { layerIndex ->
-                            SystemNnnRenderNativeLayer(
-                                layerIndex = layerIndex,
-                                spritesByLayer = spritesByLayer,
-                                hiddenPartnerLayers = hiddenPartnerLayers,
-                                changePartners = changePartners,
-                                standaloneLayerEffects = standaloneLayerEffects,
-                                stepNumber = state.sceneStepNumber,
-                                viewportWidth = viewportDpWidth,
-                                viewportHeight = viewportDpHeight,
-                                referenceWidth = referenceWidth,
-                                referenceHeight = referenceHeight,
-                                frameTimeMillis = state.nativeRuntime.frameTimeMillis,
-                                onBitmapDisposed = onBitmapDisposed
-                            )
-                        }
-                    }
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = renderLayers,
+                        spritesByLayer = spritesByLayer,
+                        hiddenPartnerLayers = hiddenPartnerLayers,
+                        changePartners = changePartners,
+                        standaloneLayerEffects = standaloneLayerEffects,
+                        stepNumber = state.sceneStepNumber,
+                        viewportWidth = viewportDpWidth,
+                        viewportHeight = viewportDpHeight,
+                        referenceWidth = referenceWidth,
+                        referenceHeight = referenceHeight,
+                        frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                        onBitmapDisposed = onBitmapDisposed,
+                        inlineHaikeiYure = inlineHaikeiYure,
+                        screenEffectLayerIndex = screenEffectLayerIndex,
+                        inlineHaikeiYureParameters = inlineHaikeiYureParameters,
+                        drawDrivenEffectFrame = if (inlineHaikeiYure) screenEffectFrame else null
+                    )
                 }
                 if (!inlineHaikeiYure) {
                     state.screenEffectId?.let { effectId ->
@@ -1235,6 +1183,101 @@ private fun BoxScope.SystemNnnRenderNativeLayer(
                     referenceHeight = referenceHeight
                 )
             }
+        }
+    }
+}
+
+/**
+ * The same native layer-stack compositor used by gameplay and instrumentation.
+ * Keeping the ordered Box children behind this boundary lets device tests inspect
+ * the actual Compose output instead of only the effect-math helpers.
+ */
+@Composable
+internal fun BoxScope.SystemNnnNativeLayerStack(
+    orderedLayers: List<Int>,
+    spritesByLayer: Map<Int, SystemNnnSpriteBitmap>,
+    hiddenPartnerLayers: Set<Int>,
+    changePartners: Map<Int, SystemNnnSpriteBitmap>,
+    standaloneLayerEffects: List<SystemNnnActiveLayerEffect>,
+    stepNumber: Long,
+    viewportWidth: androidx.compose.ui.unit.Dp,
+    viewportHeight: androidx.compose.ui.unit.Dp,
+    referenceWidth: Float,
+    referenceHeight: Float,
+    frameTimeMillis: Int,
+    onBitmapDisposed: (Bitmap) -> Unit,
+    inlineHaikeiYure: Boolean,
+    screenEffectLayerIndex: Int,
+    inlineHaikeiYureParameters: List<Int>,
+    drawDrivenEffectFrame: Int? = null
+) {
+    if (inlineHaikeiYure) {
+        val split = SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(
+            orderedLayers, screenEffectLayerIndex
+        )
+        val movement = SystemNnnVisualEffectMath.haikeiYureOffset(
+            drawDrivenEffectFrame ?: 0, inlineHaikeiYureParameters
+        )
+        // MoveScreen() translates the already accumulated framebuffer through layer N.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                translationX = (viewportWidth.toPx() *
+                    (movement.x / referenceWidth.coerceAtLeast(1f))).roundToInt().toFloat()
+                translationY = (viewportHeight.toPx() *
+                    (movement.y / referenceHeight.coerceAtLeast(1f))).roundToInt().toFloat()
+            }
+        ) {
+            split.beforeScreenEffect.forEach { layerIndex ->
+                SystemNnnRenderNativeLayer(
+                    layerIndex = layerIndex,
+                    spritesByLayer = spritesByLayer,
+                    hiddenPartnerLayers = hiddenPartnerLayers,
+                    changePartners = changePartners,
+                    standaloneLayerEffects = standaloneLayerEffects,
+                    stepNumber = stepNumber,
+                    viewportWidth = viewportWidth,
+                    viewportHeight = viewportHeight,
+                    referenceWidth = referenceWidth,
+                    referenceHeight = referenceHeight,
+                    frameTimeMillis = frameTimeMillis,
+                    onBitmapDisposed = onBitmapDisposed,
+                    drawDrivenEffectFrame = drawDrivenEffectFrame
+                )
+            }
+        }
+        split.afterScreenEffect.forEach { layerIndex ->
+            SystemNnnRenderNativeLayer(
+                layerIndex = layerIndex,
+                spritesByLayer = spritesByLayer,
+                hiddenPartnerLayers = hiddenPartnerLayers,
+                changePartners = changePartners,
+                standaloneLayerEffects = standaloneLayerEffects,
+                stepNumber = stepNumber,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+                referenceWidth = referenceWidth,
+                referenceHeight = referenceHeight,
+                frameTimeMillis = frameTimeMillis,
+                onBitmapDisposed = onBitmapDisposed,
+                drawDrivenEffectFrame = drawDrivenEffectFrame
+            )
+        }
+    } else {
+        orderedLayers.forEach { layerIndex ->
+            SystemNnnRenderNativeLayer(
+                layerIndex = layerIndex,
+                spritesByLayer = spritesByLayer,
+                hiddenPartnerLayers = hiddenPartnerLayers,
+                changePartners = changePartners,
+                standaloneLayerEffects = standaloneLayerEffects,
+                stepNumber = stepNumber,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+                referenceWidth = referenceWidth,
+                referenceHeight = referenceHeight,
+                frameTimeMillis = frameTimeMillis,
+                onBitmapDisposed = onBitmapDisposed
+            )
         }
     }
 }
@@ -2232,6 +2275,22 @@ private fun BoxScope.SystemNnnStandaloneLayerFlash(
         }
     }
     val flash = SystemNnnVisualEffectMath.flashState(frame, parameters)
+    LaunchedEffect(animationKey, frame) {
+        SystemNnnDiagnosticLog.active?.recordTrace(
+            "layer_effect_animation_frame",
+            mapOf(
+                "layerIndex" to effect.layerIndex,
+                "effect_id" to effect.effectId,
+                "effectName" to SystemNnnVisualEffectMath.observedEffectName(effect.effectId),
+                "currentFrame" to frame,
+                "durationFrames" to duration,
+                "drawsFill" to flash.drawsFill,
+                "clock" to "wall_clock"
+            ),
+            summary = "layer=" + effect.layerIndex + " FLASH frame=" + frame +
+                " drawsFill=" + flash.drawsFill
+        )
+    }
     if (flash.drawsFill) {
         Box(
             Modifier.fillMaxSize().background(

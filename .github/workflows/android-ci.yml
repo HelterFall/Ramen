@@ -40,3 +40,12 @@ jobs:
 
       - name: Run local unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Run Android Compose renderer tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
