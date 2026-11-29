@@ -289,7 +289,8 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
     @Test
-    fun gradationCaptureCollectorContinuesAcrossFrameChangesAndCapturesFreshPixels() {
+    fun gradationCaptureCollectorSurvivesAFrameChangeDuringAnInFlightCapture() {
+        composeRule.mainClock.autoAdvance = false
         val requestedFrame = mutableIntStateOf(0)
         val captured = mutableListOf<Pair<Int, Int>>()
         val captureFailures = mutableListOf<Throwable>()
@@ -303,7 +304,7 @@ class SystemNnnPlayerScreenCompositionTest {
                 ) { frame, bitmap, failure ->
                     failure?.let(captureFailures::add)
                     bitmap?.let {
-                        captured += frame to it.getPixel(0, 0)
+                        captured += (frame to it.getPixel(0, 0))
                         it.recycle()
                     }
                 }
@@ -318,21 +319,19 @@ class SystemNnnPlayerScreenCompositionTest {
             )
         }
 
-        composeRule.waitUntil(10_000L) { captured.any { it.first == 0 } }
+        // The capture helper suspends for two frame callbacks. Change the
+        // effect frame after the first callback, while that capture is in flight.
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.runOnIdle { requestedFrame.intValue = 1 }
-        composeRule.waitUntil(10_000L) { captured.any { it.first == 1 } }
+        repeat(8) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.waitForIdle()
 
-        val firstFrame = captured.first { it.first == 0 }.second
-        val secondFrame = captured.first { it.first == 1 }.second
+        assertTrue("The in-flight capture should complete without composition cancellation", captureFailures.isEmpty())
+        assertTrue("The initial request should be serviced", captured.any { it.first == 0 })
         assertTrue(
-            "The long-lived collector must capture the changed prefix after frame 0",
-            firstFrame == AndroidColor.RED
+            "The newer frame request must be captured after the in-flight request",
+            captured.any { it.first == 1 && it.second == AndroidColor.BLUE }
         )
-        assertTrue(
-            "A later effect frame must capture fresh viewport pixels, not reuse frame 0",
-            secondFrame == AndroidColor.BLUE
-        )
-        assertTrue("Prefix capture must not fail while the effect frame changes", captureFailures.isEmpty())
     }
 
     @Test
