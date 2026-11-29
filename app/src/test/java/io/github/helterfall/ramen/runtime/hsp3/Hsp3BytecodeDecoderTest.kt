@@ -273,7 +273,7 @@ class Hsp3BytecodeDecoderTest {
                 0x4007, 0,
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             ),
-            objectTempWordOffsets = listOf(8)
+            objectTempWordOffsets = listOf(4)
         )
         withProgram(gotoProgram) { program ->
             val branch = Hsp3BytecodeDecoder().decode(program).first() as Hsp3Instruction.OnBranch
@@ -612,8 +612,12 @@ class Hsp3BytecodeDecoderTest {
         ids.forEach { id ->
             withProgram(createNativeCommandProgram(id)) { program ->
                 val decoded = Hsp3BytecodeDecoder().decode(program).first()
-                assertTrue("EXTCMD 0x${id.toString(16)} should decode", decoded is Hsp3Instruction.NativeCommand)
-                assertEquals(id, (decoded as Hsp3Instruction.NativeCommand).commandId)
+                if (id == Hsp3CommandIds.GETKEY) {
+                    assertTrue("getkey should decode as a variable-reference instruction", decoded is Hsp3Instruction.GetKey)
+                } else {
+                    assertTrue("EXTCMD 0x${id.toString(16)} should decode", decoded is Hsp3Instruction.NativeCommand)
+                    assertEquals(id, (decoded as Hsp3Instruction.NativeCommand).commandId)
+                }
             }
         }
     }
@@ -632,10 +636,9 @@ class Hsp3BytecodeDecoderTest {
 
             assertEquals(3, instructions.size)
             assertTrue(instructions[0] is Hsp3Instruction.NativeCommand)
-            val moduleCommand = instructions[1] as Hsp3Instruction.Unsupported
-            assertEquals(12, moduleCommand.commandType)
+            val moduleCommand = instructions[1] as Hsp3Instruction.NativeCommand
+            assertEquals(Hsp3BytecodeDecoder.TYPE_MODCMD, moduleCommand.commandType)
             assertEquals(1, moduleCommand.commandId)
-            assertEquals(8, moduleCommand.codeOffset)
             assertTrue(
                 decoder.diagnostics.none {
                     it.message.contains("postfix expression leaves")
