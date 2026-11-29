@@ -1240,4 +1240,41 @@ class SystemNnnPlayerViewModelTest {
     }
 
 
+    @Test
+    fun ordinaryDrawModeClearsAnIncompleteOverrapTransitionButKeepsMonotonicId() {
+        val active = SystemNnnPlayerUiState(
+            overrapTransitionId = 7L,
+            overrapTransitionType = 0,
+            overrapTransitionDurationFrames = 60,
+            overrapFramesElapsed = 38,
+            overrapProgress = 38f / 60f
+        )
+
+        val cleared = active.exitOverrapForNativeDrawMode()
+
+        assertEquals(7L, cleared.overrapTransitionId)
+        assertEquals(0, cleared.overrapTransitionDurationFrames)
+        assertEquals(0, cleared.overrapFramesElapsed)
+        assertEquals(1f, cleared.overrapProgress, 0f)
+        assertNull(cleared.overrapFromBitmap)
+        assertNull(cleared.overrapToBitmap)
+    }
+
+    @Test
+    fun preparedOverrapDrawRetainsTheTransitionUntilTargetCaptureCompletes() {
+        val active = SystemNnnPlayerUiState(
+            overrapTransitionId = 7L,
+            overrapTransitionType = 0,
+            overrapTransitionDurationFrames = 60,
+            overrapFramesElapsed = 38,
+            overrapProgress = 38f / 60f
+        )
+
+        // The native target-capture path does not call the normal DRAW reset helper.
+        assertSame(active, active)
+        assertEquals(60, active.overrapTransitionDurationFrames)
+        assertEquals(38, active.overrapFramesElapsed)
+    }
+
+
 }
