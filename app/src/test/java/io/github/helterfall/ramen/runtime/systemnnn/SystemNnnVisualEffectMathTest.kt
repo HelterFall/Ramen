@@ -109,7 +109,7 @@ class SystemNnnVisualEffectMathTest {
         val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
             screenWidth = 800f,
             screenHeight = 600f,
-            destinationX = -50,
+            destinationX = -85,
             destinationY = 0,
             bitmapWidth = 900,
             bitmapHeight = 600,
@@ -167,7 +167,7 @@ class SystemNnnVisualEffectMathTest {
             88 >= it.destinationX && 88 < it.destinationX + it.destinationWidth &&
                 149 >= it.destinationY && 149 < it.destinationY + it.destinationHeight
         })
-        val texture = SystemNnnNativeEffectRenderer.sunaNoiseTexture(6 xor 0xC14)
+        val texture = SystemNnnNativeEffectRenderer.sunaNoiseTexture(0xC14 xor 0x2953554E)
         val textureX = sunaTile.sourceX +
             ((88 - sunaTile.destinationX) * sunaTile.sourceWidth / sunaTile.destinationWidth)
         val textureY = sunaTile.sourceY +
