@@ -124,7 +124,7 @@ class Hsp3VirtualMachineTest {
             Hsp3Instruction.Jump(8),
             Hsp3Instruction.End,
             Hsp3Instruction.AddInt(1, 7),
-            Hsp3Instruction.Return,
+            Hsp3Instruction.Return(),
             Hsp3Instruction.End
         )
 
@@ -807,7 +807,7 @@ class Hsp3VirtualMachineTest {
                 Hsp3Instruction.OnBranch(int(0), listOf(2), gosub = true),
                 Hsp3Instruction.End,
                 Hsp3Instruction.SetInt(3, 33),
-                Hsp3Instruction.Return,
+                Hsp3Instruction.Return(),
                 Hsp3Instruction.End
             )
         )
