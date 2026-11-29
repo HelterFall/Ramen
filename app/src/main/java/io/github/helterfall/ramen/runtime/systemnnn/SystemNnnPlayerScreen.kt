@@ -1510,6 +1510,12 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     val movedRect = if (fromRect != null && nativeRect != null) {
         SystemNnnVisualEffectMath.moveRect(frame, durationFrames, fromRect, nativeRect)
     } else nativeRect
+    val stretchBaseRect = movedRect ?: SystemNnnNativeRect(
+        x = (safeReferenceWidth.roundToInt() - sprite.bitmap.width) / 2,
+        y = (safeReferenceHeight.roundToInt() - sprite.bitmap.height) / 2,
+        width = sprite.bitmap.width,
+        height = sprite.bitmap.height
+    )
     val rectX = movedRect?.x ?: 0
     val rectY = movedRect?.y ?: 0
     val rectWidth = movedRect?.width ?: sprite.bitmap.width
@@ -1743,9 +1749,12 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                     ),
                     "stretchBltPlacement" to if (isStretchBlt) {
                         SystemNnnVisualEffectMath.stretchBltPlacement(
-                            referenceWidth.coerceAtLeast(1f), referenceHeight.coerceAtLeast(1f), rectX, rectY,
-                            sprite.bitmap.width, sprite.bitmap.height,
-                            stretchScaleX, stretchScaleY, stretchPivot
+                            baseRect = stretchBaseRect,
+                            bitmapWidth = sprite.bitmap.width,
+                            bitmapHeight = sprite.bitmap.height,
+                            scaleX = stretchScaleX,
+                            scaleY = stretchScaleY,
+                            pivot = stretchPivot
                         )?.let {
                             mapOf("left" to it.left, "top" to it.top, "w" to it.width, "h" to it.height)
                         }
@@ -2028,10 +2037,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                 // Canvas clip negative destination coordinates at the viewport.
                 Canvas(Modifier.fillMaxSize()) {
                     val placement = SystemNnnVisualEffectMath.stretchBltPlacement(
-                        screenWidth = safeReferenceWidth,
-                        screenHeight = safeReferenceHeight,
-                        destinationX = rectX,
-                        destinationY = rectY,
+                        baseRect = stretchBaseRect,
                         bitmapWidth = sprite.bitmap.width,
                         bitmapHeight = sprite.bitmap.height,
                         scaleX = stretchScaleX,
@@ -2140,8 +2146,8 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         }
     }
 
-    // FLASH (17) inherits the source-picture blit, then fills the entire screen
-    // during each on-pulse; after countMax native changes the command to FILL.
+    // FLASH (17) overlays only periodic on-pulses. Persistent FILL is a
+    // separate native layer effect (54), never an implicit FLASH terminal state.
     flashState?.takeIf { it.drawsFill }?.let { state ->
         Box(
             Modifier.fillMaxSize().background(
