@@ -1250,7 +1250,7 @@ class SystemNnnPlayerViewModelTest {
             overrapProgress = 38f / 60f
         )
 
-        val cleared = active.exitOverrapForNativeDrawMode()
+        val cleared = active.applyNativeDrawMode(startsPreparedOverrap = false)
 
         assertEquals(7L, cleared.overrapTransitionId)
         assertEquals(0, cleared.overrapTransitionDurationFrames)
@@ -1261,7 +1261,7 @@ class SystemNnnPlayerViewModelTest {
     }
 
     @Test
-    fun preparedOverrapDrawRetainsTheTransitionUntilTargetCaptureCompletes() {
+    fun preparedOverrapDrawPreservesItsExistingCaptureState() {
         val active = SystemNnnPlayerUiState(
             overrapTransitionId = 7L,
             overrapTransitionType = 0,
@@ -1270,10 +1270,12 @@ class SystemNnnPlayerViewModelTest {
             overrapProgress = 38f / 60f
         )
 
-        // The native target-capture path does not call the normal DRAW reset helper.
-        assertSame(active, active)
-        assertEquals(60, active.overrapTransitionDurationFrames)
-        assertEquals(38, active.overrapFramesElapsed)
+        val retained = active.applyNativeDrawMode(startsPreparedOverrap = true)
+
+        assertEquals(7L, retained.overrapTransitionId)
+        assertEquals(60, retained.overrapTransitionDurationFrames)
+        assertEquals(38, retained.overrapFramesElapsed)
+        assertEquals(38f / 60f, retained.overrapProgress, 0.0001f)
     }
 
 
