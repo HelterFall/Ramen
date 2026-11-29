@@ -958,7 +958,7 @@ class SystemNnnPlayerViewModelTest {
     }
 
     @Test
-    fun clearAllImageLayersIsPublishedBeforePrepareOverrapCapture() {
+    fun clearAllImageLayersSurvivesPrepareOverrapCaptureWithoutChangingCapturedFrame() {
         val offsets = recordOffsets()
         val decoder = FakeDecoder(
             mapOf(
@@ -979,6 +979,11 @@ class SystemNnnPlayerViewModelTest {
                     nextCommandOffset = offsets[4],
                     functionId = 0x0011,
                     parameters = emptyList()
+                ),
+                offsets[4] to SystemNnnDecodedCommand.Draw(
+                    nextCommandOffset = offsets[5],
+                    frameCount = 1,
+                    overrapParameters = null
                 )
             )
         )
@@ -991,6 +996,14 @@ class SystemNnnPlayerViewModelTest {
         viewModel.onScreenTap()
 
         assertEquals(SystemNnnScreenCapturePurpose.PREPARE_OVERRAP, viewModel.uiState.screenCapturePurpose)
+        val captureRequestId = viewModel.uiState.screenCaptureRequestId
+        // PREPARE must capture the old, already-rendered framebuffer.
+        assertTrue(viewModel.uiState.layerEffects.any { it.layerIndex == 4 })
+
+        // After the asynchronous capture resumes, pending CLEARALL must still
+        // be applied by the following DRAW, not lost on the interpreter return.
+        viewModel.onScreenCaptureReady(captureRequestId, null)
+
         assertTrue(viewModel.uiState.sprites.isEmpty())
         assertTrue(viewModel.uiState.bufferedSprites.isEmpty())
         assertTrue(viewModel.uiState.layerEffects.isEmpty())
