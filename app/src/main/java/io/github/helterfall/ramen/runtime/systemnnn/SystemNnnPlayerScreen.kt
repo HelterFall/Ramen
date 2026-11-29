@@ -1455,6 +1455,11 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     val turnRotation = if (isTurn) SystemNnnVisualEffectMath.turnRotationDegrees(frame, parameters) else 0f
     val turnScale = if (isTurn) SystemNnnVisualEffectMath.turnScale(frame, parameters) else 1f
     val layerAlpha = if (isTurn) SystemNnnVisualEffectMath.turnAlpha(frame, parameters) else alpha
+    val rawBitmapBlit = SystemNnnVisualEffectMath.shouldDrawPlainLayerBitmap(effectId, parameters)
+    val rawBitmapBlitDrawAlpha = SystemNnnVisualEffectMath.rawBitmapBlitDrawAlpha(effectId, frame, parameters)
+    // TRANS(8) is a raw bitmap blit with a native per-layer opacity. Draw that
+    // opacity on the actual image command instead of relying on a parent layer.
+    val isRawTransBitmapBlit = effectId == 8 && rawBitmapBlit && nativeRect != null
     val isColorAddSub = effectId == 99
     val colorAddSub = if (isColorAddSub) {
         SystemNnnVisualEffectMath.colorAddSubOffset(frame, parameters)
@@ -1565,6 +1570,12 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                             "sourcePixelSamples" to stretchSourcePixelSamples
                         )
                     } else null,
+                    "rawBitmapBlitDraw" to if (isRawTransBitmapBlit) {
+                        mapOf(
+                            "renderer" to "Canvas.drawImage",
+                            "drawAlpha" to rawBitmapBlitDrawAlpha
+                        )
+                    } else null,
                     "particleCount" to if (isKe) (parameters.getOrNull(3) ?: 1) else null,
                     "visibleParticleCount" to if (isKe) keParticleStamps.size else null,
                     "particleSourceRects" to if (isKe) keParticleStamps.map { particle ->
@@ -1657,7 +1668,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     val ctransColorFilter = ctransColor?.let { additiveColorFilter(it.red, it.green, it.blue) }
 
     Box(modifier = spriteModifier.graphicsLayer {
-        this.alpha = if (isStretchBlt) 1f else layerAlpha
+        this.alpha = if (isStretchBlt || isRawTransBitmapBlit) 1f else layerAlpha
         // Keep per-pixel DWQ alpha masks isolated before source-over composition.
         this.compositingStrategy = if (sprite.bitmap.hasAlpha() || layerAlpha < 1f) {
             CompositingStrategy.Offscreen
@@ -1856,6 +1867,15 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                         dstSize = destinationSize,
                         alpha = stretchAlpha,
                         colorFilter = stretchColorFilter
+                    )
+                }
+            }
+            isRawTransBitmapBlit -> {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawImage(
+                        image = sprite.bitmap.asImageBitmap(),
+                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        alpha = rawBitmapBlitDrawAlpha
                     )
                 }
             }

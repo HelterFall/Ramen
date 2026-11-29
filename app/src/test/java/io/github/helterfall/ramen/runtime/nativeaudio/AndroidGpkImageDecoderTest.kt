@@ -78,8 +78,6 @@ class AndroidGpkImageDecoderTest {
 
     @Test
     fun dwqJpegAlphaMaskReplacesOnlyTheAlphaChannel() {
-    @Test
-    fun dwqJpegAlphaMaskReplacesOnlyTheAlphaChannel() {
         val source = intArrayOf(0xFF112233.toInt(), 0xFFABCDEF.toInt(), 0xFF010203.toInt())
         val alpha = intArrayOf(0, 127, 255)
 

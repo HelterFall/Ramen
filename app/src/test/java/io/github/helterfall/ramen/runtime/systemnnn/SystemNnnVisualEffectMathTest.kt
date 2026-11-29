@@ -856,6 +856,26 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun film18Step131RawTransBitmapBlitPasses56PercentToCanvasDrawImageAboveEv0601a() {
+        val parameters = listOf(20, 56)
+        val rawBitmapBlit = SystemNnnVisualEffectMath.shouldDrawPlainLayerBitmap(8, parameters)
+
+        assertTrue(rawBitmapBlit)
+        assertEquals(
+            0.56f,
+            SystemNnnVisualEffectMath.rawBitmapBlitDrawAlpha(8, 0, parameters),
+            0.001f
+        )
+
+        val ordered = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = listOf(1, 7, 9, 12),
+            effectLayers = listOf(6 to 55, 8 to 29, 10 to 100)
+        )
+        assertEquals(listOf(1, 6, 7, 8, 9, 10, 12), ordered)
+        assertTrue(ordered.indexOf(1) < ordered.indexOf(9))
+    }
+
+    @Test
     fun haikeiYureScreenModeAdvancesOnDrawFramesAndProducesMovementForFilm18() {
         val parameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0)
 

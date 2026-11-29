@@ -550,6 +550,14 @@ internal object SystemNnnVisualEffectMath {
         else -> 1f
     }
 
+    /** Alpha passed directly to Canvas.drawImage for a raw native bitmap blit. */
+    fun rawBitmapBlitDrawAlpha(effectId: Int?, frame: Int, parameters: List<Int>): Float =
+        if (shouldDrawPlainLayerBitmap(effectId, parameters)) {
+            layerOpacity(effectId, frame, parameters)
+        } else {
+            1f
+        }
+
     fun scrollUsesLoopFrame(parameters: List<Int>): Boolean =
         (parameters.getOrNull(3) ?: 0) != 0
 
