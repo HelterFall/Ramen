@@ -10,10 +10,16 @@ class NscripterAudioPlayer(
 ) : Closeable {
     private val appContext = context.applicationContext
     private val channels = HashMap<Int, MediaPlayer>()
+    private var bgmVolume = 1f
+    private var seVolume = 1f
+    private var voiceVolume = 1f
 
     fun apply(actions: List<NscripterAudioAction>) {
         actions.forEach { action ->
-            if (action.stop) {
+            val volumePercent = action.volumePercent
+            if (volumePercent != null) {
+                setVolume(action.channel, volumePercent)
+            } else if (action.stop) {
                 if (action.channel < 0) stopAll() else stop(action.channel)
             } else {
                 val file = action.fileName ?: return@forEach
@@ -22,10 +28,34 @@ class NscripterAudioPlayer(
         }
     }
 
+    private fun setVolume(channel: Int, percent: Int) {
+        val level = percent.coerceIn(0, 100) / 100f
+        when (channel) {
+            NSCRIPTER_BGM_CHANNEL -> bgmVolume = level
+            0 -> voiceVolume = level
+            -1 -> seVolume = level
+        }
+        channels.forEach { (existingChannel, player) ->
+            val applies = when (channel) {
+                -1 -> existingChannel != NSCRIPTER_BGM_CHANNEL && existingChannel != 0
+                else -> existingChannel == channel
+            }
+            if (applies) runCatching { player.setVolume(level, level) }
+        }
+    }
+
+    private fun volumeFor(channel: Int): Float = when (channel) {
+        NSCRIPTER_BGM_CHANNEL -> bgmVolume
+        0 -> voiceVolume
+        else -> seVolume
+    }
+
     private fun play(channel: Int, name: String, loop: Boolean) {
         stop(channel)
         val file = resources.materializeAudio(name) ?: return
         val player = MediaPlayer()
+        val volume = volumeFor(channel)
+        player.setVolume(volume, volume)
         channels[channel] = player
         player.setOnPreparedListener {
             it.isLooping = loop
@@ -60,4 +90,8 @@ class NscripterAudioPlayer(
 
     private fun stopAll() = channels.keys.toList().forEach(::stop)
     override fun close() = stopAll()
+
+    private companion object {
+        const val NSCRIPTER_BGM_CHANNEL = 50
+    }
 }
