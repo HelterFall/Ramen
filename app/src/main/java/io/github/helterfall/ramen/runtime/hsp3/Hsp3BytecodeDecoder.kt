@@ -64,6 +64,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                 val decoded = when (command.type) {
                     TYPE_VAR -> decodeAssignment(program, command, tokens, index + 1, end)
                     TYPE_STRUCT -> decodeStructCommand(program, command)
+                    TYPE_INTCMD -> if (command.value.toInt() == INTCMD_ONCMD) {
+                        decodeOnCmdCommand(program, command, tokens, index + 1, end)
+                    } else {
+                        val groups = readArgumentGroups(tokens, index + 1, end)
+                        decodeCommand(program, command, groups.map { decodeExpression(it, program) })
+                    }
                     TYPE_PROGCMD -> if (command.value.toInt() == PROGCMD_ON) {
                         decodeOnCommand(program, command, tokens, index + 1, end)
                     } else {
@@ -641,6 +647,60 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             token.extensionFlags and EXFLG_1 != 0 &&
                 token.type != TYPE_LABEL &&
                 !(token.type == TYPE_MARK && token.value == '('.code.toLong())
+        }
+    }
+
+    /**
+     * OpenHSP's oncmd grammar is special: [goto|gosub] [label] [message id].
+     * The selector token is TYPE_PROGCMD (not an expression), and the label
+     * is consumed separately by code_getlb2(). Treating both as postfix
+     * operands leaves an invalid two-value expression stack.
+     */
+    private fun decodeOnCmdCommand(
+        program: Hsp3Program,
+        command: Hsp3Token,
+        tokens: List<Hsp3Token>,
+        startIndex: Int,
+        endIndex: Int
+    ): PendingInstruction {
+        val operands = tokens.subList(startIndex, endIndex)
+        val modeToken = operands.firstOrNull()?.takeIf {
+            it.type == TYPE_PROGCMD &&
+                it.value.toInt() in PROGCMD_GOTO..PROGCMD_GOSUB
+        }
+        val labelPosition = operands.indexOfFirst { it.type == TYPE_LABEL }
+        if (labelPosition < 0) {
+            // Keep OpenHSP's on/off form (oncmd enable, msgId) compatible.
+            val groups = readArgumentGroups(tokens, startIndex, endIndex)
+            val args = groups.map { decodeExpression(it, program) }
+            return PendingInstruction(command.codeOffset) { _, _ ->
+                Hsp3Instruction.NativeCommand(TYPE_INTCMD, INTCMD_ONCMD, args)
+            }
+        }
+        val labelToken = operands[labelPosition]
+        val labelIndex = checkedIndex(
+            labelToken.value, program.objectTempSegment.sizeBytes / 4L, "oncmd label"
+        )
+        val target = program.labelCodeOffset(labelIndex).toInt()
+        val trailing = operands.drop(labelPosition + 1).toMutableList()
+        // The label fetch consumes its token and the following argument
+        // boundary belongs to code_geti()'s message-id parameter.
+        trailing.firstOrNull()?.let { first ->
+            if (first.extensionFlags and EXFLG_2 != 0) {
+                trailing[0] = first.copy(extensionFlags = first.extensionFlags and EXFLG_2.inv())
+            }
+        }
+        val messageId = if (trailing.isEmpty()) {
+            constantExpression(Hsp3RuntimeValue.IntegerValue(0))
+        } else {
+            val groups = readArgumentGroups(trailing, 0, trailing.size)
+                .filter { it.isNotEmpty() }
+            groups.firstOrNull()?.let { decodeExpression(it, program) }
+                ?: constantExpression(Hsp3RuntimeValue.IntegerValue(0))
+        } ?: constantExpression(Hsp3RuntimeValue.IntegerValue(0))
+        val gosub = modeToken?.value?.toInt() == PROGCMD_GOSUB
+        return PendingInstruction(command.codeOffset) { _, _ ->
+            Hsp3Instruction.OnCmdRegister(target, messageId, gosub)
         }
     }
 
