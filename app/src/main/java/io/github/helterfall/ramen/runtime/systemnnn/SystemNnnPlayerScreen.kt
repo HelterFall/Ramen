@@ -99,6 +99,7 @@ fun SystemNnnPlayerScreen(
     var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
     var viewportSizePx by remember { mutableStateOf(IntSize.Zero) }
     val viewportCaptureLayer = rememberGraphicsLayer()
+    val screenEffectPrefixCaptureLayer = rememberGraphicsLayer()
     var screenEffectSourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val inlineHaikeiYureLayerEffect = state.layerEffects.firstOrNull { effect ->
         SystemNnnVisualEffectMath.isInlineLayerStackScreenEffect(effect.effectId, effect.parameters)
@@ -181,35 +182,47 @@ fun SystemNnnPlayerScreen(
         onScreenCaptureReady(requestId, captured)
     }
 
-    LaunchedEffect(screenEffectKey) {
+    val screenEffectCaptureKey = listOf(
+        screenEffectKey,
+        state.sceneStepNumber,
+        state.frameId,
+        state.drawEventId,
+        state.sprites,
+        state.bufferedSprites,
+        state.layerEffects,
+        state.backgroundBitmap,
+        state.overrapProgress,
+        screenEffectFrame,
+        viewportSizePx
+    )
+    LaunchedEffect(screenEffectCaptureKey) {
         val effectId = state.screenEffectId
         val parameters = state.screenEffectParameters
         val needsCapturedScreen = SystemNnnVisualEffectMath.requiresNativeScreenBufferCapture(
             effectId, parameters
         )
-        if (!needsCapturedScreen) {
+        if (!needsCapturedScreen || viewportSizePx == IntSize.Zero) {
             screenEffectSourceBitmap = null
             return@LaunchedEffect
         }
-        screenEffectSourceBitmap = null
 
+        screenEffectSourceBitmap = null
         var captured: Bitmap? = null
         var lastFailure: Throwable? = null
-        repeat(3) {
-            if (captured == null) {
-                withFrameNanos { }
-                val attempt = runCatching {
-                    val viewport = viewportCaptureLayer.toImageBitmap().asAndroidBitmap()
-                    if (viewport.width > 0 && viewport.height > 0) {
-                        viewport.copy(Bitmap.Config.ARGB_8888, true)
-                    } else {
-                        null
-                    }
-                }
-                if (attempt.isFailure) lastFailure = attempt.exceptionOrNull()
-                captured = attempt.getOrNull()
+        // withFrameNanos resumes before the frame's draw phase. Wait for two
+        // frame boundaries so the prefix GraphicsLayer has actually recorded
+        // the new scene before reading it.
+        repeat(2) { withFrameNanos { } }
+        val attempt = runCatching {
+            val viewport = screenEffectPrefixCaptureLayer.toImageBitmap().asAndroidBitmap()
+            if (viewport.width > 0 && viewport.height > 0) {
+                viewport.copy(Bitmap.Config.ARGB_8888, true)
+            } else {
+                null
             }
         }
+        if (attempt.isFailure) lastFailure = attempt.exceptionOrNull()
+        captured = attempt.getOrNull()
         lastFailure?.let { failure ->
             SystemNnnDiagnosticLog.active?.recordException(
                 "screen_effect_capture_failure",
@@ -221,8 +234,30 @@ fun SystemNnnPlayerScreen(
         if (captured == null) {
             SystemNnnDiagnosticLog.active?.recordTrace(
                 "screen_effect_capture_missing",
-                mapOf("effectId" to effectId, "frame" to screenEffectFrame, "attempts" to 3)
+                mapOf(
+                    "effectId" to effectId,
+                    "frame" to screenEffectFrame,
+                    "viewportSize" to mapOf("width" to viewportSizePx.width, "height" to viewportSizePx.height),
+                    "attempts" to 1
+                )
             )
+        } else {
+            SystemNnnDiagnosticLog.active?.recordTrace(
+                "screen_effect_capture_ready",
+                mapOf(
+                    "effectId" to effectId,
+                    "frame" to screenEffectFrame,
+                    "sourceWidth" to captured.width,
+                    "sourceHeight" to captured.height
+                )
+            )
+        }
+    }
+
+    DisposableEffect(screenEffectSourceBitmap) {
+        val ownedBitmap = screenEffectSourceBitmap
+        onDispose {
+            if (ownedBitmap != null && !ownedBitmap.isRecycled) ownedBitmap.recycle()
         }
     }
 
@@ -724,6 +759,7 @@ fun SystemNnnPlayerScreen(
                 }.toMap()
                 val hiddenPartnerLayers = changePartners.values.map { it.layerIndex }.toSet()
 
+
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .background(Color.Black)
@@ -772,26 +808,92 @@ fun SystemNnnPlayerScreen(
                         inlineHaikeiYureLayerEffect?.parameters ?: state.screenEffectParameters
                     val screenEffectLayerIndex =
                         inlineHaikeiYureLayerEffect?.layerIndex ?: state.screenEffectLayerIndex ?: 10
-                    SystemNnnNativeLayerStack(
-                        orderedLayers = renderLayers,
-                        spritesByLayer = spritesByLayer,
-                        hiddenPartnerLayers = hiddenPartnerLayers,
-                        changePartners = changePartners,
-                        standaloneLayerEffects = standaloneLayerEffects,
-                        stepNumber = state.sceneStepNumber,
-                        viewportWidth = viewportDpWidth,
-                        viewportHeight = viewportDpHeight,
-                        referenceWidth = referenceWidth,
-                        referenceHeight = referenceHeight,
-                        frameTimeMillis = state.nativeRuntime.frameTimeMillis,
-                        onBitmapDisposed = onBitmapDisposed,
-                        inlineHaikeiYure = inlineHaikeiYure,
-                        screenEffectLayerIndex = screenEffectLayerIndex,
-                        inlineHaikeiYureParameters = inlineHaikeiYureParameters,
-                        drawDrivenEffectFrame = if (inlineHaikeiYure) screenEffectFrame else null
-                    )
+                    val layerPositionedScreenEffect = !inlineHaikeiYure &&
+                        state.screenEffectId in NATIVE_SCREEN_BUFFER_RENDER_EFFECTS
+                    if (layerPositionedScreenEffect) {
+                        // Native CAllEffect::Print executes screen-buffer effects
+                        // in ascending layer order, after the bitmap at that layer.
+                        val splitLayers = SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(
+                            (renderLayers + screenEffectLayerIndex).distinct().sorted(),
+                            screenEffectLayerIndex
+                        )
+                        Box(
+                            Modifier.fillMaxSize().drawWithContent {
+                                screenEffectPrefixCaptureLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawContent()
+                            }
+                        ) {
+                            SystemNnnNativeLayerStack(
+                                orderedLayers = splitLayers.beforeScreenEffect,
+                                spritesByLayer = spritesByLayer,
+                                hiddenPartnerLayers = hiddenPartnerLayers,
+                                changePartners = changePartners,
+                                standaloneLayerEffects = standaloneLayerEffects,
+                                stepNumber = state.sceneStepNumber,
+                                viewportWidth = viewportDpWidth,
+                                viewportHeight = viewportDpHeight,
+                                referenceWidth = referenceWidth,
+                                referenceHeight = referenceHeight,
+                                frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                                onBitmapDisposed = onBitmapDisposed,
+                                inlineHaikeiYure = false,
+                                screenEffectLayerIndex = screenEffectLayerIndex,
+                                inlineHaikeiYureParameters = inlineHaikeiYureParameters,
+                                drawDrivenEffectFrame = null
+                            )
+                        }
+                        SystemNnnScreenEffectOverlay(
+                            effectId = checkNotNull(state.screenEffectId),
+                            parameters = state.screenEffectParameters,
+                            frame = screenEffectFrame,
+                            referenceWidth = referenceWidth,
+                            referenceHeight = referenceHeight,
+                            sourceBitmap = screenEffectSourceBitmap,
+                            savedGetBufferBitmap = state.savedGetScreenBufferBitmap,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        SystemNnnNativeLayerStack(
+                            orderedLayers = splitLayers.afterScreenEffect,
+                            spritesByLayer = spritesByLayer,
+                            hiddenPartnerLayers = hiddenPartnerLayers,
+                            changePartners = changePartners,
+                            standaloneLayerEffects = standaloneLayerEffects,
+                            stepNumber = state.sceneStepNumber,
+                            viewportWidth = viewportDpWidth,
+                            viewportHeight = viewportDpHeight,
+                            referenceWidth = referenceWidth,
+                            referenceHeight = referenceHeight,
+                            frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                            onBitmapDisposed = onBitmapDisposed,
+                            inlineHaikeiYure = false,
+                            screenEffectLayerIndex = screenEffectLayerIndex,
+                            inlineHaikeiYureParameters = inlineHaikeiYureParameters,
+                            drawDrivenEffectFrame = null
+                        )
+                    } else {
+                        SystemNnnNativeLayerStack(
+                            orderedLayers = renderLayers,
+                            spritesByLayer = spritesByLayer,
+                            hiddenPartnerLayers = hiddenPartnerLayers,
+                            changePartners = changePartners,
+                            standaloneLayerEffects = standaloneLayerEffects,
+                            stepNumber = state.sceneStepNumber,
+                            viewportWidth = viewportDpWidth,
+                            viewportHeight = viewportDpHeight,
+                            referenceWidth = referenceWidth,
+                            referenceHeight = referenceHeight,
+                            frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                            onBitmapDisposed = onBitmapDisposed,
+                            inlineHaikeiYure = inlineHaikeiYure,
+                            screenEffectLayerIndex = screenEffectLayerIndex,
+                            inlineHaikeiYureParameters = inlineHaikeiYureParameters,
+                            drawDrivenEffectFrame = if (inlineHaikeiYure) screenEffectFrame else null
+                        )
+                    }
                 }
-                if (!inlineHaikeiYure) {
+                if (!inlineHaikeiYure && state.screenEffectId !in NATIVE_SCREEN_BUFFER_RENDER_EFFECTS) {
                     state.screenEffectId?.let { effectId ->
                         SystemNnnScreenEffectOverlay(
                             effectId = effectId,
@@ -1436,12 +1538,18 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     }
 
     var cloudFrame by remember(animationKey) { mutableIntStateOf(0) }
-    LaunchedEffect(animationKey, nativeFrameMillis, isCloud) {
-        if (isCloud) {
+    // CEffectCloud::Print only advances m_x/m_y after CAllEffect::CountUp
+    // has incremented count. With para[0] == countMax == 0, native count
+    // never advances and CLOUD is a static perspective layer.
+    val cloudCanAdvance = isCloud && (parameters.firstOrNull() ?: 9_999) > 0
+    LaunchedEffect(animationKey, nativeFrameMillis, cloudCanAdvance) {
+        if (cloudCanAdvance) {
             while (true) {
                 delay(nativeFrameMillis.toLong())
                 cloudFrame = if (cloudFrame == Int.MAX_VALUE) 0 else cloudFrame + 1
             }
+        } else {
+            cloudFrame = 0
         }
     }
 
@@ -1576,6 +1684,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         animationKey,
         frame,
         cycleFrame,
+        cloudFrame,
         layerAlpha,
         movedRect,
         stretchAlpha
@@ -1593,6 +1702,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                     "para_0_to_15" to (0 until 16).map { parameters.getOrNull(it) },
                     "currentFrame" to frame,
                     "cycleFrame" to cycleFrame,
+                    "cloudFrame" to if (isCloud) cloudFrame else null,
                     "durationFrames" to durationFrames,
                     "dstRect" to movedRect?.let { mapOf("x" to it.x, "y" to it.y, "w" to it.width, "h" to it.height) },
                     "dstRectFrom" to fromRect?.let {
