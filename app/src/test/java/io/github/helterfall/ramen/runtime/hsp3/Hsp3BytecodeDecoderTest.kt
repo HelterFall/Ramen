@@ -693,6 +693,41 @@ class Hsp3BytecodeDecoderTest {
     }
 
     @Test
+    fun decodesNewmodAndDelmodUsingStructTagMinfoEntry() {
+        val words = listOf(
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_NEWMOD,
+            0x0001, 4,
+            0x0005, 0,
+            0x0004, 15,
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_DELMOD,
+            0x0001, 4,
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+        )
+        withProgram(
+            createAx(
+                words,
+                objectTempWordOffsets = listOf(0),
+                moduleParameters = listOf(
+                    Triple(-5, 0, -1),
+                    Triple(4, 0, 0)
+                ),
+                functionInfoRecords = listOf(Triple(-3, 1, 0))
+            )
+        ) { program ->
+            val instructions = Hsp3BytecodeDecoder().decode(program)
+            val create = instructions[0] as Hsp3Instruction.ModuleCreate
+            assertEquals(4, create.destinationVariable)
+            assertEquals(0, create.structTagParameterIndex)
+            assertEquals(
+                Hsp3RuntimeValue.IntegerValue(15),
+                create.initializers.single()!!.constantValueOrNull()
+            )
+            assertEquals(Hsp3Instruction.ModuleDelete(4), instructions[1])
+            assertEquals(Hsp3Instruction.End, instructions[2])
+        }
+    }
+
+    @Test
     fun decodesDefcfuncFromFinfoAsAnExternalExpressionWithAnOtTarget() {
         val words = listOf(
             0x2009, Hsp3CommandIds.MES,
