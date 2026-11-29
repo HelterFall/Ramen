@@ -280,8 +280,10 @@ class NscripterVirtualMachine(
                     val hasImageOrigin = imageBackdrop
                     val left = if (hasColorBounds || hasImageOrigin) value(args[boundsStart]) else 0
                     val top = if (hasColorBounds || hasImageOrigin) value(args[boundsStart + 1]) else 0
-                    val right = if (hasColorBounds) value(args[boundsStart + 2]) else program.screenWidth - 1
-                    val bottom = if (hasColorBounds) value(args[boundsStart + 3]) else program.screenHeight - 1
+                    // Image-form setwindow supplies the backdrop origin, not a crop rectangle.
+                    // Preserve the full logical canvas size and place it at the requested origin.
+                    val right = if (hasColorBounds) value(args[boundsStart + 2]) else left + program.screenWidth - 1
+                    val bottom = if (hasColorBounds) value(args[boundsStart + 3]) else top + program.screenHeight - 1
                     val backdropVisible = when {
                         narcissuExtendedWindow -> value(args[12]) != 0
                         else -> !colorOrImage.equals("transparent", true) &&
