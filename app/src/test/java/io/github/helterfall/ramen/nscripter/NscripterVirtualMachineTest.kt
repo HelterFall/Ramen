@@ -809,7 +809,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
         assertTrue(first is NscripterVmYield.TimedWait)
-        assertEquals("A", first.scene.dialogue)
+        assertEquals("A", (first as NscripterVmYield.TimedWait).scene.dialogue)
 
         assertTrue(vm.acceptTap())
         val mandatoryPause = vm.resume()
