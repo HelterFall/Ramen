@@ -781,18 +781,6 @@ fun SystemNnnPlayerScreen(
                             translationY = viewportDpHeight.toPx() * (screenShake.y / referenceHeight.coerceAtLeast(1f))
                         }
                 ) {
-                    state.backgroundBitmap?.let { background ->
-                        DisposableEffect(background) {
-                            onDispose { onBitmapDisposed(background) }
-                        }
-                        Image(
-                            bitmap = background.asImageBitmap(),
-                            contentDescription = "Scene background",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.FillBounds,
-                            alignment = Alignment.TopStart
-                        )
-                    }
                     // Live layers and previously blitted outputs share one native layer order.
                     val spritesByLayer = (state.bufferedSprites + state.sprites)
                         .associateBy { it.layerIndex }
@@ -825,6 +813,18 @@ fun SystemNnnPlayerScreen(
                                 drawContent()
                             }
                         ) {
+                            state.backgroundBitmap?.let { background ->
+                                DisposableEffect(background) {
+                                    onDispose { onBitmapDisposed(background) }
+                                }
+                                Image(
+                                    bitmap = background.asImageBitmap(),
+                                    contentDescription = "Scene background",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.FillBounds,
+                                    alignment = Alignment.TopStart
+                                )
+                            }
                             SystemNnnNativeLayerStack(
                                 orderedLayers = splitLayers.beforeScreenEffect,
                                 spritesByLayer = spritesByLayer,
@@ -873,6 +873,18 @@ fun SystemNnnPlayerScreen(
                             drawDrivenEffectFrame = null
                         )
                     } else {
+                        state.backgroundBitmap?.let { background ->
+                            DisposableEffect(background) {
+                                onDispose { onBitmapDisposed(background) }
+                            }
+                            Image(
+                                bitmap = background.asImageBitmap(),
+                                contentDescription = "Scene background",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.FillBounds,
+                                alignment = Alignment.TopStart
+                            )
+                        }
                         SystemNnnNativeLayerStack(
                             orderedLayers = renderLayers,
                             spritesByLayer = spritesByLayer,
