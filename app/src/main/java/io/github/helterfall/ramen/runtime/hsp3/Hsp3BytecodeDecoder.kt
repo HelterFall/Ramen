@@ -136,10 +136,9 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
 
     private fun isUnsupportedCommand(t:Hsp3Token):Boolean = when(t.type) {
         TYPE_DLLFUNC, TYPE_DLLCTRL -> false
+        TYPE_MODCMD -> false
         TYPE_EXTCMD -> t.value.toInt() !in SUPPORTED_EXT_COMMANDS
-        TYPE_INTCMD -> t.value.toInt() !in setOf(
-            INTCMD_EXIST, INTCMD_BLOAD, INTCMD_BSAVE, INTCMD_GETKEY, INTCMD_RANDOMIZE
-        )
+        TYPE_INTCMD -> t.value.toInt() !in SUPPORTED_INTCMD_COMMANDS
         TYPE_PROGCMD -> t.value.toInt() !in setOf(
             PROGCMD_GOTO,PROGCMD_GOSUB,PROGCMD_RETURN,PROGCMD_BREAK,PROGCMD_REPEAT,
             PROGCMD_LOOP,PROGCMD_CONTINUE,PROGCMD_DIM,PROGCMD_SDIM,PROGCMD_WAIT,
@@ -470,6 +469,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                             }
                         }
                     }
+                    INTCMD_NOTESEL, INTCMD_NOTEADD, INTCMD_NOTEDEL,
+                    INTCMD_NOTELOAD, INTCMD_NOTESAVE, INTCMD_NOTEUNSEL, INTCMD_NOTEGET,
+                    INTCMD_DELETE, INTCMD_MKDIR, INTCMD_CHDIR, INTCMD_ONCMD,
+                    INTCMD_MEMSET, INTCMD_MEMCPY -> PendingInstruction(pc) { _, _ ->
+                        Hsp3Instruction.NativeCommand(TYPE_INTCMD, commandId, args)
+                    }
                     else -> PendingInstruction(pc) { _, _ ->
                         Hsp3Instruction.Unsupported(
                             commandType = TYPE_INTCMD,
@@ -482,7 +487,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                     }
                 }
             }
-            TYPE_DLLFUNC, TYPE_DLLCTRL -> PendingInstruction(pc) { _, _ ->
+            TYPE_DLLFUNC, TYPE_DLLCTRL, TYPE_MODCMD -> PendingInstruction(pc) { _, _ ->
                 Hsp3Instruction.NativeCommand(command.type, commandId, args)
             }
             TYPE_PROGCMD -> decodeProgramCommand(program, command, args)
@@ -802,9 +807,22 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val CALCCODE_RR = 14
         const val CALCCODE_LR = 15
 
+        const val INTCMD_DELETE = 0x12
+        const val INTCMD_MKDIR = 0x13
+        const val INTCMD_CHDIR = 0x14
         const val INTCMD_EXIST = 0x11
         const val INTCMD_BLOAD = 0x16
         const val INTCMD_BSAVE = 0x17
+        const val INTCMD_MEMCPY = 0x20
+        const val INTCMD_MEMSET = 0x21
+        const val INTCMD_NOTESEL = 0x22
+        const val INTCMD_NOTEADD = 0x23
+        const val INTCMD_NOTEDEL = 0x24
+        const val INTCMD_NOTELOAD = 0x25
+        const val INTCMD_NOTESAVE = 0x26
+        const val INTCMD_ONCMD = 0x04
+        const val INTCMD_NOTEUNSEL = 0x28
+        const val INTCMD_NOTEGET = 0x29
         const val INTCMD_GETKEY = 0x23
         const val INTCMD_RANDOMIZE = 0x27
         const val CMP_CMD_IF = 0
@@ -830,7 +848,19 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         private val COMMAND_TYPES = setOf(
             TYPE_VAR,TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_PROGCMD
         )
+        private val SUPPORTED_INTCMD_COMMANDS = setOf(
+            INTCMD_ONCMD, INTCMD_EXIST, INTCMD_DELETE, INTCMD_MKDIR, INTCMD_CHDIR,
+            INTCMD_BLOAD, INTCMD_BSAVE, INTCMD_MEMCPY, INTCMD_MEMSET,
+            INTCMD_NOTESEL, INTCMD_NOTEADD, INTCMD_NOTEDEL, INTCMD_NOTELOAD,
+            INTCMD_NOTESAVE, INTCMD_NOTEUNSEL, INTCMD_NOTEGET,
+            INTCMD_GETKEY, INTCMD_RANDOMIZE
+        )
         private val SUPPORTED_EXT_COMMANDS = setOf(
+            0x03, // dialog
+            0x0E, // syscolor
+            0x28, // mesbox
+            0x30, // clrobj
+            0x33, // objmode
             Hsp3CommandIds.MMLOAD,
             Hsp3CommandIds.MMPLAY,
             Hsp3CommandIds.MMSTOP,
