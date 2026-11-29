@@ -298,6 +298,44 @@ class Hsp3BytecodeDecoderTest {
         }
     }
 
+    @Test
+    fun recognizesRequestedOpenHspIntcmdAndWindowExtcmdOpcodeIds() {
+        val intcmdIds = listOf(
+            Hsp3BytecodeDecoder.INTCMD_ONCMD,
+            Hsp3BytecodeDecoder.INTCMD_NOTESEL,
+            Hsp3BytecodeDecoder.INTCMD_NOTEADD,
+            Hsp3BytecodeDecoder.INTCMD_NOTEDEL,
+            Hsp3BytecodeDecoder.INTCMD_NOTELOAD,
+            Hsp3BytecodeDecoder.INTCMD_NOTESAVE,
+            Hsp3BytecodeDecoder.INTCMD_NOTEUNSEL,
+            Hsp3BytecodeDecoder.INTCMD_NOTEGET
+        )
+        intcmdIds.forEach { id ->
+            withProgram(createAx(listOf(
+                0x2008, id,
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+            ))) { program ->
+                val command = Hsp3BytecodeDecoder().decode(program).first()
+                    as Hsp3Instruction.NativeCommand
+                assertEquals(Hsp3BytecodeDecoder.TYPE_INTCMD, command.commandType)
+                assertEquals(id, command.commandId)
+            }
+        }
+
+        val extcmdIds = listOf(0x03, 0x0E, 0x28, 0x30, 0x33)
+        extcmdIds.forEach { id ->
+            withProgram(createAx(listOf(
+                0x2009, id,
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+            ))) { program ->
+                val command = Hsp3BytecodeDecoder().decode(program).first()
+                    as Hsp3Instruction.NativeCommand
+                assertEquals(Hsp3BytecodeDecoder.TYPE_EXTCMD, command.commandType)
+                assertEquals(id, command.commandId)
+            }
+        }
+    }
+
     private fun withProgram(bytes: ByteArray, block: (io.github.helterfall.ramen.parser.Hsp3Program) -> Unit) {
         val directory = Files.createTempDirectory("ramen-hsp3-decoder").toFile()
         try {
