@@ -422,18 +422,6 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         val seed = args.firstOrNull()
                         PendingInstruction(pc) { _, _ -> Hsp3Instruction.Randomize(seed) }
                     }
-                    INTCMD_GETKEY -> {
-                        val destination = requiredVariable(args.getOrNull(0), "getkey destination")
-                        val keyCode = args.getOrNull(1)
-                            ?: constantExpression(Hsp3RuntimeValue.IntegerValue(1))
-                        PendingInstruction(pc) { _, _ ->
-                            Hsp3Instruction.GetKey(
-                                destinationVariable = destination.index,
-                                keyCode = keyCode,
-                                destinationIndices = destination.indices
-                            )
-                        }
-                    }
                     INTCMD_EXIST -> {
                         val fileName = args.firstOrNull()
                             ?: throw IOException("HSP exist requires a filename expression.")
@@ -853,7 +841,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             INTCMD_BLOAD, INTCMD_BSAVE, INTCMD_MEMCPY, INTCMD_MEMSET,
             INTCMD_NOTESEL, INTCMD_NOTEADD, INTCMD_NOTEDEL, INTCMD_NOTELOAD,
             INTCMD_NOTESAVE, INTCMD_NOTEUNSEL, INTCMD_NOTEGET,
-            INTCMD_GETKEY, INTCMD_RANDOMIZE
+            INTCMD_RANDOMIZE
         )
         private val SUPPORTED_EXT_COMMANDS = setOf(
             0x03, // dialog
