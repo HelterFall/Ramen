@@ -161,7 +161,7 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
     @Test
-    fun step157FlashLayer13CoversTextLayer12DuringNativePulsesAndFinalFill() {
+    fun step157FlashLayer13RemainsAboveTextWithDrawDrivenFadeIn() {
         composeRule.mainClock.autoAdvance = false
 
         val textBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
@@ -178,6 +178,11 @@ class SystemNnnPlayerScreenCompositionTest {
             )
         )
         val effects = listOf(
+            SystemNnnActiveLayerEffect(0, 54, emptyList()),
+            SystemNnnActiveLayerEffect(
+                10, 100, listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0)
+            ),
+            SystemNnnActiveLayerEffect(11, 10, listOf(60, 0, 0, 0, 0)),
             SystemNnnActiveLayerEffect(13, 17, listOf(40, 2, 21, 0, 0, 0))
         )
 
@@ -197,7 +202,7 @@ class SystemNnnPlayerScreenCompositionTest {
                     }
                     Box(Modifier.size(sceneWidth, sceneHeight).align(Alignment.Center).testTag("flash-scene")) {
                         SystemNnnNativeLayerStack(
-                        orderedLayers = listOf(12, 13),
+                        orderedLayers = listOf(0, 10, 11, 12, 13),
                         spritesByLayer = sprites,
                         hiddenPartnerLayers = emptySet(),
                         changePartners = emptyMap(),
@@ -209,9 +214,10 @@ class SystemNnnPlayerScreenCompositionTest {
                         referenceHeight = 600f,
                         frameTimeMillis = 10,
                         onBitmapDisposed = {},
-                        inlineHaikeiYure = false,
+                        inlineHaikeiYure = true,
                         screenEffectLayerIndex = 10,
-                        inlineHaikeiYureParameters = emptyList()
+                        inlineHaikeiYureParameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0),
+                        drawDrivenEffectFrame = 70
                         )
                     }
                 }
