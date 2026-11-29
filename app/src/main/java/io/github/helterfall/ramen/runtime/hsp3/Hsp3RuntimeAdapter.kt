@@ -60,8 +60,11 @@ class DpmxAssetRepository(
     private val executableDirectory: File = executable.canonicalFile.parentFile
         ?: throw IOException("The HSP executable directory is unavailable.")
     private val gameRoot: File = (assetRoot ?: executableDirectory).canonicalFile
-    private val localSearchRoots: List<File> = listOf(gameRoot, executableDirectory)
-        .distinctBy { it.path }
+    private var currentDirectory: File = gameRoot
+
+    private fun localSearchRoots(): List<File> =
+        listOf(currentDirectory, gameRoot, executableDirectory)
+            .distinctBy { it.canonicalPath }
 
     init {
         if (!gameRoot.isDirectory) throw IOException("The imported HSP game directory is unavailable.")
@@ -74,15 +77,16 @@ class DpmxAssetRepository(
 
     fun open(name: String): InputStream? {
         val normalized = normalizeRelativeName(name)
-        for (root in localSearchRoots) {
+        for (root in localSearchRoots()) {
             val local = resolveExistingFile(root, normalized)
             if (local?.isFile == true) {
                 return BoundedInputStream(FileInputStream(local), MAX_FILE_BYTES)
             }
         }
 
+        val archiveName = resolveArchiveName(normalized)
         val entry = container.entries.firstOrNull {
-            normalizeArchiveName(it.name).equals(normalized, ignoreCase = true)
+            normalizeArchiveName(it.name).equals(archiveName, ignoreCase = true)
         } ?: return null
         val source = FileRandomAccessSource(executable)
         return try {
@@ -112,12 +116,13 @@ class DpmxAssetRepository(
 
     override fun size(name: String): Long? {
         val normalized = normalizeRelativeName(name)
-        for (root in localSearchRoots) {
+        for (root in localSearchRoots()) {
             val local = resolveExistingFile(root, normalized)
             if (local?.isFile == true) return local.length()
         }
+        val archiveName = resolveArchiveName(normalized)
         return container.entries.firstOrNull {
-            normalizeArchiveName(it.name).equals(normalized, ignoreCase = true)
+            normalizeArchiveName(it.name).equals(archiveName, ignoreCase = true)
         }?.sizeBytes
     }
 
@@ -169,6 +174,32 @@ class DpmxAssetRepository(
         }
     }
 
+    override fun delete(name: String): Boolean {
+        val normalized = normalizeRelativeName(name)
+        val target = resolveExistingFile(currentDirectory, normalized) ?: return false
+        if (!target.isFile) return false
+        return target.delete()
+    }
+
+    override fun mkdir(name: String): Boolean {
+        val normalized = normalizeRelativeName(name)
+        val target = File(currentDirectory, normalized.replace('/', File.separatorChar)).canonicalFile
+        if (target == gameRoot || !target.toPath().startsWith(gameRoot.toPath())) {
+            throw IOException("HSP mkdir path escapes the imported game directory.")
+        }
+        if (target.exists()) return target.isDirectory
+        return target.mkdirs()
+    }
+
+    override fun chdir(name: String): Boolean {
+        if (name.trim() == ".") return true
+        val normalized = normalizeRelativeName(name)
+        val target = resolveExistingFile(currentDirectory, normalized) ?: return false
+        if (!target.isDirectory || !target.toPath().startsWith(gameRoot.toPath())) return false
+        currentDirectory = target.canonicalFile
+        return true
+    }
+
     private fun resolveExistingFile(root: File, normalized: String): File? {
         var current = root
         for (segment in normalized.split('/')) {
@@ -194,11 +225,17 @@ class DpmxAssetRepository(
     }
 
     private fun resolveWritableFile(normalized: String): File {
-        val target = File(gameRoot, normalized.replace('/', File.separatorChar)).canonicalFile
+        val target = File(currentDirectory, normalized.replace('/', File.separatorChar)).canonicalFile
         if (target == gameRoot || !target.toPath().startsWith(gameRoot.toPath())) {
             throw IOException("HSP save path escapes the imported game directory.")
         }
         return target
+    }
+
+    private fun resolveArchiveName(normalized: String): String {
+        val relativeDirectory = gameRoot.toPath().relativize(currentDirectory.toPath())
+            .toString().replace(File.separatorChar, '/')
+        return if (relativeDirectory.isBlank()) normalized else "$relativeDirectory/$normalized"
     }
 
     private fun normalizeRelativeName(name: String): String {
