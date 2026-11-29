@@ -637,6 +637,178 @@ class Hsp3VirtualMachineTest {
         assertEquals(listOf("load:2:4:0", "play:2", "stop:2"), audio.calls)
     }
 
+    @Test
+    fun noteselNoteaddNotedelNoteloadNotesaveNotegetAndNoteInfoWorkTogether() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(value: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(value))
+        fun noteCommand(id: Int, vararg args: Hsp3Expression?) =
+            Hsp3Instruction.NativeCommand(Hsp3BytecodeDecoder.TYPE_INTCMD, id, args.toList())
+
+        val storage = MemoryFileStorage(
+            mutableMapOf(
+                "input.txt" to "red\\ngreen\\nblue".toByteArray(Hsp3StringEncoding.WINDOWS_31J),
+                "saved.txt" to ByteArray(0)
+            )
+        )
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            fileStorage = storage
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.Dimension(4, listOf(int(128)), stringBuffer = true),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTESEL, variable(4)),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTEADD, string("alpha")),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTEADD, string("beta")),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTEGET, variable(5), int(1)),
+                Hsp3Instruction.Assign(
+                    6, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    Hsp3Expression(Hsp3ExpressionNode.Function(0x00E, listOf(int(0))))
+                ),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTESAVE, string("saved.txt")),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTEDEL, int(0)),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTELOAD, string("input.txt")),
+                Hsp3Instruction.Assign(
+                    7, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    Hsp3Expression(Hsp3ExpressionNode.Function(0x013, listOf(string("green"), int(0))))
+                ),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTEGET, variable(8), int(2)),
+                noteCommand(Hsp3BytecodeDecoder.INTCMD_NOTEUNSEL),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(Hsp3RuntimeValue.StringValue("beta"), snapshot.values[5])
+        assertEquals(2, snapshot.variables[6])
+        assertEquals(1, snapshot.variables[7])
+        assertEquals(Hsp3RuntimeValue.StringValue("blue"), snapshot.values[8])
+        assertEquals(
+            "alpha\\nbeta",
+            String(storage.files.getValue("saved.txt"), Hsp3StringEncoding.WINDOWS_31J)
+        )
+    }
+
+    @Test
+    fun oncmdRegistersACommandLabelAndOnGotoBranchesByZeroBasedIndex() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun label(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.LabelValue(value))
+        )
+        val vm = Hsp3VirtualMachine(RecordingGraphics())
+        val registered = vm.runSlice(
+            listOf(
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_INTCMD,
+                    Hsp3BytecodeDecoder.INTCMD_ONCMD,
+                    listOf(label(0x120), int(77))
+                ),
+                Hsp3Instruction.End
+            )
+        )
+        assertEquals(Hsp3VmStatus.ENDED, registered.status)
+        assertEquals(0x120, vm.commandEventTarget(77))
+
+        val goto = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.OnBranch(int(1), listOf(1, 3), gosub = false),
+                Hsp3Instruction.SetInt(0, 10),
+                Hsp3Instruction.End,
+                Hsp3Instruction.SetInt(1, 20),
+                Hsp3Instruction.End
+            )
+        )
+        assertEquals(Hsp3VmStatus.ENDED, goto.status)
+        assertEquals(null, goto.variables[0])
+        assertEquals(20, goto.variables[1])
+
+        val gosub = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.OnBranch(int(0), listOf(2), gosub = true),
+                Hsp3Instruction.End,
+                Hsp3Instruction.SetInt(3, 33),
+                Hsp3Instruction.Return,
+                Hsp3Instruction.End
+            )
+        )
+        assertEquals(Hsp3VmStatus.ENDED, gosub.status)
+        assertEquals(33, gosub.variables[3])
+    }
+
+    @Test
+    fun standardWindowCommandsDispatchToAndroidHostHooks() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(value: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(value))
+        fun ext(id: Int, vararg args: Hsp3Expression?) =
+            Hsp3Instruction.NativeCommand(Hsp3BytecodeDecoder.TYPE_EXTCMD, id, args.toList())
+
+        val graphics = RecordingGraphics()
+        val snapshot = Hsp3VirtualMachine(graphics).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(
+                    2, Hsp3BytecodeDecoder.CALCCODE_EQ, string("editable text")
+                ),
+                ext(0x03, string("Continue?"), int(1), string("Question")),
+                ext(0x0E, int(3)),
+                ext(0x28, variable(2), int(4), int(5), int(9), int(40)),
+                ext(0x30, int(0), int(2)),
+                ext(0x33, int(1), int(0)),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(graphics.calls.contains("dialog:Continue?:1:Question"))
+        assertTrue(graphics.calls.contains("syscolor:3"))
+        assertTrue(graphics.calls.contains("mesbox:editable text:4,5:9:40"))
+        assertTrue(graphics.calls.contains("clrobj:0:2"))
+        assertTrue(graphics.calls.contains("objmode:1:0"))
+    }
+
+    @Test
+    fun typeModcmdIsResolvedThroughTheSandboxedModuleShim() {
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = emptyList(),
+            functions = listOf(
+                Hsp3ExternalFunctionInfo(
+                    index = 0, libraryIndex = -1, subId = 0, parameterIndex = 0,
+                    parameterCount = 0, nameIndex = 0, name = "demo_func",
+                    libraryName = "<HSP module>", stackBytes = 0, flags = 0
+                )
+            ),
+            plugins = emptyList(),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_MODCMD, 0, emptyList()
+                ),
+                Hsp3Instruction.End
+            )
+        )
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(snapshot.diagnostics.any { it.contains("<hsp module>!demo_func") })
+        assertTrue(snapshot.diagnostics.any { it.contains("returned 0") })
+    }
+
     private class RecordingAudio : Hsp3AudioPlayer {
         val calls = mutableListOf<String>()
         override fun load(bank: Int, encodedAudio: ByteArray, mode: Int) {
@@ -776,6 +948,27 @@ class Hsp3VirtualMachineTest {
 
         override fun redraw(enabled: Boolean) {
             calls += "redraw:$enabled"
+        }
+
+        override fun dialog(message: String, type: Int, title: String): Int {
+            calls += "dialog:$message:$type:$title"
+            return 1
+        }
+
+        override fun syscolor(index: Int) {
+            calls += "syscolor:$index"
+        }
+
+        override fun mesbox(value: String, x: Int, y: Int, flags: Int, maxLength: Int) {
+            calls += "mesbox:$value:$x,$y:$flags:$maxLength"
+        }
+
+        override fun clrobj(start: Int, end: Int) {
+            calls += "clrobj:$start:$end"
+        }
+
+        override fun objmode(mode: Int, tabMove: Int) {
+            calls += "objmode:$mode:$tabMove"
         }
 
         override fun close() = Unit
