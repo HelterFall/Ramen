@@ -3,10 +3,18 @@ package io.github.helterfall.ramen.parser
 import java.io.IOException
 
 data class Hsp3LibraryInfo(val index: Int, val flag: Int, val nameIndex: Int, val name: String, val classId: String)
+data class Hsp3ModuleParameterInfo(
+    val index: Int,
+    val memberType: Int,
+    val subId: Int,
+    val offset: Int
+)
+
 data class Hsp3ExternalFunctionInfo(
     val index: Int, val libraryIndex: Int, val subId: Int, val parameterIndex: Int,
     val parameterCount: Int, val nameIndex: Int, val name: String, val libraryName: String,
-    val stackBytes: Int, val flags: Int
+    val stackBytes: Int, val flags: Int,
+    val objectTempIndex: Int = -1
 )
 data class Hsp3HpiPluginInfo(val index: Int, val flag: Int, val option: Int, val libraryName: String, val functionName: String)
 
@@ -18,7 +26,8 @@ data class Hsp3ExternalLibraryManifest(
     val moduleParameterCount: Int,
     val functionInfo2SizeBytes: Int,
     val variablePluginTypeCount: Int,
-    val diagnostics: List<String>
+    val diagnostics: List<String>,
+    val moduleParameters: List<Hsp3ModuleParameterInfo> = emptyList()
 ) {
     fun functionAt(index: Int): Hsp3ExternalFunctionInfo? = functions.getOrNull(index)
 
@@ -96,7 +105,16 @@ data class Hsp3ExternalLibraryManifest(
                     readInt32(functionInfo, offset + 4), readInt32(functionInfo, offset + 8),
                     nameIndex, readDataString(dataSegment, nameIndex, "FINFO[$index].name", notes),
                     libraries.getOrNull(libraryIndex)?.name ?: if (libraryIndex < 0) "<HSP module>" else "<LIBDAT #$libraryIndex>",
-                    readInt32(functionInfo, offset + 16), readInt32(functionInfo, offset + 24)
+                    readInt32(functionInfo, offset + 16), readInt32(functionInfo, offset + 24),
+                    readInt32(functionInfo, offset + 20)
+                )
+            }
+            val moduleParameters = moduleInfo.indices.step(STRUCTPRM_RECORD_BYTES).mapIndexed { index, offset ->
+                Hsp3ModuleParameterInfo(
+                    index = index,
+                    memberType = readInt16(moduleInfo, offset),
+                    subId = readInt16(moduleInfo, offset + 2),
+                    offset = readInt32(moduleInfo, offset + 4)
                 )
             }
             val plugins = hpiData.indices.step(HPIDAT_RECORD_BYTES).mapIndexed { index, offset ->
@@ -109,7 +127,7 @@ data class Hsp3ExternalLibraryManifest(
             if (functionInfo2.isNotEmpty()) notes += "FINFO2 is retained as opaque metadata (${functionInfo2.size} bytes)."
             return Hsp3ExternalLibraryManifest(
                 libraries, functions, plugins, moduleInfo.size / STRUCTPRM_RECORD_BYTES,
-                functionInfo2.size, variablePluginTypeCount, notes
+                functionInfo2.size, variablePluginTypeCount, notes, moduleParameters
             )
         }
 
