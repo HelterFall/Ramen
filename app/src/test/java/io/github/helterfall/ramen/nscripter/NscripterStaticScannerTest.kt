@@ -131,8 +131,8 @@ class NscripterStaticScannerTest {
             assertEquals(1, report.commandCounts["bg"])
 
             val unsupported = report.unsupportedDirectives.associateBy { it.directive }
-            assertEquals(listOf(3), unsupported["spi"]?.lineNumbers)
-            assertEquals(listOf(4), unsupported["versionstr"]?.lineNumbers)
+            assertFalse(unsupported.containsKey("spi"))
+            assertFalse(unsupported.containsKey("versionstr"))
             // effect is implemented by the VM and must not be reported as unsupported.
             assertFalse(unsupported.containsKey("effect"))
             assertEquals(listOf(10), unsupported["custom_header_directive"]?.lineNumbers)
