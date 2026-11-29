@@ -443,4 +443,30 @@ class SystemNnnNativeEffectRendererTest {
         assertTrue(particles.size <= 16)
         assertTrue(particles.all { it.sourceRect.width == 32 && it.sourceRect.height == 32 })
     }
+
+    @Test
+    fun gradationEffect50RendersTheRoadTintIntoItsCapturedScreenBuffer() {
+        val source = IntArray(4) { 0xFFF0F0F0.toInt() }
+        val parameters = listOf(
+            120, -133, -147, -161, -229, -237, -247, 0, 0,
+            -133, -147, -161, -229, -237, -247
+        )
+        val result = checkNotNull(SystemNnnNativeEffectRenderer.renderScreenBufferEffect(
+            effectId = 50,
+            frame = 0,
+            parameters = parameters,
+            source = source,
+            width = 2,
+            height = 2
+        ))
+
+        // CPU native Print adds the first row's RGB delta, then interpolates
+        // toward the second endpoint using rowIndex / printSizeY.
+        assertEquals(0xFF6B5D4F.toInt(), result[0])
+        assertEquals(result[0], result[1])
+        assertEquals(0xFF3B3024.toInt(), result[2])
+        assertEquals(result[2], result[3])
+    }
+
+
 }
