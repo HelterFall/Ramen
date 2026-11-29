@@ -113,7 +113,6 @@ fun SystemNnnPlayerScreen(
         inlineHaikeiYureLayerEffect?.layerIndex,
         inlineHaikeiYureLayerEffect?.effectId,
         inlineHaikeiYureLayerEffect?.parameters,
-        state.drawEventId, state.frameId
     )
     var screenEffectFrame by remember(screenEffectKey) { mutableIntStateOf(0) }
 
@@ -256,19 +255,22 @@ fun SystemNnnPlayerScreen(
         val offsetY = if (canvasSizePx.height > 0 && viewportHeight > 0) {
             (canvasSizePx.height - viewportHeight) / 2f
         } else null
-        val shake = when (state.screenEffectId) {
-            18 -> SystemNnnVisualEffectMath.shakeOffset(
+        val inlineHaikeiParameters = inlineHaikeiYureLayerEffect?.parameters
+            ?: state.screenEffectParameters
+        val shake = when {
+            inlineHaikeiYureLayerEffect != null -> {
+                if ((inlineHaikeiParameters.getOrNull(5) ?: 0) == 1) {
+                    SystemNnnVisualEffectMath.haikeiYureOffset(screenEffectFrame, inlineHaikeiParameters)
+                } else SystemNnnVisualOffset(0f, 0f)
+            }
+            state.screenEffectId == 18 -> SystemNnnVisualEffectMath.shakeOffset(
                 frame = screenEffectFrame,
                 frameCount = (state.screenEffectParameters.firstOrNull() ?: 20).coerceAtLeast(1),
                 vertical = (state.screenEffectParameters.getOrNull(1) ?: 0) != 0
             )
-            100 -> if ((state.screenEffectParameters.getOrNull(5) ?: 0) == 1) {
-                // Native CEffectHaikeiYure::Print calls MoveScreen for para[5]==1.
-                // This is trace metadata; screen-buffer pixels are shifted by the renderer.
+            state.screenEffectId == 100 -> if ((state.screenEffectParameters.getOrNull(5) ?: 0) == 1) {
                 SystemNnnVisualEffectMath.haikeiYureOffset(screenEffectFrame, state.screenEffectParameters)
-            } else {
-                SystemNnnVisualOffset(0f, 0f)
-            }
+            } else SystemNnnVisualOffset(0f, 0f)
             else -> SystemNnnVisualOffset(0f, 0f)
         }
         val shakePxX = if (scaleX != null) shake.x * scaleX else 0f
@@ -389,13 +391,16 @@ fun SystemNnnPlayerScreen(
             }
         }
         val effects = effectLayersByIndex.values.sortedBy { it.layerIndex }.map { effect ->
+            val isInlineScreenEffect = inlineHaikeiYureLayerEffect?.let {
+                it.layerIndex == effect.layerIndex && it.effectId == effect.effectId
+            } == true
             mapOf(
                 "layer" to effect.layerIndex,
                 "effect_id" to effect.effectId,
                 "name" to SystemNnnVisualEffectMath.observedEffectName(effect.effectId),
                 "parameters_raw" to effect.parameters,
                 "para_0_to_15" to (0 until 16).map { effect.parameters.getOrNull(it) },
-                "currentFrame" to null
+                "currentFrame" to if (isInlineScreenEffect) screenEffectFrame else null
             )
         }.toMutableList()
         state.screenEffectId?.let { effectId ->
@@ -473,10 +478,16 @@ fun SystemNnnPlayerScreen(
                 "layers" to layerStates,
                 "activeEffects" to effects,
                 "screenBuffer" to mapOf(
-                    "screenEffectId" to state.screenEffectId,
-                    "screenEffectLayerIndex" to state.screenEffectLayerIndex,
-                    "screenEffectFrame" to if (state.screenEffectId == null) null else screenEffectFrame,
-                    "screenEffectParameters" to state.screenEffectParameters,
+                    "screenEffectId" to (state.screenEffectId ?: inlineHaikeiYureLayerEffect?.effectId),
+                    "screenEffectLayerIndex" to (
+                        state.screenEffectLayerIndex ?: inlineHaikeiYureLayerEffect?.layerIndex
+                    ),
+                    "screenEffectFrame" to if (
+                        state.screenEffectId != null || inlineHaikeiYureLayerEffect != null
+                    ) screenEffectFrame else null,
+                    "screenEffectParameters" to (
+                        inlineHaikeiYureLayerEffect?.parameters ?: state.screenEffectParameters
+                    ),
                     "savedGetBufferSize" to state.savedGetScreenBufferBitmap?.let {
                         mapOf("width" to it.width, "height" to it.height)
                     }
@@ -507,6 +518,11 @@ fun SystemNnnPlayerScreen(
         val inlineHaikeiYure = inlineHaikeiYureLayerEffect
         val effectId = inlineHaikeiYure?.effectId ?: state.screenEffectId ?: return@LaunchedEffect
         val parameters = inlineHaikeiYure?.parameters ?: state.screenEffectParameters
+        // Native HAIKEIYURE is counted by CAllEffect::CountUp on Draw, not by
+        // an independent wall-clock coroutine.
+        if (effectId == 100 && (parameters.getOrNull(5) ?: 0) == 1) {
+            return@LaunchedEffect
+        }
         val duration = if (effectId in setOf(55, 71)) 9_999
             else (parameters.firstOrNull() ?: 20).coerceIn(1, 9_999)
         val repeats = effectId in setOf(55, 71) ||
@@ -528,13 +544,40 @@ fun SystemNnnPlayerScreen(
         state.drawEventId,
         state.pendingDrawFrameCount,
         state.nativeRuntime.frameTimeMillis,
+        state.screenEffectId,
+        state.screenEffectParameters,
+        inlineHaikeiYureLayerEffect?.layerIndex,
+        inlineHaikeiYureLayerEffect?.effectId,
+        inlineHaikeiYureLayerEffect?.parameters,
         skipMode,
         state.nativeRuntime.cannotSkip
     ) {
         val frames = state.pendingDrawFrameCount ?: return@LaunchedEffect
         val frameCount = frames.coerceIn(1, 9_999)
+        val drawDrivenHaikeiParameters = when {
+            inlineHaikeiYureLayerEffect != null &&
+                inlineHaikeiYureLayerEffect.effectId == 100 &&
+                (inlineHaikeiYureLayerEffect.parameters.getOrNull(5) ?: 0) == 1 ->
+                    inlineHaikeiYureLayerEffect.parameters
+            state.screenEffectId == 100 && (state.screenEffectParameters.getOrNull(5) ?: 0) == 1 ->
+                state.screenEffectParameters
+            else -> null
+        }
+        val drawDrivenHaikeiDuration = drawDrivenHaikeiParameters
+            ?.firstOrNull()?.coerceIn(1, 9_999)
+
+        fun advanceDrawDrivenHaikei() {
+            val duration = drawDrivenHaikeiDuration ?: return
+            screenEffectFrame = SystemNnnVisualEffectMath.advanceDrawDrivenEffectFrame(
+                screenEffectFrame, 1, duration
+            )
+        }
+
         if (skipMode && state.nativeRuntime.cannotSkip <= 0) {
-            repeat(frameCount) { onDrawFrameProgress() }
+            repeat(frameCount) {
+                onDrawFrameProgress()
+                advanceDrawDrivenHaikei()
+            }
             onDrawFrameCompleted()
             return@LaunchedEffect
         }
@@ -542,6 +585,7 @@ fun SystemNnnPlayerScreen(
         repeat(frameCount) {
             delay(frameDelayMillis)
             onDrawFrameProgress()
+            advanceDrawDrivenHaikei()
         }
         onDrawFrameCompleted()
     }
@@ -1444,7 +1488,22 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                     "cycleFrame" to cycleFrame,
                     "durationFrames" to durationFrames,
                     "dstRect" to movedRect?.let { mapOf("x" to it.x, "y" to it.y, "w" to it.width, "h" to it.height) },
-                    "srcRect" to fromRect?.let { mapOf("x" to it.x, "y" to it.y, "w" to it.width, "h" to it.height) },
+                    "dstRectFrom" to fromRect?.let {
+                        mapOf("x" to it.x, "y" to it.y, "w" to it.width, "h" to it.height)
+                    },
+                    "srcRect" to mapOf(
+                        "x" to 0, "y" to 0,
+                        "w" to sprite.bitmap.width, "h" to sprite.bitmap.height
+                    ),
+                    "stretchBltPlacement" to if (isStretchBlt) {
+                        SystemNnnVisualEffectMath.stretchBltPlacement(
+                            safeReferenceWidth, safeReferenceHeight, rectX, rectY,
+                            sprite.bitmap.width, sprite.bitmap.height,
+                            stretchScaleX, stretchScaleY, stretchPivot
+                        )?.let {
+                            mapOf("left" to it.left, "top" to it.top, "w" to it.width, "h" to it.height)
+                        }
+                    } else null,
                     "particleCount" to if (isKe) (parameters.getOrNull(3) ?: 1) else null,
                     "visibleParticleCount" to if (isKe) keParticleStamps.size else null,
                     "particleSourceRects" to if (isKe) keParticleStamps.map { particle ->
@@ -1504,13 +1563,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
             )
             .width(viewportWidth * (sprite.bitmap.width.toFloat() / safeReferenceWidth))
             .height(viewportHeight * (sprite.bitmap.height.toFloat() / safeReferenceHeight))
-        isStretchBlt -> Modifier.align(Alignment.Center)
-            .offset(
-                x = viewportWidth * ((rectX - stretchPivot.x) / safeReferenceWidth),
-                y = viewportHeight * ((rectY - stretchPivot.y) / safeReferenceHeight)
-            )
-            .width(viewportWidth * (sprite.bitmap.width.toFloat() / safeReferenceWidth))
-            .height(viewportHeight * (sprite.bitmap.height.toFloat() / safeReferenceHeight))
+        isStretchBlt -> Modifier.fillMaxSize()
         isScroll -> Modifier.align(Alignment.TopStart).fillMaxSize()
         nativeRect != null -> Modifier.align(Alignment.TopStart).offset(xOffset, yOffset).width(width).height(height)
         else -> Modifier.align(Alignment.BottomCenter)
@@ -1543,7 +1596,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     val ctransColorFilter = ctransColor?.let { additiveColorFilter(it.red, it.green, it.blue) }
 
     Box(modifier = spriteModifier.graphicsLayer {
-        this.alpha = layerAlpha
+        this.alpha = if (isStretchBlt) 1f else layerAlpha
         // Keep per-pixel DWQ alpha masks isolated before source-over composition.
         this.compositingStrategy = if (sprite.bitmap.hasAlpha() || layerAlpha < 1f) {
             CompositingStrategy.Offscreen
@@ -1558,15 +1611,6 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
             transformOrigin = TransformOrigin(
                 (sprite.bitmap.width / 2f + turnPivot.x) / sprite.bitmap.width,
                 (sprite.bitmap.height / 2f + turnPivot.y) / sprite.bitmap.height
-            )
-        }
-        if (isStretchBlt) {
-            this.alpha = stretchAlpha
-            scaleX = stretchScaleX
-            scaleY = stretchScaleY
-            transformOrigin = TransformOrigin(
-                (sprite.bitmap.width / 2f + stretchPivot.x) / sprite.bitmap.width,
-                (sprite.bitmap.height / 2f + stretchPivot.y) / sprite.bitmap.height
             )
         }
     }) {
@@ -1718,14 +1762,41 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                 )
             }
             isStretchBlt -> {
-                Image(
-                    bitmap = sprite.bitmap.asImageBitmap(),
-                    contentDescription = sprite.contentDescription,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds,
-                    alignment = Alignment.TopStart,
-                    colorFilter = stretchColorFilter
-                )
+                // Match CEffectStretchBlt::Print: sample the complete source bitmap
+                // from (0,0), place it around the logical screen center, and let
+                // Canvas clip negative destination coordinates at the viewport.
+                Canvas(Modifier.fillMaxSize()) {
+                    val placement = SystemNnnVisualEffectMath.stretchBltPlacement(
+                        screenWidth = safeReferenceWidth,
+                        screenHeight = safeReferenceHeight,
+                        destinationX = rectX,
+                        destinationY = rectY,
+                        bitmapWidth = sprite.bitmap.width,
+                        bitmapHeight = sprite.bitmap.height,
+                        scaleX = stretchScaleX,
+                        scaleY = stretchScaleY,
+                        pivot = stretchPivot
+                    ) ?: return@Canvas
+                    val viewportScaleX = size.width / safeReferenceWidth
+                    val viewportScaleY = size.height / safeReferenceHeight
+                    val destination = IntOffset(
+                        (placement.left * viewportScaleX).roundToInt(),
+                        (placement.top * viewportScaleY).roundToInt()
+                    )
+                    val destinationSize = IntSize(
+                        (placement.width * viewportScaleX).roundToInt().coerceAtLeast(1),
+                        (placement.height * viewportScaleY).roundToInt().coerceAtLeast(1)
+                    )
+                    drawImage(
+                        image = sprite.bitmap.asImageBitmap(),
+                        srcOffset = IntOffset(0, 0),
+                        srcSize = IntSize(sprite.bitmap.width, sprite.bitmap.height),
+                        dstOffset = destination,
+                        dstSize = destinationSize,
+                        alpha = stretchAlpha,
+                        colorFilter = stretchColorFilter
+                    )
+                }
             }
             isScroll -> {
                 val wrapped = SystemNnnVisualEffectMath.scrollOffset(

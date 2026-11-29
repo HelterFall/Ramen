@@ -10,6 +10,13 @@ internal data class SystemNnnVisualOffset(
     val y: Float
 )
 
+internal data class SystemNnnStretchBltPlacement(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float
+)
+
 internal data class SystemNnnVisualBlend(
     val primaryAlpha: Float,
     val secondaryAlpha: Float
@@ -197,8 +204,9 @@ internal object SystemNnnVisualEffectMath {
     }
 
     /**
-     * Native HAIKEIYURE (100), layer-local mode only (para[5] == 0).
-     * Mode 1 calls MoveScreen() and is deliberately not represented here.
+     * Native HAIKEIYURE (100) displacement. The C++ Print path applies it
+     * either to a layer bitmap (para[5] == 0) or to the accumulated screen
+     * buffer with MoveScreen() (para[5] == 1).
      */
     fun haikeiYureOffset(frame: Int, parameters: List<Int>): SystemNnnVisualOffset {
         val duration = (parameters.getOrNull(0) ?: 20).coerceAtLeast(0)
@@ -239,6 +247,14 @@ internal object SystemNnnVisualEffectMath {
         val dx = -horizontal.toLong() + (horizontal.toLong() * 2L * waveX.toLong()) / 50L
         val dy = -vertical.toLong() + (vertical.toLong() * 2L * waveY.toLong()) / 50L
         return SystemNnnVisualOffset(dx.toFloat(), dy.toFloat())
+    }
+
+    /** Advance a Draw-driven native effect counter, clamped to its CountMax. */
+    fun advanceDrawDrivenEffectFrame(frame: Int, deltaFrames: Int, durationFrames: Int): Int {
+        val duration = durationFrames.coerceAtLeast(0)
+        return (frame.toLong() + deltaFrames.coerceAtLeast(0).toLong())
+            .coerceAtMost(duration.toLong())
+            .toInt()
     }
 
     /**
@@ -1031,6 +1047,38 @@ internal object SystemNnnVisualEffectMath {
             (parameters.getOrNull(1) ?: 0).toFloat(),
             (parameters.getOrNull(2) ?: 0).toFloat()
         )
+
+    /**
+     * Returns the full-bitmap destination in logical screen coordinates.
+     * destinationX/Y are native lp->dst.left/top offsets from screen center;
+     * they are never source-bitmap coordinates. Canvas clips negative edges.
+     */
+    fun stretchBltPlacement(
+        screenWidth: Float,
+        screenHeight: Float,
+        destinationX: Int,
+        destinationY: Int,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        scaleX: Float,
+        scaleY: Float,
+        pivot: SystemNnnVisualOffset
+    ): SystemNnnStretchBltPlacement? {
+        if (screenWidth <= 0f || screenHeight <= 0f ||
+            bitmapWidth <= 0 || bitmapHeight <= 0 ||
+            !scaleX.isFinite() || !scaleY.isFinite() ||
+            scaleX <= 0f || scaleY <= 0f
+        ) return null
+
+        val width = bitmapWidth * scaleX
+        val height = bitmapHeight * scaleY
+        return SystemNnnStretchBltPlacement(
+            left = screenWidth / 2f + destinationX - (bitmapWidth / 2f + pivot.x) * scaleX,
+            top = screenHeight / 2f + destinationY - (bitmapHeight / 2f + pivot.y) * scaleY,
+            width = width,
+            height = height
+        )
+    }
 
     /** Native STRETCHBLT color add/subtract; disabled means an unmodified source. */
     fun stretchBltColorOffset(frame: Int, parameters: List<Int>): SystemNnnVisualColor {

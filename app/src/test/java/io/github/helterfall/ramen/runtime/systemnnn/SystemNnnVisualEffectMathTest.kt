@@ -165,6 +165,30 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun stretchBltNegativeDestinationUsesFullBitmapSourceAndNativeCenterPlacement() {
+        val placement = checkNotNull(
+            SystemNnnVisualEffectMath.stretchBltPlacement(
+                screenWidth = 800f,
+                screenHeight = 600f,
+                destinationX = -85,
+                destinationY = 0,
+                bitmapWidth = 900,
+                bitmapHeight = 600,
+                scaleX = 1f,
+                scaleY = 1f,
+                pivot = SystemNnnVisualOffset(0f, 0f)
+            )
+        )
+
+        // C++ STRETCHBLT clips the destination against the screen; -85 is
+        // not a source x-coordinate and the full 900x600 bitmap is sampled.
+        assertEquals(-135f, placement.left, 0.001f)
+        assertEquals(0f, placement.top, 0.001f)
+        assertEquals(900f, placement.width, 0.001f)
+        assertEquals(600f, placement.height, 0.001f)
+    }
+
+    @Test
     fun stretchBltRespectsNativeAlphaModeAndColorAddSubFlag() {
         val alphaParameters = listOf(
             20, 0, 0, 100, 100, 100, 100, 0, 0, 2, 40, 100, 0, 0
@@ -785,6 +809,30 @@ class SystemNnnVisualEffectMathTest {
             effectLayers = emptyList()
         )
         assertEquals(listOf(1, 6, 7, 8, 9, 12), step131Layers)
+    }
+
+    @Test
+    fun haikeiYureScreenModeAdvancesOnDrawFramesAndProducesMovementForFilm18() {
+        val parameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0)
+
+        assertEquals(9_999, SystemNnnVisualEffectMath.nativeEffectDurationFrames(100, parameters))
+        assertEquals(240, SystemNnnVisualEffectMath.advanceDrawDrivenEffectFrame(0, 240, 9_999))
+        assertEquals(
+            SystemNnnVisualOffset(2f, 1f),
+            SystemNnnVisualEffectMath.haikeiYureOffset(0, parameters)
+        )
+        assertEquals(
+            SystemNnnVisualOffset(1f, -1f),
+            SystemNnnVisualEffectMath.haikeiYureOffset(1, parameters)
+        )
+        assertEquals(
+            SystemNnnVisualOffset(0f, -1f),
+            SystemNnnVisualEffectMath.haikeiYureOffset(240, parameters)
+        )
+        assertTrue((0..240).any {
+            val offset = SystemNnnVisualEffectMath.haikeiYureOffset(it, parameters)
+            offset.x != 0f || offset.y != 0f
+        })
     }
 
     @Test
