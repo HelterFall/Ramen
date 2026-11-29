@@ -98,7 +98,8 @@ class NscripterStaticScannerTest {
             val unsupported = report.unsupportedDirectives.associateBy { it.directive }
             assertEquals(listOf(3), unsupported["spi"]?.lineNumbers)
             assertEquals(listOf(4), unsupported["versionstr"]?.lineNumbers)
-            assertEquals(listOf(5, 6, 7, 8, 9), unsupported["effect"]?.lineNumbers)
+            // effect is implemented by the VM and must not be reported as unsupported.
+            assertFalse(unsupported.containsKey("effect"))
             assertEquals(listOf(10), unsupported["custom_header_directive"]?.lineNumbers)
 
             val json = scanner.toJson(report)
