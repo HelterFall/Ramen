@@ -669,15 +669,21 @@ class Hsp3BytecodeDecoderTest {
             0x200C, 1, // TYPE_MODCMD + EXFLG_1 command head
             0x200F, Hsp3BytecodeDecoder.PROGCMD_END
         )
-        withProgram(createAx(code)) { program ->
+        withProgram(
+            createAx(
+                code,
+                objectTempWordOffsets = listOf(0),
+                functionInfoRecords = listOf(Triple(-3, 0, 0), Triple(-1, 0, 0))
+            )
+        ) { program ->
             val decoder = Hsp3BytecodeDecoder()
             val instructions = decoder.decode(program)
 
             assertEquals(3, instructions.size)
             assertTrue(instructions[0] is Hsp3Instruction.NativeCommand)
-            val moduleCommand = instructions[1] as Hsp3Instruction.NativeCommand
-            assertEquals(Hsp3BytecodeDecoder.TYPE_MODCMD, moduleCommand.commandType)
-            assertEquals(1, moduleCommand.commandId)
+            val moduleCommand = instructions[1] as Hsp3Instruction.ModuleCall
+            assertEquals(1, moduleCommand.functionIndex)
+            assertEquals(0, moduleCommand.targetInstruction)
             assertTrue(
                 decoder.diagnostics.none {
                     it.message.contains("postfix expression leaves")
@@ -936,15 +942,19 @@ class Hsp3BytecodeDecoderTest {
     private fun createAx(
         words: List<Int>,
         objectTempWordOffsets: List<Int> = emptyList(),
-        moduleParameters: List<Triple<Int, Int, Int>> = emptyList()
+        moduleParameters: List<Triple<Int, Int, Int>> = emptyList(),
+        functionInfoRecords: List<Triple<Int, Int, Int>> = emptyList()
     ): ByteArray {
         val codeSize = words.size * 2
         val objectTempOffset = if (objectTempWordOffsets.isEmpty()) 0 else 0x60 + codeSize
         val objectTempSize = objectTempWordOffsets.size * Int.SIZE_BYTES
-        val moduleInfoOffset = if (moduleParameters.isEmpty()) 0
+        val functionInfoOffset = if (functionInfoRecords.isEmpty()) 0
             else 0x60 + codeSize + objectTempSize
+        val functionInfoSize = functionInfoRecords.size * 28
+        val moduleInfoOffset = if (moduleParameters.isEmpty()) 0
+            else 0x60 + codeSize + objectTempSize + functionInfoSize
         val moduleInfoSize = moduleParameters.size * 8
-        val bytes = ByteArray(0x60 + codeSize + objectTempSize + moduleInfoSize)
+        val bytes = ByteArray(0x60 + codeSize + objectTempSize + functionInfoSize + moduleInfoSize)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0)
         putUInt32(bytes, 4, 0x301L)
         putUInt32(bytes, 8, 64L)
@@ -953,6 +963,8 @@ class Hsp3BytecodeDecoderTest {
         putUInt32(bytes, 20, codeSize.toLong())
         putUInt32(bytes, 32, objectTempOffset.toLong())
         putUInt32(bytes, 36, objectTempSize.toLong())
+        putUInt32(bytes, 56, functionInfoOffset.toLong())
+        putUInt32(bytes, 60, functionInfoSize.toLong())
         putUInt32(bytes, 64, moduleInfoOffset.toLong())
         putUInt32(bytes, 68, moduleInfoSize.toLong())
 
@@ -961,6 +973,17 @@ class Hsp3BytecodeDecoderTest {
         }
         objectTempWordOffsets.forEachIndexed { index, wordOffset ->
             putUInt32(bytes, objectTempOffset + index * Int.SIZE_BYTES, wordOffset.toLong())
+        }
+        functionInfoRecords.forEachIndexed { index, info ->
+            val offset = functionInfoOffset + index * 28
+            putUInt16(bytes, offset, info.first)
+            putUInt16(bytes, offset + 2, 0)
+            putUInt32(bytes, offset + 4, info.second.toLong())
+            putUInt32(bytes, offset + 8, 0)
+            putUInt32(bytes, offset + 12, 0)
+            putUInt32(bytes, offset + 16, 0)
+            putUInt32(bytes, offset + 20, info.third.toLong())
+            putUInt32(bytes, offset + 24, 0)
         }
         moduleParameters.forEachIndexed { index, parameter ->
             val offset = moduleInfoOffset + index * 8
