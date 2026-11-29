@@ -57,7 +57,8 @@ data class NscripterSceneState(
     val clickIndicatorVisible: Boolean = false,
     val clickIndicatorX: Int = 0, val clickIndicatorY: Int = 0,
     val isTyping: Boolean = false,
-    val menuWindowStyle: NscripterMenuWindowStyle = NscripterMenuWindowStyle()
+    val menuWindowStyle: NscripterMenuWindowStyle = NscripterMenuWindowStyle(),
+    val useWheel: Boolean = false
 ) : Serializable
 
 data class NscripterSavedGame(
@@ -119,6 +120,7 @@ class NscripterVirtualMachine(
     private var selectedDefaultSpeed = 20
     private val effectDefinitions = HashMap<Int, NscripterEffectDefinition>()
     private var textGosubDestination: String? = null
+    private var textGosubCallStackDepth: Int? = null
     private var pendingTextSteps: List<TextPrintStep>? = null
     private var pendingTextIndex = 0
     private var pendingWaitMillis = 0
@@ -209,6 +211,7 @@ class NscripterVirtualMachine(
                     } else {
                         scene.copy(background = image, backgroundColor = null, backgroundEffect = effect)
                     }
+                    resolveEffectFrame(effect)?.let { return it }
                 }
                 "lsp", "lsph" -> executeSpriteLoad(instruction, args)
                 "csp" -> {
@@ -231,13 +234,7 @@ class NscripterVirtualMachine(
                 "repaint" -> return NscripterVmYield.Frame(scene)
                 "print" -> {
                     val effectId = args.firstOrNull()?.let(::value) ?: 1
-                    if (effectId != 0) {
-                        val effect = effectDefinitions[effectId]
-                        val directType = effectId.takeIf { it in 2..18 }
-                        val duration = effect?.durationMillis ?: if (directType != null) 500 else 0
-                        val type = effect?.effectType ?: directType ?: 1
-                        return NscripterVmYield.Frame(scene, duration.coerceIn(0, 10000), type)
-                    }
+                    resolveEffectFrame(effectId)?.let { return it }
                 }
                 "windowback" -> scene = scene.copy(windowBack = true)
                 "btndef" -> scene = scene.copy(
@@ -304,7 +301,8 @@ class NscripterVirtualMachine(
                             columns = columnCount, lines = value(args[3]).coerceAtLeast(1),
                             fontSizeX = fontWidth, fontSizeY = value(args[5]).coerceAtLeast(1),
                             pitchX = value(args[6]), pitchY = value(args[7]),
-                            speed = value(args[8]).coerceIn(0, 1000),
+                            // -1 is the NScripter sentinel for the selected defaultspeed.
+                            speed = value(args[8]).coerceIn(-1, 1000),
                             bold = value(args[9]) != 0,
                             shadow = value(args[10]) != 0,
                             isWindow = backdropVisible,
@@ -333,6 +331,24 @@ class NscripterVirtualMachine(
                     defaultSpeeds = args.take(3).map { value(it).coerceIn(0, 1000) }
                     selectedDefaultSpeed = defaultSpeeds[1]
                 }
+                "defmp3vol" -> audioActions += NscripterAudioAction(
+                    NSCRIPTER_BGM_CHANNEL, null, false, false,
+                    value(args.firstOrNull() ?: "100").coerceIn(0, 100)
+                )
+                "defsevol" -> audioActions += NscripterAudioAction(
+                    -1, null, false, false,
+                    value(args.firstOrNull() ?: "100").coerceIn(0, 100)
+                )
+                "defvoicevol" -> audioActions += NscripterAudioAction(
+                    0, null, false, false,
+                    value(args.firstOrNull() ?: "100").coerceIn(0, 100)
+                )
+                "usewheel" -> scene = scene.copy(useWheel = true)
+                // These are configuration/platform declarations with no separate
+                // runtime action on Android: image plugins are native decoders,
+                // CD-DA and Windows menus/modes are not part of this player.
+                "spi", "versionstr", "cdfadeout", "globalon", "kidokuskip",
+                "killmenu", "mode_ext", "mode_wave_demo" -> Unit
                 "effect" -> {
                     requireArgs(instruction, args, 2)
                     val id = value(args[0])
@@ -505,6 +521,9 @@ class NscripterVirtualMachine(
                 "return" -> {
                     if (callStack.isEmpty()) throw IOException("return without gosub.")
                     pc = callStack.removeLast()
+                    if (textGosubCallStackDepth == callStack.size) {
+                        textGosubCallStackDepth = null
+                    }
                 }
                 "wait" -> {
                     val millis = value(args.firstOrNull() ?: "0").coerceIn(0, 60000)
@@ -557,17 +576,21 @@ class NscripterVirtualMachine(
             return true
         }
         return when (waitState) {
-            WaitState.TAP, WaitState.PAGE, WaitState.TIMER -> {
-                waitState = WaitState.NONE
-                scene = scene.copy(
-                    dialogue = "", clickIndicatorVisible = false,
-                    clickIndicatorX = 0, clickIndicatorY = 0, isTyping = false
-                )
-                true
+            WaitState.TAP, WaitState.PAGE, WaitState.TAP_CONTINUE -> {
+                if (textGosubDestination != null && textGosubCallStackDepth == null) {
+                    enterTextGosub()
+                } else {
+                    waitState = WaitState.NONE
+                    scene = scene.copy(
+                        dialogue = if (waitState == WaitState.PAGE || waitState == WaitState.TAP) "" else scene.dialogue,
+                        clickIndicatorVisible = false,
+                        clickIndicatorX = 0, clickIndicatorY = 0, isTyping = false
+                    )
+                    true
+                }
             }
-            WaitState.TAP_CONTINUE -> {
+            WaitState.TIMER -> {
                 waitState = WaitState.NONE
-                scene = scene.copy(clickIndicatorVisible = false)
                 true
             }
             else -> false
@@ -584,8 +607,11 @@ class NscripterVirtualMachine(
 
     fun hasTextGosub(): Boolean = textGosubDestination != null
 
-    fun invokeTextGosub(): Boolean {
+    fun invokeTextGosub(): Boolean = enterTextGosub()
+
+    private fun enterTextGosub(): Boolean {
         val destination = textGosubDestination ?: return false
+        if (textGosubCallStackDepth != null) return false
         if (pendingTextSteps != null) {
             val steps = pendingTextSteps.orEmpty()
             while (pendingTextIndex < steps.size) {
@@ -597,6 +623,7 @@ class NscripterVirtualMachine(
             scene = scene.copy(isTyping = false, clickIndicatorVisible = false)
         }
         waitState = WaitState.NONE
+        textGosubCallStackDepth = callStack.size
         callStack.addLast(pc)
         jump(destination)
         return true
@@ -1029,6 +1056,16 @@ class NscripterVirtualMachine(
         waitState = destinationWait
     }
 
+    private fun resolveEffectFrame(effectId: Int): NscripterVmYield.Frame? {
+        if (effectId <= 1) return null
+        val definition = effectDefinitions[effectId]
+        val directType = effectId.takeIf { it in 2..18 }
+        val duration = definition?.durationMillis ?: if (directType != null) 500 else 0
+        if (duration <= 0) return null
+        val type = definition?.effectType ?: directType ?: 1
+        return NscripterVmYield.Frame(scene, duration.coerceIn(0, 10000), type)
+    }
+
     private fun textCursor(text: String): Pair<Int, Int> {
         val window = scene.textWindow
         val columns = window.columns.coerceAtLeast(1)
@@ -1049,7 +1086,8 @@ class NscripterVirtualMachine(
 
     private fun createTextPrintSteps(text: String): List<TextPrintStep> {
         val steps = ArrayList<TextPrintStep>()
-        var speed = scene.textWindow.speed.coerceIn(0, 1000)
+        val configuredSpeed = scene.textWindow.speed
+        var speed = if (configuredSpeed < 0) selectedDefaultSpeed else configuredSpeed.coerceIn(0, 1000)
         var cursor = 0
         val controls = Regex("(?i)!sd|!s\\s*\\d+|!w\\s*\\d+")
         while (cursor < text.length) {
@@ -1238,6 +1276,7 @@ class NscripterVirtualMachine(
         scene = saved.scene
         loops.clear()
         callStack.clear()
+        textGosubCallStackDepth = null
     }
 
     private fun requireArgs(instruction: NscripterInstruction, args: List<String>, count: Int) {
