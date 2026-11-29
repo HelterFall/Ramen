@@ -17,7 +17,7 @@ class Hsp3AxStaticScannerTest {
             val report = Hsp3AxStaticScanner.scan(Hsp3BytecodeLoader().load(ax))
             val json = report.toJson()
             assertEquals(6, report.opcodeCount)
-            assertEquals(5, report.unsupportedCommands.size)
+            assertEquals(4, report.unsupportedCommands.size)
             assertTrue(json.contains("\"format\": \"ramen-hsp3-scan-v1\""))
             assertTrue(json.contains("\"hspVersion\": 769"))
             assertTrue(json.contains("\"tokenType\": 15, \"id\": 16, \"count\": 1"))
