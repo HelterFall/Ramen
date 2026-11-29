@@ -73,6 +73,20 @@ import kotlin.math.roundToInt
  * Presentational SPT scene. Scene commands and resource IDs are decoded by the
  * runtime ViewModel; this composable only renders already-resolved Bitmaps.
  */
+internal suspend fun captureSystemNnnScreenEffectPrefix(
+    layer: androidx.compose.ui.graphics.layer.GraphicsLayer
+): Bitmap? {
+    // Frame callbacks run before drawing; the second boundary guarantees
+    // that the preceding frame recorded the prefix into this GraphicsLayer.
+    repeat(2) { withFrameNanos { } }
+    val viewport = layer.toImageBitmap().asAndroidBitmap()
+    return if (viewport.width > 0 && viewport.height > 0) {
+        viewport.copy(Bitmap.Config.ARGB_8888, true)
+    } else {
+        null
+    }
+}
+
 @Composable
 fun SystemNnnPlayerScreen(
     state: SystemNnnPlayerUiState,
@@ -216,17 +230,8 @@ fun SystemNnnPlayerScreen(
         }
         var captured: Bitmap? = null
         var lastFailure: Throwable? = null
-        // withFrameNanos resumes before the frame's draw phase. Wait for two
-        // frame boundaries so the prefix GraphicsLayer has actually recorded
-        // the new scene before reading it.
-        repeat(2) { withFrameNanos { } }
         val attempt = runCatching {
-            val viewport = screenEffectPrefixCaptureLayer.toImageBitmap().asAndroidBitmap()
-            if (viewport.width > 0 && viewport.height > 0) {
-                viewport.copy(Bitmap.Config.ARGB_8888, true)
-            } else {
-                null
-            }
+            captureSystemNnnScreenEffectPrefix(screenEffectPrefixCaptureLayer)
         }
         if (attempt.isFailure) lastFailure = attempt.exceptionOrNull()
         captured = attempt.getOrNull()
@@ -2467,7 +2472,7 @@ private fun visualEffectRandom(value: Int): Int {
 private val NATIVE_SCREEN_BUFFER_RENDER_EFFECTS = setOf(2, 20, 22, 29, 31, 43, 50, 69, 71, 74, 100)
 
 @Composable
-private fun SystemNnnScreenEffectOverlay(
+internal fun SystemNnnScreenEffectOverlay(
     effectId: Int,
     parameters: List<Int>,
     frame: Int,
