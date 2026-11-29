@@ -695,6 +695,45 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun sdimStringBufferExpandsForNoteloadBeyondInitialCapacity() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        val contents = "noteload expands a 16-byte sdim buffer"
+        val storage = MemoryFileStorage(
+            mutableMapOf(
+                "large.txt" to contents.toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+            )
+        )
+
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(), fileStorage = storage
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.Dimension(4, listOf(int(16)), stringBuffer = true),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_INTCMD,
+                    Hsp3BytecodeDecoder.INTCMD_NOTESEL,
+                    listOf(variable(4))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_INTCMD,
+                    Hsp3BytecodeDecoder.INTCMD_NOTELOAD,
+                    listOf(string("large.txt"))
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(Hsp3RuntimeValue.StringValue(contents), snapshot.values[4])
+    }
+
+    @Test
     fun memcpyAndMemsetCopyAndFillBoundedVariableBufferBytes() {
         fun int(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
@@ -774,6 +813,28 @@ class Hsp3VirtualMachineTest {
         )
         assertEquals(Hsp3VmStatus.ENDED, gosub.status)
         assertEquals(33, gosub.variables[3])
+    }
+
+    @Test
+    fun oncmdRegistersLabelWithTwoArgumentGosubForm() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        val vm = Hsp3VirtualMachine(RecordingGraphics())
+        val snapshot = vm.runSlice(
+            listOf(
+                Hsp3Instruction.OnCmdRegister(
+                    targetCodeOffset = 0x456,
+                    messageId = int(73),
+                    gosub = true
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(0x456, vm.commandEventTarget(73))
+        assertEquals(true, vm.commandEventUsesGosub(73))
     }
 
     @Test
