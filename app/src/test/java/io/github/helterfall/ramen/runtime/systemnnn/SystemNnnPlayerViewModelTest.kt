@@ -1,5 +1,6 @@
 package io.github.helterfall.ramen.runtime.systemnnn
 
+import android.graphics.Bitmap
 import io.github.helterfall.ramen.parser.SystemNnnScript
 import io.github.helterfall.ramen.parser.SystemNnnTextEntry
 import java.io.IOException
@@ -1238,4 +1239,49 @@ class SystemNnnPlayerViewModelTest {
 
         override fun close() = Unit
     }
+
+    @Test
+    fun clearImageLayerOneDoesNotRemoveAnUnclearedLayerFourBackground() {
+        val offsets = recordOffsets()
+        val decoder = FakeDecoder(
+            mapOf(
+                offsets[0] to SystemNnnDecodedCommand.LoadImageLayer(
+                    nextCommandOffset = offsets[1],
+                    layerIndex = 4,
+                    resourceId = "ta_020300hy"
+                ),
+                offsets[1] to SystemNnnDecodedCommand.LoadImageLayer(
+                    nextCommandOffset = offsets[2],
+                    layerIndex = 1,
+                    resourceId = "bgkhy"
+                ),
+                offsets[2] to SystemNnnDecodedCommand.ClearImageLayer(
+                    nextCommandOffset = offsets[3],
+                    layerIndex = 1
+                ),
+                offsets[3] to SystemNnnDecodedCommand.Dialogue(
+                    nextCommandOffset = offsets[4],
+                    textEntryOffset = textOffset(0)
+                )
+            )
+        )
+        val assets = object : SystemNnnSceneAssetResolver {
+            override fun loadBitmap(resourceId: String): Bitmap {
+                val height = if (resourceId == "ta_020300hy") 300 else 600
+                return Bitmap.createBitmap(800, height, Bitmap.Config.ARGB_8888)
+            }
+        }
+        val viewModel = SystemNnnPlayerViewModel()
+
+        viewModel.start(testScript(), decoder, assets)
+
+        assertEquals(
+            "ta_020300hy",
+            viewModel.uiState.sprites.single { it.layerIndex == 4 }.resourceId
+        )
+        assertFalse(viewModel.uiState.sprites.any { it.layerIndex == 1 })
+        assertNull(viewModel.uiState.errorMessage)
+    }
+
+
 }
