@@ -732,7 +732,11 @@ class SystemNnnVisualEffectMathTest {
         assertTrue(SystemNnnVisualEffectMath.flashState(1, parameters).drawsFill)
         assertFalse(SystemNnnVisualEffectMath.flashState(2, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(5, parameters).drawsFill)
-        assertTrue(SystemNnnVisualEffectMath.flashState(20, parameters).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(15, parameters).drawsFill)
+        assertFalse(
+            "The CountMax frame must not freeze a pulse that restarts at period 5",
+            SystemNnnVisualEffectMath.flashState(20, parameters).drawsFill
+        )
         assertFalse(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
     }
 
@@ -1180,6 +1184,17 @@ class SystemNnnVisualEffectMathTest {
             10, 0, listOf(60, 0, 0, 0, 0)
         ))
         assertEquals(1f, fadeIn.alpha, 0.001f)
+    }
+
+    @Test
+    fun flashDoesNotFreezeWhenCountMaxCoincidesWithAnOnPulse() {
+        val parameters = listOf(46, 2, 21, 0, 0, 0)
+
+        assertTrue(SystemNnnVisualEffectMath.flashState(23, parameters).drawsFill)
+        assertFalse(
+            "Frame 46 is CountMax and would otherwise restart the 2-on pulse",
+            SystemNnnVisualEffectMath.flashState(46, parameters).drawsFill
+        )
     }
 
     @Test
