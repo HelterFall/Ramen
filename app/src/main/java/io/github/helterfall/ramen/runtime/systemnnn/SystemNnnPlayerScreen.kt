@@ -66,7 +66,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
+import androidx.compose.runtime.snapshotFlow
 import kotlin.math.roundToInt
 
 /**
@@ -84,6 +89,24 @@ internal suspend fun captureSystemNnnScreenEffectPrefix(
         viewport.copy(Bitmap.Config.ARGB_8888, true)
     } else {
         null
+    }
+}
+
+/**
+ * Collects fresh native screen-buffer prefixes without tying the capture
+ * coroutine to each animation frame. Slow captures intentionally conflate
+ * intermediate frame requests instead of accumulating stale bitmaps.
+ */
+internal suspend fun collectSystemNnnScreenEffectPrefixFrames(
+    layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    frames: Flow<Int>,
+    onCapture: (requestedFrame: Int, bitmap: Bitmap?, failure: Throwable?) -> Unit
+) {
+    frames.conflate().collect { requestedFrame ->
+        val attempt = runCatching { captureSystemNnnScreenEffectPrefix(layer) }
+        val failure = attempt.exceptionOrNull()
+        if (failure is CancellationException) throw failure
+        onCapture(requestedFrame, attempt.getOrNull(), failure)
     }
 }
 
@@ -207,7 +230,6 @@ fun SystemNnnPlayerScreen(
         state.layerEffects,
         state.backgroundBitmap,
         state.overrapProgress,
-        screenEffectFrame,
         viewportSizePx
     )
     LaunchedEffect(screenEffectCaptureKey) {
@@ -228,44 +250,43 @@ fun SystemNnnPlayerScreen(
             screenEffectSourceBitmap = null
             screenEffectSourceBitmapKey = null
         }
-        var captured: Bitmap? = null
-        var lastFailure: Throwable? = null
-        val attempt = runCatching {
-            captureSystemNnnScreenEffectPrefix(screenEffectPrefixCaptureLayer)
-        }
-        if (attempt.isFailure) lastFailure = attempt.exceptionOrNull()
-        captured = attempt.getOrNull()
-        lastFailure?.let { failure ->
-            SystemNnnDiagnosticLog.active?.recordException(
-                "screen_effect_capture_failure",
-                failure,
-                "effectId=$effectId frame=$screenEffectFrame"
-            )
-        }
-        if (captured != null) {
-            screenEffectSourceBitmap = captured
-            screenEffectSourceBitmapKey = screenEffectKey
-        }
-        if (captured == null) {
-            SystemNnnDiagnosticLog.active?.recordTrace(
-                "screen_effect_capture_missing",
-                mapOf(
-                    "effectId" to effectId,
-                    "frame" to screenEffectFrame,
-                    "viewportSize" to mapOf("width" to viewportSizePx.width, "height" to viewportSizePx.height),
-                    "attempts" to 1
+        collectSystemNnnScreenEffectPrefixFrames(
+            layer = screenEffectPrefixCaptureLayer,
+            frames = snapshotFlow { screenEffectFrame }
+        ) { requestedFrame, captured, failure ->
+            failure?.let {
+                SystemNnnDiagnosticLog.active?.recordException(
+                    "screen_effect_capture_failure",
+                    it,
+                    "effectId=$effectId requestedFrame=$requestedFrame currentFrame=$screenEffectFrame"
                 )
-            )
-        } else {
-            SystemNnnDiagnosticLog.active?.recordTrace(
-                "screen_effect_capture_ready",
-                mapOf(
-                    "effectId" to effectId,
-                    "frame" to screenEffectFrame,
-                    "sourceWidth" to captured.width,
-                    "sourceHeight" to captured.height
+            }
+            val capturedFrame = screenEffectFrame
+            if (captured != null) {
+                screenEffectSourceBitmap = captured
+                screenEffectSourceBitmapKey = screenEffectKey
+                SystemNnnDiagnosticLog.active?.recordTrace(
+                    "screen_effect_capture_ready",
+                    mapOf(
+                        "effectId" to effectId,
+                        "frame" to capturedFrame,
+                        "requestedFrame" to requestedFrame,
+                        "sourceWidth" to captured.width,
+                        "sourceHeight" to captured.height
+                    )
                 )
-            )
+            } else {
+                SystemNnnDiagnosticLog.active?.recordTrace(
+                    "screen_effect_capture_missing",
+                    mapOf(
+                        "effectId" to effectId,
+                        "frame" to capturedFrame,
+                        "requestedFrame" to requestedFrame,
+                        "viewportSize" to mapOf("width" to viewportSizePx.width, "height" to viewportSizePx.height),
+                        "attempts" to 1
+                    )
+                )
+            }
         }
     }
 
