@@ -805,7 +805,7 @@ class Hsp3VirtualMachine(
                     val index = intArg(1, -1)
                     if (index < 0) lines += lineText
                     else lines.add(index.coerceAtMost(lines.size), lineText)
-                    writeSelectedNote(lines.joinToString("\\n"))
+                    writeSelectedNote(lines.joinToString("\n"))
                     statValue = lines.size
                 }
                 Hsp3BytecodeDecoder.INTCMD_NOTEDEL -> {
@@ -815,7 +815,7 @@ class Hsp3VirtualMachine(
                         throw IOException("HSP notedel line index is outside the selected note buffer.")
                     }
                     lines.removeAt(index)
-                    writeSelectedNote(lines.joinToString("\\n"))
+                    writeSelectedNote(lines.joinToString("\n"))
                     statValue = lines.size
                 }
                 Hsp3BytecodeDecoder.INTCMD_NOTELOAD -> {
@@ -1127,13 +1127,13 @@ class Hsp3VirtualMachine(
         val lines = mutableListOf<String>()
         var start = 0
         for (index in text.indices) {
-            if (text[index] == '\\n') {
-                lines += text.substring(start, index).removeSuffix("\\r")
+            if (text[index] == '\n') {
+                lines += text.substring(start, index).removeSuffix("\r")
                 start = index + 1
             }
         }
-        if (start < text.length || !text.endsWith('\\n')) {
-            lines += text.substring(start).removeSuffix("\\r")
+        if (start < text.length || !text.endsWith('\n')) {
+            lines += text.substring(start).removeSuffix("\r")
         }
         return lines
     }
