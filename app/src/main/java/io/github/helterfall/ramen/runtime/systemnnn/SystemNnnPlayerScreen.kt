@@ -113,6 +113,7 @@ fun SystemNnnPlayerScreen(
         inlineHaikeiYureLayerEffect?.layerIndex,
         inlineHaikeiYureLayerEffect?.effectId,
         inlineHaikeiYureLayerEffect?.parameters,
+        inlineHaikeiYureLayerEffect?.commandOffset
     )
     var screenEffectFrame by remember(screenEffectKey) { mutableIntStateOf(0) }
 
@@ -549,6 +550,7 @@ fun SystemNnnPlayerScreen(
         inlineHaikeiYureLayerEffect?.layerIndex,
         inlineHaikeiYureLayerEffect?.effectId,
         inlineHaikeiYureLayerEffect?.parameters,
+        inlineHaikeiYureLayerEffect?.commandOffset,
         skipMode,
         state.nativeRuntime.cannotSkip
     ) {
@@ -1497,7 +1499,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                     ),
                     "stretchBltPlacement" to if (isStretchBlt) {
                         SystemNnnVisualEffectMath.stretchBltPlacement(
-                            safeReferenceWidth, safeReferenceHeight, rectX, rectY,
+                            referenceWidth.coerceAtLeast(1f), referenceHeight.coerceAtLeast(1f), rectX, rectY,
                             sprite.bitmap.width, sprite.bitmap.height,
                             stretchScaleX, stretchScaleY, stretchPivot
                         )?.let {
