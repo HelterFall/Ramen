@@ -186,6 +186,24 @@ class SystemNnnVisualEffectMathTest {
         assertEquals(0f, placement.top, 0.001f)
         assertEquals(900f, placement.width, 0.001f)
         assertEquals(600f, placement.height, 0.001f)
+
+        val native101Percent = checkNotNull(
+            SystemNnnVisualEffectMath.stretchBltPlacement(
+                screenWidth = 800f,
+                screenHeight = 600f,
+                destinationX = -85,
+                destinationY = 0,
+                bitmapWidth = 900,
+                bitmapHeight = 600,
+                scaleX = 1.01f,
+                scaleY = 1.01f,
+                pivot = SystemNnnVisualOffset(0f, 0f)
+            )
+        )
+        assertEquals(-139f, native101Percent.left, 0.001f)
+        assertEquals(-3f, native101Percent.top, 0.001f)
+        assertEquals(909f, native101Percent.width, 0.001f)
+        assertEquals(606f, native101Percent.height, 0.001f)
     }
 
     @Test

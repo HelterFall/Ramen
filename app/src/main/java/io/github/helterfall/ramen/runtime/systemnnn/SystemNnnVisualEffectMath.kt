@@ -1070,13 +1070,24 @@ internal object SystemNnnVisualEffectMath {
             scaleX <= 0f || scaleY <= 0f
         ) return null
 
-        val width = bitmapWidth * scaleX
-        val height = bitmapHeight * scaleY
+        // The Android/TINYAN3DLIB implementation rounds the destination
+        // size first, then uses integer division for the scaled image center.
+        val destinationWidth = (bitmapWidth * scaleX + 0.5f).toInt()
+        val destinationHeight = (bitmapHeight * scaleY + 0.5f).toInt()
+        if (destinationWidth < 1 || destinationHeight < 1) return null
+        val scaledCenterX = (
+            (bitmapWidth / 2 + pivot.x.toInt()).toLong() * destinationWidth.toLong() /
+                bitmapWidth.toLong()
+            ).toInt()
+        val scaledCenterY = (
+            (bitmapHeight / 2 + pivot.y.toInt()).toLong() * destinationHeight.toLong() /
+                bitmapHeight.toLong()
+            ).toInt()
         return SystemNnnStretchBltPlacement(
-            left = screenWidth / 2f + destinationX - (bitmapWidth / 2f + pivot.x) * scaleX,
-            top = screenHeight / 2f + destinationY - (bitmapHeight / 2f + pivot.y) * scaleY,
-            width = width,
-            height = height
+            left = (screenWidth.toInt() / 2 + destinationX - scaledCenterX).toFloat(),
+            top = (screenHeight.toInt() / 2 + destinationY - scaledCenterY).toFloat(),
+            width = destinationWidth.toFloat(),
+            height = destinationHeight.toFloat()
         )
     }
 
