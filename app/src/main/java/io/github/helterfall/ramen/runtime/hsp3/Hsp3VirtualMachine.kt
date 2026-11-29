@@ -1401,9 +1401,12 @@ class Hsp3VirtualMachine(
             throw IOException("HSP newmod FINFO[${tag.subId}] is not a module structure.")
         }
         val instance = Hsp3RuntimeValue.ModuleValue(tag.subId)
+        // OpenHSP stores the MPTYPE_STRUCTTAG descriptor as the first
+        // MINFO entry in a structure's parameter range; actual fields follow it.
+        val memberCount = (structInfo.parameterCount - 1).coerceAtLeast(0)
         val fields = externalLibraries.moduleParameters
-            .drop(structInfo.parameterIndex)
-            .take(structInfo.parameterCount)
+            .drop(structInfo.parameterIndex + 1)
+            .take(memberCount)
         fields.forEachIndexed { argumentIndex, field ->
             val initialValue = instruction.initializers.getOrNull(argumentIndex)?.let(::evaluate)
                 ?: defaultModuleFieldValue(field.memberType)
