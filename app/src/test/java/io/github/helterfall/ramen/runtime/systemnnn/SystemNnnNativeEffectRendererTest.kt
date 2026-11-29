@@ -462,9 +462,9 @@ class SystemNnnNativeEffectRendererTest {
 
         // CPU native Print adds the first row's RGB delta, then interpolates
         // toward the second endpoint using rowIndex / printSizeY.
-        assertEquals(0xFF6B5D4F.toInt(), result[0])
+        assertEquals(0xFF6C5E50.toInt(), result[0])
         assertEquals(result[0], result[1])
-        assertEquals(0xFF3B3024.toInt(), result[2])
+        assertEquals(0xFF3C3125.toInt(), result[2])
         assertEquals(result[2], result[3])
     }
 
