@@ -285,10 +285,15 @@ internal object SystemNnnVisualEffectMath {
     }
 
     /**
-     * Native CEffectCloud only advances its scroll offsets after CountUp
-     * increments the effect counter. A zero CountMax never advances.
+     * The Android software CLOUD path is continuously animated while its
+     * native mode uses CountMax=0. Keep its clock independent of DRAW so it
+     * continues while the script is waiting for player input.
      */
-    fun cloudShouldAdvance(countMax: Int): Boolean = countMax > 0
+    fun cloudShouldAdvance(countMax: Int): Boolean = countMax == 0
+
+    /** GRADATION must never expose an ungraded viewport while its capture is pending. */
+    fun shouldDrawGradationCaptureFallback(effectId: Int, sourceAvailable: Boolean): Boolean =
+        effectId == 50 && !sourceAvailable
 
     /**
      * Native software CLOUD (82) path observed in the supplied SPT diagnostics:
