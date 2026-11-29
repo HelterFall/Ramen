@@ -2323,6 +2323,11 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         // Native CBackExecClass::SetDrawMode switches m_backExecMode
                         // to DRAW; stale OVERAP snapshots must not bleed into this scene.
                         uiState = uiState.applyNativeDrawMode(startsPreparedOverrap)
+                        if (!startsPreparedOverrap) {
+                            preparedOverrapBitmap?.let(::releaseUnpublishedBitmap)
+                            preparedOverrapBitmap = null
+                            overrapPrepared = false
+                        }
                         validateNativeBankIdentity(
                             pendingBackgroundBankNamespace,
                             pendingBackgroundBankSlot
