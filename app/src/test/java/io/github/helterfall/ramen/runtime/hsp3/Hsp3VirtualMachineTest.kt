@@ -743,6 +743,80 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun multidimensionalSdimStoresAndExpandsEachStringElement() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(index: Int, vararg indices: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Variable(index, indices.map(::int))
+        )
+
+        val expandedText = "independent-sdim-cell-".repeat(5)
+        assertTrue(expandedText.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size > 64)
+
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                // sdim arr, 64, 4, 3
+                Hsp3Instruction.Dimension(
+                    4, listOf(int(64), int(4), int(3)), stringBuffer = true
+                ),
+                Hsp3Instruction.Assign(
+                    4,
+                    Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    string(expandedText),
+                    arrayIndices = listOf(int(2), int(1))
+                ),
+                Hsp3Instruction.Assign(
+                    5, Hsp3BytecodeDecoder.CALCCODE_EQ, variable(4, 2, 1)
+                ),
+                Hsp3Instruction.Assign(
+                    4,
+                    Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    string("separate cell"),
+                    arrayIndices = listOf(int(1), int(2))
+                ),
+                Hsp3Instruction.Assign(
+                    6, Hsp3BytecodeDecoder.CALCCODE_EQ, variable(4, 1, 2)
+                ),
+                // The VM accepts all four OpenHSP sdim dimensions as well.
+                Hsp3Instruction.Dimension(
+                    7, listOf(int(64), int(2), int(2), int(2), int(2)), stringBuffer = true
+                ),
+                Hsp3Instruction.Assign(
+                    7,
+                    Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    string("four dimensions"),
+                    arrayIndices = listOf(int(1), int(0), int(1), int(1))
+                ),
+                Hsp3Instruction.Assign(
+                    8, Hsp3BytecodeDecoder.CALCCODE_EQ, variable(7, 1, 0, 1, 1)
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(
+            Hsp3RuntimeValue.StringValue(expandedText),
+            snapshot.arrayValues[4 to listOf(2, 1)]
+        )
+        assertEquals(Hsp3RuntimeValue.StringValue(expandedText), snapshot.values[5])
+        assertEquals(
+            Hsp3RuntimeValue.StringValue("separate cell"),
+            snapshot.arrayValues[4 to listOf(1, 2)]
+        )
+        assertEquals(Hsp3RuntimeValue.StringValue("separate cell"), snapshot.values[6])
+        assertEquals(
+            Hsp3RuntimeValue.StringValue("four dimensions"),
+            snapshot.arrayValues[7 to listOf(1, 0, 1, 1)]
+        )
+        assertEquals(Hsp3RuntimeValue.StringValue("four dimensions"), snapshot.values[8])
+    }
+
+    @Test
     fun memcpyAndMemsetCopyAndFillBoundedVariableBufferBytes() {
         fun int(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))

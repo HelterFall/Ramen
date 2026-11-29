@@ -287,6 +287,10 @@ class Hsp3VirtualMachine(
     private val arrayDimensions = linkedMapOf<Int, List<Int>>()
     private val arrayValues = linkedMapOf<Pair<Int, List<Int>>, Hsp3RuntimeValue>()
     private val stringBuffers = linkedMapOf<Int, ByteArray>()
+    /** Initial byte capacity for each element of an sdim array. */
+    private val stringArrayBufferSizes = linkedMapOf<Int, Int>()
+    /** Lazily materialized StrAlloc-backed storage for individual sdim array elements. */
+    private val stringArrayBuffers = linkedMapOf<Pair<Int, List<Int>>, ByteArray>()
     private val callStack = ArrayDeque<Int>()
     private val repeatStack = ArrayDeque<RepeatFrame>()
     private var programCounter = 0
@@ -465,20 +469,49 @@ class Hsp3VirtualMachine(
                     }
                     is Hsp3Instruction.Dimension -> {
                         if (instruction.stringBuffer) {
-                            if (instruction.dimensions.size > 1) {
-                                throw IOException("Multi-dimensional HSP sdim buffers are not supported.")
-                            }
                             val size = instruction.dimensions.firstOrNull()
                                 ?.let { evaluate(it).asInt() } ?: DEFAULT_STRING_BUFFER_SIZE
+                            val stringDimensions = instruction.dimensions.drop(1)
+                                .mapNotNull { expression -> expression?.let { evaluate(it).asInt() } }
+                            val invalidDimensions = stringDimensions.size > 4 ||
+                                stringDimensions.any { it <= 0 || it > MAX_ARRAY_DIMENSION }
+                            val elementCount = if (invalidDimensions) {
+                                MAX_ARRAY_ELEMENTS + 1L
+                            } else {
+                                stringDimensions.fold(1L) { total, dimension ->
+                                    if (total > MAX_ARRAY_ELEMENTS / dimension.toLong()) {
+                                        MAX_ARRAY_ELEMENTS + 1L
+                                    } else {
+                                        total * dimension.toLong()
+                                    }
+                                }
+                            }
                             if (size !in 1..MAX_STRING_BUFFER_BYTES) {
                                 throw IOException("HSP sdim buffer size is outside the configured bound.")
                             }
-                            stringBuffers[instruction.variable] = ByteArray(size)
-                            arrayDimensions.remove(instruction.variable)
+                            if (invalidDimensions || elementCount > MAX_ARRAY_ELEMENTS) {
+                                throw IOException("HSP sdim array dimensions exceed the configured bounds.")
+                            }
+
+                            stringBuffers.remove(instruction.variable)
+                            stringArrayBuffers.keys.removeAll { it.first == instruction.variable }
                             arrayValues.keys.removeAll { it.first == instruction.variable }
-                            variables[instruction.variable] = Hsp3RuntimeValue.StringValue("")
+                            if (stringDimensions.isEmpty()) {
+                                stringArrayBufferSizes.remove(instruction.variable)
+                                arrayDimensions.remove(instruction.variable)
+                                stringBuffers[instruction.variable] = ByteArray(size)
+                                variables[instruction.variable] = Hsp3RuntimeValue.StringValue("")
+                            } else {
+                                // OpenHSP's string PVal owns one independent flexible buffer
+                                // for every element in the d1*d2*d3*d4 pointer array.
+                                stringArrayBufferSizes[instruction.variable] = size
+                                arrayDimensions[instruction.variable] = stringDimensions
+                                variables.remove(instruction.variable)
+                            }
                         } else {
                             stringBuffers.remove(instruction.variable)
+                            stringArrayBufferSizes.remove(instruction.variable)
+                            stringArrayBuffers.keys.removeAll { it.first == instruction.variable }
                             val requested = instruction.dimensions
                                 .mapNotNull { expression -> expression?.let { evaluate(it).asInt() } }
                                 .ifEmpty { listOf(1) }
@@ -1206,6 +1239,12 @@ class Hsp3VirtualMachine(
 
     private fun variableBytes(index: Int): ByteArray {
         stringBuffers[index]?.let { return it.copyOf() }
+        stringArrayBufferSizes[index]?.let { initialCapacity ->
+            val dimensions = arrayDimensions[index]
+                ?: throw IOException("HSP sdim array has no declared dimensions.")
+            val firstElement = List(dimensions.size) { 0 }
+            return stringArrayBuffers[index to firstElement]?.copyOf() ?: ByteArray(initialCapacity)
+        }
         val dimensions = arrayDimensions[index]
         if (dimensions != null) {
             val count = dimensions.fold(1L) { total, size -> total * size.toLong() }
@@ -1231,11 +1270,24 @@ class Hsp3VirtualMachine(
     }
 
     private fun writeVariableBytes(index: Int, source: ByteArray, count: Int) {
-        val stringBuffer = stringBuffers[index]
-        if (stringBuffer != null) {
-            stringBuffer.fill(0)
-            source.copyInto(stringBuffer, endIndex = minOf(count, stringBuffer.size))
-            variables[index] = Hsp3RuntimeValue.StringValue(decodeStringBuffer(stringBuffer))
+        val boundedCount = count.coerceIn(0, source.size)
+        if (stringBuffers.containsKey(index)) {
+            writeVariable(
+                index,
+                emptyList(),
+                Hsp3RuntimeValue.StringValue(decodeStringBuffer(source.copyOf(boundedCount)))
+            )
+            return
+        }
+        stringArrayBufferSizes[index]?.let {
+            val dimensions = arrayDimensions[index]
+                ?: throw IOException("HSP sdim array has no declared dimensions.")
+            val firstElement = List(dimensions.size) { 0 }
+            writeVariable(
+                index,
+                firstElement,
+                Hsp3RuntimeValue.StringValue(decodeStringBuffer(source.copyOf(boundedCount)))
+            )
             return
         }
         val dimensions = arrayDimensions[index]
@@ -1302,31 +1354,7 @@ class Hsp3VirtualMachine(
         val reference = selectedNoteReference
             ?: throw IOException("HSP note command requires a prior notesel.")
         val indices = reference.indices.map { evaluate(it).asInt() }
-        val value = Hsp3RuntimeValue.StringValue(text)
-        val buffer = stringBuffers[reference.index]
-        if (buffer != null && indices.isEmpty()) {
-            val encoded = text.toByteArray(Hsp3StringEncoding.WINDOWS_31J)
-            val requiredCapacity = encoded.size + 1
-            if (requiredCapacity > MAX_STRING_BUFFER_BYTES) {
-                throw IOException("HSP note text exceeds the configured string-buffer limit.")
-            }
-            var targetBuffer = buffer
-            if (requiredCapacity > targetBuffer.size) {
-                var expandedCapacity = targetBuffer.size.coerceAtLeast(1)
-                while (expandedCapacity < requiredCapacity) {
-                    expandedCapacity = (expandedCapacity.toLong() * 2L)
-                        .coerceAtMost(MAX_STRING_BUFFER_BYTES.toLong()).toInt()
-                    if (expandedCapacity < requiredCapacity && expandedCapacity == MAX_STRING_BUFFER_BYTES) {
-                        throw IOException("HSP note text exceeds the configured string-buffer limit.")
-                    }
-                }
-                targetBuffer = targetBuffer.copyOf(expandedCapacity)
-                stringBuffers[reference.index] = targetBuffer
-            }
-            targetBuffer.fill(0)
-            encoded.copyInto(targetBuffer)
-        }
-        writeVariable(reference.index, indices, value)
+        writeVariable(reference.index, indices, Hsp3RuntimeValue.StringValue(text))
     }
 
     /** Returns the bytecode target registered by oncmd, if any. */
@@ -1681,10 +1709,17 @@ class Hsp3VirtualMachine(
         val dimensions = arrayDimensions[index]
         if (dimensions != null) {
             val firstElement = List(dimensions.size) { 0 }
-            return arrayValues[index to firstElement] ?: Hsp3RuntimeValue.IntegerValue(0)
+            return arrayValues[index to firstElement] ?: defaultArrayValue(index)
         }
         return variables[index] ?: Hsp3RuntimeValue.IntegerValue(0)
     }
+
+    private fun defaultArrayValue(index: Int): Hsp3RuntimeValue =
+        if (stringArrayBufferSizes.containsKey(index)) {
+            Hsp3RuntimeValue.StringValue("")
+        } else {
+            Hsp3RuntimeValue.IntegerValue(0)
+        }
 
     private fun arrayValueOf(index: Int, indices: List<Int>): Hsp3RuntimeValue =
         readVariable(index, indices)
@@ -1706,7 +1741,7 @@ class Hsp3VirtualMachine(
             throw IOException("HSP array index is outside the declared dimensions.")
         }
         return arrayValues[index to resolvedIndices]
-            ?: Hsp3RuntimeValue.IntegerValue(0)
+            ?: defaultArrayValue(index)
     }
 
     private fun writeVariable(index: Int, indices: List<Int>, value: Hsp3RuntimeValue) {
@@ -1715,7 +1750,12 @@ class Hsp3VirtualMachine(
             if (indices.isNotEmpty()) {
                 throw IOException("HSP variable $index has not been dimensioned as an array.")
             }
-            variables[index] = value
+            val scalarStringBuffer = stringBuffers[index]
+            variables[index] = if (scalarStringBuffer != null) {
+                writeStringBufferValue(index, emptyList(), value, scalarStringBuffer.size)
+            } else {
+                value
+            }
             return
         }
         val resolvedIndices = if (indices.isEmpty()) List(dimensions.size) { 0 } else indices
@@ -1724,7 +1764,49 @@ class Hsp3VirtualMachine(
         ) {
             throw IOException("HSP array index is outside the declared dimensions.")
         }
-        arrayValues[index to resolvedIndices.toList()] = value
+        val storedValue = stringArrayBufferSizes[index]?.let { initialCapacity ->
+            writeStringBufferValue(index, resolvedIndices, value, initialCapacity)
+        } ?: value
+        arrayValues[index to resolvedIndices.toList()] = storedValue
+    }
+
+    /**
+     * Mirrors OpenHSP's StrAlloc-backed string elements: each array slot has
+     * its own byte buffer, and assigning a longer value grows only that slot.
+     */
+    private fun writeStringBufferValue(
+        index: Int,
+        indices: List<Int>,
+        value: Hsp3RuntimeValue,
+        initialCapacity: Int
+    ): Hsp3RuntimeValue.StringValue {
+        val encoded = value.asString().toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+        val requiredCapacity = encoded.size + 1
+        if (requiredCapacity > MAX_STRING_BUFFER_BYTES) {
+            throw IOException("HSP string element exceeds the configured buffer limit.")
+        }
+
+        val key = index to indices.toList()
+        val scalar = indices.isEmpty() && stringBuffers.containsKey(index)
+        val existing = if (scalar) stringBuffers[index] else stringArrayBuffers[key]
+        var capacity = (existing?.size ?: initialCapacity).coerceAtLeast(1)
+        while (capacity < requiredCapacity) {
+            capacity = (capacity.toLong() * 2L)
+                .coerceAtMost(MAX_STRING_BUFFER_BYTES.toLong()).toInt()
+            if (capacity < requiredCapacity && capacity == MAX_STRING_BUFFER_BYTES) {
+                throw IOException("HSP string element exceeds the configured buffer limit.")
+            }
+        }
+
+        val target = if (existing != null && existing.size == capacity) {
+            existing
+        } else {
+            existing?.copyOf(capacity) ?: ByteArray(capacity)
+        }
+        target.fill(0)
+        encoded.copyInto(target)
+        if (scalar) stringBuffers[index] = target else stringArrayBuffers[key] = target
+        return Hsp3RuntimeValue.StringValue(decodeStringBuffer(target))
     }
 
     private fun systemValue(index: Int): Hsp3RuntimeValue = when (index) {
