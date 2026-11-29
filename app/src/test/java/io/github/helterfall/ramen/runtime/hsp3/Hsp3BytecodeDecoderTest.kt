@@ -693,6 +693,36 @@ class Hsp3BytecodeDecoderTest {
     }
 
     @Test
+    fun decodesDefcfuncFromFinfoAsAnExternalExpressionWithAnOtTarget() {
+        val words = listOf(
+            0x2009, Hsp3CommandIds.MES,
+            0x000C, 1, // TYPE_MODCMD references FINFO[1]
+            0x0000, '('.code,
+            0x0004, 42,
+            0x0000, ')'.code,
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+        )
+        withProgram(
+            createAx(
+                words,
+                objectTempWordOffsets = listOf(10),
+                functionInfoRecords = listOf(Triple(-3, 0, 0), Triple(-2, 0, 0))
+            )
+        ) { program ->
+            val decoder = Hsp3BytecodeDecoder()
+            val instructions = decoder.decode(program)
+            val mes = instructions.first() as Hsp3Instruction.NativeCommand
+            val call = mes.arguments.single()!!.root as Hsp3ExpressionNode.ExternalFunction
+
+            assertEquals(Hsp3BytecodeDecoder.TYPE_MODCMD, call.commandType)
+            assertEquals(1, call.id)
+            assertEquals(20, call.targetCodeOffsetBytes)
+            assertEquals(Hsp3Instruction.End, instructions[1])
+            assertTrue(decoder.diagnostics.none { it.message.contains("unsupported") })
+        }
+    }
+
+    @Test
     fun typeStructWithExflagOneIsCommandBoundaryAndIfTarget() {
         val words = listOf(
             0x200B, Hsp3BytecodeDecoder.CMP_CMD_IF,
