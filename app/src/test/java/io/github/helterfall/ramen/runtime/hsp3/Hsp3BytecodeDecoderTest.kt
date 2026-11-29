@@ -692,18 +692,19 @@ class Hsp3BytecodeDecoderTest {
             0x200B, Hsp3BytecodeDecoder.CMP_CMD_IF,
             2, // raw skip from the word immediately after this offset to TYPE_STRUCT
             0x0004, 1, // condition
-            0x2005, 0x14, // TYPE_STRUCT + EXFLG_1: valid command boundary
+            0x2005, 0, // TYPE_STRUCT + EXFLG_1: module field command
+            0x0000, Hsp3BytecodeDecoder.CALCCODE_EQ,
+            0x0004, 15,
             0x200F, Hsp3BytecodeDecoder.PROGCMD_END
         )
-        withProgram(createAx(words)) { program ->
+        withProgram(createAx(words, moduleParameters = listOf(Triple(4, 0, 0)))) { program ->
             val decoder = Hsp3BytecodeDecoder()
             val instructions = decoder.decode(program)
             val conditional = instructions[0] as Hsp3Instruction.JumpIfFalse
             assertEquals(1, conditional.targetInstruction)
-            val structCommand = instructions[1] as Hsp3Instruction.Unsupported
-            assertEquals(Hsp3BytecodeDecoder.TYPE_STRUCT, structCommand.commandType)
-            assertEquals(0x14, structCommand.commandId)
-            assertTrue(structCommand.detail.contains("command boundary is preserved"))
+            val structCommand = instructions[1] as Hsp3Instruction.ModuleFieldAssign
+            assertEquals(0, structCommand.parameterIndex)
+            assertEquals(Hsp3BytecodeDecoder.CALCCODE_EQ, structCommand.operator)
             assertEquals(Hsp3Instruction.End, instructions[2])
             assertTrue(decoder.diagnostics.none { it.message.contains("not a command boundary") })
         }
@@ -718,11 +719,16 @@ class Hsp3BytecodeDecoderTest {
             val words = listOf(
                 0x200F, programCommand,
                 0x0007, 0, // OT label 0
-                0x2005, 0x14, // TYPE_STRUCT + EXFLG_1
+                0x2005, 0, // TYPE_STRUCT + EXFLG_1 module field
+                0x0000, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                0x0004, 1,
                 0x200F, Hsp3BytecodeDecoder.PROGCMD_END
             )
             // OT stores CS offsets in 16-bit words; TYPE_STRUCT starts at word 4.
-            withProgram(createAx(words, objectTempWordOffsets = listOf(4))) { program ->
+            withProgram(createAx(
+                words, objectTempWordOffsets = listOf(4),
+                moduleParameters = listOf(Triple(4, 0, 0))
+            )) { program ->
                 val instructions = Hsp3BytecodeDecoder().decode(program)
                 when (programCommand) {
                     Hsp3BytecodeDecoder.PROGCMD_GOTO ->
@@ -730,7 +736,7 @@ class Hsp3BytecodeDecoderTest {
                     Hsp3BytecodeDecoder.PROGCMD_GOSUB ->
                         assertEquals(1, (instructions[0] as Hsp3Instruction.Gosub).targetInstruction)
                 }
-                assertTrue(instructions[1] is Hsp3Instruction.Unsupported)
+                assertTrue(instructions[1] is Hsp3Instruction.ModuleFieldAssign)
                 assertEquals(Hsp3Instruction.End, instructions[2])
             }
         }
@@ -756,25 +762,20 @@ class Hsp3BytecodeDecoderTest {
     fun typeStructWithoutCommandFlagRemainsAnExpressionOperand() {
         val words = listOf(
             0x2009, Hsp3CommandIds.MES,
-            0x0005, 0x14, // TYPE_STRUCT without EXFLG_1: expression value, not a head
+            0x0005, 0, // TYPE_STRUCT without EXFLG_1: module-field expression
             0x0004, 7,
             0x0000, Hsp3BytecodeDecoder.CALCCODE_ADD,
             0x200F, Hsp3BytecodeDecoder.PROGCMD_END
         )
-        withProgram(createAx(words)) { program ->
+        withProgram(createAx(words, moduleParameters = listOf(Triple(4, 0, 0)))) { program ->
             val decoder = Hsp3BytecodeDecoder()
             val instructions = decoder.decode(program)
             assertEquals(2, instructions.size)
             val mes = instructions[0] as Hsp3Instruction.NativeCommand
-            assertEquals(
-                Hsp3RuntimeValue.IntegerValue(7),
-                mes.arguments.single()!!.evaluate(
-                    variable = { Hsp3RuntimeValue.IntegerValue(0) },
-                    systemVariable = { Hsp3RuntimeValue.IntegerValue(0) }
-                )
-            )
+            val sum = mes.arguments.single()!!.root as Hsp3ExpressionNode.Binary
+            assertTrue(sum.left is Hsp3ExpressionNode.ModuleField)
             assertEquals(Hsp3Instruction.End, instructions[1])
-            assertTrue(decoder.diagnostics.any { it.tokenType == Hsp3BytecodeDecoder.TYPE_STRUCT })
+            assertTrue(decoder.diagnostics.none { it.tokenType == Hsp3BytecodeDecoder.TYPE_STRUCT })
         }
     }
 
@@ -934,12 +935,16 @@ class Hsp3BytecodeDecoderTest {
 
     private fun createAx(
         words: List<Int>,
-        objectTempWordOffsets: List<Int> = emptyList()
+        objectTempWordOffsets: List<Int> = emptyList(),
+        moduleParameters: List<Triple<Int, Int, Int>> = emptyList()
     ): ByteArray {
         val codeSize = words.size * 2
         val objectTempOffset = if (objectTempWordOffsets.isEmpty()) 0 else 0x60 + codeSize
         val objectTempSize = objectTempWordOffsets.size * Int.SIZE_BYTES
-        val bytes = ByteArray(0x60 + codeSize + objectTempSize)
+        val moduleInfoOffset = if (moduleParameters.isEmpty()) 0
+            else 0x60 + codeSize + objectTempSize
+        val moduleInfoSize = moduleParameters.size * 8
+        val bytes = ByteArray(0x60 + codeSize + objectTempSize + moduleInfoSize)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0)
         putUInt32(bytes, 4, 0x301L)
         putUInt32(bytes, 8, 64L)
@@ -948,12 +953,20 @@ class Hsp3BytecodeDecoderTest {
         putUInt32(bytes, 20, codeSize.toLong())
         putUInt32(bytes, 32, objectTempOffset.toLong())
         putUInt32(bytes, 36, objectTempSize.toLong())
+        putUInt32(bytes, 64, moduleInfoOffset.toLong())
+        putUInt32(bytes, 68, moduleInfoSize.toLong())
 
         words.forEachIndexed { index, value ->
             putUInt16(bytes, 0x60 + index * 2, value)
         }
         objectTempWordOffsets.forEachIndexed { index, wordOffset ->
             putUInt32(bytes, objectTempOffset + index * Int.SIZE_BYTES, wordOffset.toLong())
+        }
+        moduleParameters.forEachIndexed { index, parameter ->
+            val offset = moduleInfoOffset + index * 8
+            putUInt16(bytes, offset, parameter.first)
+            putUInt16(bytes, offset + 2, parameter.second)
+            putUInt32(bytes, offset + 4, parameter.third.toLong())
         }
         return bytes
     }
