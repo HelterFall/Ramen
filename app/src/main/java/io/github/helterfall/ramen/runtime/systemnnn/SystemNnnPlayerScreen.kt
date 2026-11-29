@@ -236,13 +236,32 @@ fun SystemNnnPlayerScreen(
         state.screenEffectParameters,
         screenEffectFrame,
         state.overrapProgress,
+        state.sprites,
+        state.bufferedSprites,
+        state.layerEffects,
         canvasSizePx,
         viewportSizePx
     ) {
         val logicalWidth = state.logicalWidth.coerceAtLeast(1)
         val logicalHeight = state.logicalHeight.coerceAtLeast(1)
-        val renderedSprites = (state.bufferedSprites + state.sprites)
-            .associateBy { it.layerIndex }.values.sortedBy { it.layerIndex }
+        val rendererSpritesByLayer = (state.bufferedSprites + state.sprites)
+            .associateBy { it.layerIndex }
+        val renderedSprites = rendererSpritesByLayer.values.sortedBy { it.layerIndex }
+        val rendererStandaloneLayerEffects = state.layerEffects.filter { effect ->
+            SystemNnnVisualEffectMath.hasStandaloneLayerPainter(effect.effectId) &&
+                rendererSpritesByLayer[effect.layerIndex]?.nativeEffectId != effect.effectId
+        }
+        val rendererLayerOrder = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = rendererSpritesByLayer.keys,
+            effectLayers = rendererStandaloneLayerEffects.map { it.layerIndex to it.effectId }
+        )
+        val rendererScreenEffectLayerIndex =
+            inlineHaikeiYureLayerEffect?.layerIndex ?: state.screenEffectLayerIndex ?: 10
+        val rendererLayerSplit = if (inlineHaikeiYure) {
+            SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(
+                rendererLayerOrder, rendererScreenEffectLayerIndex
+            )
+        } else null
         val viewportWidth = viewportSizePx.width
         val viewportHeight = viewportSizePx.height
         // The game configuration defines the viewport; auxiliary layers may be smaller.
@@ -477,6 +496,12 @@ fun SystemNnnPlayerScreen(
                 "scaleMatrix3x3" to matrix,
                 "anomalies" to composeAnomalies,
                 "layers" to layerStates,
+                "nativeRendererStack" to mapOf(
+                    "orderedLayers" to rendererLayerOrder,
+                    "screenEffectLayerIndex" to if (inlineHaikeiYure) rendererScreenEffectLayerIndex else null,
+                    "beforeScreenEffect" to rendererLayerSplit?.beforeScreenEffect,
+                    "afterScreenEffect" to rendererLayerSplit?.afterScreenEffect
+                ),
                 "activeEffects" to effects,
                 "screenBuffer" to mapOf(
                     "screenEffectId" to (state.screenEffectId ?: inlineHaikeiYureLayerEffect?.effectId),
@@ -1466,6 +1491,31 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
             forceOpaque = (parameters.getOrNull(9) ?: 0) == 0
         )
     } else null
+    val stretchSourcePixelSamples = remember(sprite.bitmap, isStretchBlt) {
+        if (!isStretchBlt || sprite.bitmap.isRecycled) {
+            emptyList()
+        } else {
+            listOf(
+                0 to 0,
+                sprite.bitmap.width / 4 to sprite.bitmap.height / 4,
+                sprite.bitmap.width / 2 to sprite.bitmap.height / 2,
+                sprite.bitmap.width * 3 / 4 to sprite.bitmap.height * 3 / 4,
+                (sprite.bitmap.width - 1).coerceAtLeast(0) to (sprite.bitmap.height - 1).coerceAtLeast(0)
+            ).distinct().mapNotNull { (x, y) ->
+                runCatching {
+                    val argb = sprite.bitmap.getPixel(x, y)
+                    mapOf(
+                        "x" to x,
+                        "y" to y,
+                        "alpha" to ((argb ushr 24) and 0xFF),
+                        "red" to ((argb ushr 16) and 0xFF),
+                        "green" to ((argb ushr 8) and 0xFF),
+                        "blue" to (argb and 0xFF)
+                    )
+                }.getOrNull()
+            }
+        }
+    }
 
     LaunchedEffect(
         animationKey,
@@ -1505,6 +1555,15 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                         )?.let {
                             mapOf("left" to it.left, "top" to it.top, "w" to it.width, "h" to it.height)
                         }
+                    } else null,
+                    "stretchDraw" to if (isStretchBlt) {
+                        mapOf(
+                            "renderer" to "Canvas.drawImage",
+                            "mode" to (parameters.getOrNull(9) ?: 0),
+                            "drawAlpha" to stretchAlpha,
+                            "forceOpaqueColorFilter" to ((parameters.getOrNull(9) ?: 0) == 0),
+                            "sourcePixelSamples" to stretchSourcePixelSamples
+                        )
                     } else null,
                     "particleCount" to if (isKe) (parameters.getOrNull(3) ?: 1) else null,
                     "visibleParticleCount" to if (isKe) keParticleStamps.size else null,

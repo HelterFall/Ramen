@@ -332,10 +332,10 @@ class AndroidGpkImageDecoder(
                         }
                     } else {
                         // Ordinary DWQ scanlines store RGB(X), not BMP's BGR(X).
-                        val red = rawRow[sourceIndex].toInt() and 0xFF
-                        val green = rawRow[sourceIndex + 1].toInt() and 0xFF
-                        val blue = rawRow[sourceIndex + 2].toInt() and 0xFF
-                        (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+                        // CPicture::LoadDWQData stores ordinary 24-bit DWQ
+                        // as 0x00RRGGBB. Compose needs an explicit opaque alpha
+                        // byte because Android source-over honors ARGB alpha.
+                        dwqRgb24PixelToOpaqueArgb(rawRow, sourceIndex)
                     }
                 }
                 bitmap.setPixels(argbRow, 0, resource.widthPixels, 0, y, resource.widthPixels, 1)
@@ -638,6 +638,17 @@ class AndroidGpkImageDecoder(
     }
 }
 
+
+/** Converts one native DWQ RGB(X) triplet to an opaque Android ARGB_8888 pixel. */
+internal fun dwqRgb24PixelToOpaqueArgb(rawRow: ByteArray, sourceOffset: Int): Int {
+    require(sourceOffset >= 0 && sourceOffset <= rawRow.size - 3) {
+        "DWQ RGB pixel offset is outside the row."
+    }
+    val red = rawRow[sourceOffset].toInt() and 0xFF
+    val green = rawRow[sourceOffset + 1].toInt() and 0xFF
+    val blue = rawRow[sourceOffset + 2].toInt() and 0xFF
+    return (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+}
 
 /** Combines one decoded JPEG RGB pixel with the native DWQ 8-bit alpha sample. */
 internal fun compositeDwqAlphaMaskPixel(rgbPixel: Int, alphaValue: Int): Int =

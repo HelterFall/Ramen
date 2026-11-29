@@ -830,6 +830,32 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun film18Step131RendersEv0601aBelowTaoppt01BeforeLayerTenMoveScreen() {
+        val ordered = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = listOf(1, 7, 9, 12),
+            effectLayers = listOf(
+                0 to 54,
+                6 to 55,
+                8 to 29,
+                10 to 100,
+                11 to 10
+            )
+        )
+
+        assertEquals(listOf(0, 1, 6, 7, 8, 9, 10, 11, 12), ordered)
+        assertTrue(ordered.indexOf(1) < ordered.indexOf(9))
+        assertEquals(0.56f, SystemNnnVisualEffectMath.layerOpacity(8, 0, listOf(20, 56)), 0.001f)
+
+        val split = SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(ordered, 10)
+        assertEquals(listOf(0, 1, 6, 7, 8, 9, 10), split.beforeScreenEffect)
+        assertEquals(listOf(11, 12), split.afterScreenEffect)
+        assertTrue(split.beforeScreenEffect.contains(1))
+        assertTrue(split.beforeScreenEffect.contains(9))
+        assertFalse(split.afterScreenEffect.contains(1))
+        assertFalse(split.afterScreenEffect.contains(9))
+    }
+
+    @Test
     fun haikeiYureScreenModeAdvancesOnDrawFramesAndProducesMovementForFilm18() {
         val parameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0)
 

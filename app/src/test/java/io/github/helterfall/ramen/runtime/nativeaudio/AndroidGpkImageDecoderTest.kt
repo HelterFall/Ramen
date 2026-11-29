@@ -15,6 +15,29 @@ import org.junit.Test
 class AndroidGpkImageDecoderTest {
 
     @Test
+    fun packTypeZero24BitBmpWithoutAlphaMaskProducesOpaqueArgbPixels() {
+        // Native LoadDWQData consumes ordinary DWQ 24-bit rows as RGB triplets.
+        // PACKTYPE=0 has no separate DWQ mask, so each converted Android pixel
+        // must carry alpha=0xFF rather than inherit a zero high byte.
+        val rawRow = byteArrayOf(
+            0x12, 0x34, 0x56,
+            0x78, 0x9A.toByte(), 0xBC.toByte()
+        )
+
+        val decoded = intArrayOf(
+            dwqRgb24PixelToOpaqueArgb(rawRow, 0),
+            dwqRgb24PixelToOpaqueArgb(rawRow, 3)
+        )
+
+        assertArrayEquals(
+            intArrayOf(0xFF123456.toInt(), 0xFF789ABC.toInt()),
+            decoded
+        )
+        assertEquals(0xFF, decoded[0] ushr 24)
+        assertEquals(0xFF, decoded[1] ushr 24)
+    }
+
+    @Test
     fun dwqJpegAlphaMaskReplacesOnlyTheAlphaChannel() {
         val source = intArrayOf(0xFF112233.toInt(), 0xFFABCDEF.toInt(), 0xFF010203.toInt())
         val alpha = intArrayOf(0, 127, 255)
