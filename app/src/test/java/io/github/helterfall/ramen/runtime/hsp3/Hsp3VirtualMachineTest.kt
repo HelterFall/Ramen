@@ -737,7 +737,7 @@ class Hsp3VirtualMachineTest {
 
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
         assertEquals(
-            Hsp3RuntimeValue.StringValue(contents + "\\nnoteadd also grows the selected buffer"),
+            Hsp3RuntimeValue.StringValue(contents + "\nnoteadd also grows the selected buffer"),
             snapshot.values[4]
         )
     }
