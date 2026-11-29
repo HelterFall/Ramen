@@ -101,6 +101,7 @@ fun SystemNnnPlayerScreen(
     val viewportCaptureLayer = rememberGraphicsLayer()
     val screenEffectPrefixCaptureLayer = rememberGraphicsLayer()
     var screenEffectSourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var screenEffectSourceBitmapKey by remember { mutableStateOf<List<Any?>?>(null) }
     val inlineHaikeiYureLayerEffect = state.layerEffects.firstOrNull { effect ->
         SystemNnnVisualEffectMath.isInlineLayerStackScreenEffect(effect.effectId, effect.parameters)
     }
@@ -203,10 +204,16 @@ fun SystemNnnPlayerScreen(
         )
         if (!needsCapturedScreen || viewportSizePx == IntSize.Zero) {
             screenEffectSourceBitmap = null
+            screenEffectSourceBitmapKey = null
             return@LaunchedEffect
         }
 
-        screenEffectSourceBitmap = null
+        // Reuse the last valid source while recapturing the same active effect.
+        // A changed native effect identity must never tint a new scene with an old buffer.
+        if (screenEffectSourceBitmapKey != screenEffectKey) {
+            screenEffectSourceBitmap = null
+            screenEffectSourceBitmapKey = null
+        }
         var captured: Bitmap? = null
         var lastFailure: Throwable? = null
         // withFrameNanos resumes before the frame's draw phase. Wait for two
@@ -230,7 +237,10 @@ fun SystemNnnPlayerScreen(
                 "effectId=$effectId frame=$screenEffectFrame"
             )
         }
-        screenEffectSourceBitmap = captured
+        if (captured != null) {
+            screenEffectSourceBitmap = captured
+            screenEffectSourceBitmapKey = screenEffectKey
+        }
         if (captured == null) {
             SystemNnnDiagnosticLog.active?.recordTrace(
                 "screen_effect_capture_missing",
