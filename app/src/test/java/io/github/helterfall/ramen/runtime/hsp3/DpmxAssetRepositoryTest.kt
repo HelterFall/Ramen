@@ -143,6 +143,36 @@ class DpmxAssetRepositoryTest {
         }
     }
 
+    @Test
+    fun providesSandboxedDeleteMkdirAndCurrentDirectoryForHspFileCommands() {
+        val root = Files.createTempDirectory("ramen-hsp-file-commands").toFile()
+        try {
+            val executable = File(root, "game.exe")
+            executable.writeBytes(byteArrayOf(0x4D, 0x5A))
+            DpmxAssetRepository(
+                executable = executable,
+                container = emptyContainer(),
+                keyResolver = DpmxKeyResolver(),
+                assetRoot = root
+            ).use { assets ->
+                assertTrue(assets.mkdir("saves"))
+                assertTrue(assets.chdir("saves"))
+                val payload = byteArrayOf(1, 2, 3, 4)
+                assets.write("slot.dat", 0, payload)
+                assertArrayEquals(payload, assets.read("slot.dat"))
+                assertEquals(payload.size.toLong(), assets.size("slot.dat"))
+                assertTrue(assets.delete("slot.dat"))
+                assertEquals(null, assets.read("slot.dat"))
+                assertEquals(false, assets.delete("slot.dat"))
+                assertThrows(java.io.IOException::class.java) {
+                    assets.chdir("..")
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun deriveEntryKey(
         deckey: Long,
         fileKey: Long,
