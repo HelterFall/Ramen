@@ -991,7 +991,6 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val TYPE_INUM = 4
         const val TYPE_STRUCT = 5
         private const val FUNCTIONDAT_RECORD_BYTES = 28
-        private const val STRUCTPRM_SUBID_STACK = -1
         private const val STRUCTDAT_INDEX_FUNC = -1
         private const val STRUCTDAT_INDEX_CFUNC = -2
         private const val STRUCTDAT_INDEX_STRUCT = -3
@@ -1158,12 +1157,17 @@ sealed class Hsp3RuntimeValue {
     data class DoubleValue(val value: Double) : Hsp3RuntimeValue()
     data class StringValue(val value: String) : Hsp3RuntimeValue()
     data class LabelValue(val codeOffsetBytes: Int) : Hsp3RuntimeValue()
+    data class ModuleValue(
+        val typeId: Int,
+        val fields: MutableMap<Int, Hsp3RuntimeValue> = linkedMapOf()
+    ) : Hsp3RuntimeValue()
 
     fun asInt(): Int = when (this) {
         is IntegerValue -> value
         is DoubleValue -> value.toInt()
         is StringValue -> value.toIntOrNull() ?: 0
         is LabelValue -> codeOffsetBytes
+        is ModuleValue -> 0
     }
 
     fun asDouble(): Double = when (this) {
@@ -1171,6 +1175,7 @@ sealed class Hsp3RuntimeValue {
         is DoubleValue -> value
         is StringValue -> value.toDoubleOrNull() ?: 0.0
         is LabelValue -> codeOffsetBytes.toDouble()
+        is ModuleValue -> 0.0
     }
 
     fun asString(): String = when (this) {
@@ -1178,6 +1183,7 @@ sealed class Hsp3RuntimeValue {
         is DoubleValue -> value.toString()
         is StringValue -> value
         is LabelValue -> codeOffsetBytes.toString()
+        is ModuleValue -> "[module:$typeId]"
     }
 }
 
@@ -1255,7 +1261,8 @@ class Hsp3Expression internal constructor(
             node.id,
             node.arguments.map { argument ->
                 argument?.evaluate(
-                    variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction
+                    variable, systemVariable, function, arrayVariable, externalSystemVariable,
+                    externalFunction, moduleField, moduleFunction
                 )
             }
         )
