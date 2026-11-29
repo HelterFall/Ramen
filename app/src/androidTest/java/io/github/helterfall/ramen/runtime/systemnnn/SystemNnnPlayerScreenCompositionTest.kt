@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
@@ -284,6 +286,53 @@ class SystemNnnPlayerScreenCompositionTest {
             "FLASH must stop pulsing after CountMax; it must not leave a terminal black fill",
             centerPixelRed() > 0.95f
         )
+    }
+
+    @Test
+    fun gradationCaptureCollectorContinuesAcrossFrameChangesAndCapturesFreshPixels() {
+        val requestedFrame = mutableIntStateOf(0)
+        val captured = mutableListOf<Pair<Int, Int>>()
+        val captureFailures = mutableListOf<Throwable>()
+
+        composeRule.setContent {
+            val prefixCapture = rememberGraphicsLayer()
+            LaunchedEffect(prefixCapture) {
+                collectSystemNnnScreenEffectPrefixFrames(
+                    layer = prefixCapture,
+                    frames = snapshotFlow { requestedFrame.intValue }
+                ) { frame, bitmap, failure ->
+                    failure?.let(captureFailures::add)
+                    bitmap?.let {
+                        captured += frame to it.getPixel(0, 0)
+                        it.recycle()
+                    }
+                }
+            }
+            Box(
+                Modifier.fillMaxSize().drawWithContent {
+                    prefixCapture.record {
+                        drawRect(if (requestedFrame.intValue == 0) Color.Red else Color.Blue)
+                    }
+                    drawContent()
+                }
+            )
+        }
+
+        composeRule.waitUntil(10_000L) { captured.any { it.first == 0 } }
+        composeRule.runOnIdle { requestedFrame.intValue = 1 }
+        composeRule.waitUntil(10_000L) { captured.any { it.first == 1 } }
+
+        val firstFrame = captured.first { it.first == 0 }.second
+        val secondFrame = captured.first { it.first == 1 }.second
+        assertTrue(
+            "The long-lived collector must capture the changed prefix after frame 0",
+            firstFrame == AndroidColor.RED
+        )
+        assertTrue(
+            "A later effect frame must capture fresh viewport pixels, not reuse frame 0",
+            secondFrame == AndroidColor.BLUE
+        )
+        assertTrue("Prefix capture must not fail while the effect frame changes", captureFailures.isEmpty())
     }
 
     @Test
