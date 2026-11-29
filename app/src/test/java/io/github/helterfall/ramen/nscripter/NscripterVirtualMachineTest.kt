@@ -682,7 +682,7 @@ class NscripterVirtualMachineTest {
         assertEquals("ABC", third.scene.dialogue)
 
         assertTrue(vm.acceptTap())
-        assertEquals("ABC", vm.snapshot().dialogue)
+        assertEquals("ABC\n", vm.snapshot().dialogue)
         assertFalse(vm.snapshot().isTyping)
         assertTrue(vm.snapshot().clickIndicatorVisible)
         assertTrue(vm.acceptTap())
@@ -709,7 +709,7 @@ class NscripterVirtualMachineTest {
         vm.completeTimedWait()
         val afterPause = vm.resume()
         assertTrue(afterPause is NscripterVmYield.Dialogue)
-        assertEquals("AB", (afterPause as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("AB\n", (afterPause as NscripterVmYield.Dialogue).scene.dialogue)
         assertTrue(afterPause.scene.clickIndicatorVisible)
     }
 
@@ -763,7 +763,7 @@ class NscripterVirtualMachineTest {
         assertTrue(vm.invokeTextGosub())
         val menu = vm.resume()
         assertTrue(menu is NscripterVmYield.Dialogue)
-        assertEquals("Native menu", (menu as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Native menu\n", (menu as NscripterVmYield.Dialogue).scene.dialogue)
 
         assertTrue(vm.acceptTap())
         val resumed = vm.resume()
@@ -821,7 +821,7 @@ class NscripterVirtualMachineTest {
         vm.completeTimedWait()
         val finish = vm.resume()
         assertTrue(finish is NscripterVmYield.Dialogue)
-        assertEquals("ABC", (finish as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("ABC\n", (finish as NscripterVmYield.Dialogue).scene.dialogue)
         assertTrue(finish.scene.clickIndicatorVisible)
     }
 
