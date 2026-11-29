@@ -614,7 +614,7 @@ class Hsp3BytecodeDecoderTest {
                 createAx(listOf(
                     0x2009, id,
                     0x0001, 0, // destination variable reference
-                    0x0004, 1, // key code
+                    0x4004, 1, // key code: new argument group (EXFLG_2)
                     0x200F, Hsp3BytecodeDecoder.PROGCMD_END
                 ))
             } else {
