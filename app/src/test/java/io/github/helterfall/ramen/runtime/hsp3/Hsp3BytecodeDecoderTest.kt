@@ -250,16 +250,18 @@ class Hsp3BytecodeDecoderTest {
                     0x2008, Hsp3BytecodeDecoder.INTCMD_NOTEADD,
                     0x200C, 0, // TYPE_MODCMD + EXFLG_1
                     0x200F, Hsp3BytecodeDecoder.PROGCMD_END
-                )
+                ),
+                objectTempWordOffsets = listOf(0),
+                functionInfoRecords = listOf(Triple(-1, 0, 0))
             )
         ) { program ->
             val decoded = Hsp3BytecodeDecoder().decode(program)
             val noteAdd = decoded[0] as Hsp3Instruction.NativeCommand
-            val moduleCall = decoded[1] as Hsp3Instruction.NativeCommand
+            val moduleCall = decoded[1] as Hsp3Instruction.ModuleCall
             assertEquals(Hsp3BytecodeDecoder.TYPE_INTCMD, noteAdd.commandType)
             assertEquals(Hsp3BytecodeDecoder.INTCMD_NOTEADD, noteAdd.commandId)
-            assertEquals(Hsp3BytecodeDecoder.TYPE_MODCMD, moduleCall.commandType)
-            assertEquals(0, moduleCall.commandId)
+            assertEquals(0, moduleCall.functionIndex)
+            assertEquals(0, moduleCall.targetInstruction)
         }
     }
 
