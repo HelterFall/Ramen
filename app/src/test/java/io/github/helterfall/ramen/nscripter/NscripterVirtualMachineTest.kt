@@ -667,7 +667,7 @@ class NscripterVirtualMachineTest {
         val first = vm.resume()
         assertTrue(first is NscripterVmYield.TimedWait)
         assertEquals(40, (first as NscripterVmYield.TimedWait).milliseconds)
-        assertEquals("A", first.scene.dialogue)
+        assertEquals("A", (first as NscripterVmYield.TimedWait).scene.dialogue)
 
         vm.completeTimedWait()
         val second = vm.resume()
