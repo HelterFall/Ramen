@@ -1225,6 +1225,8 @@ class Hsp3VirtualMachine(
                 .order(ByteOrder.LITTLE_ENDIAN).putInt(value.value).array()
             is Hsp3RuntimeValue.LabelValue -> ByteBuffer.allocate(Int.SIZE_BYTES)
                 .order(ByteOrder.LITTLE_ENDIAN).putInt(value.codeOffsetBytes).array()
+            is Hsp3RuntimeValue.ModuleValue ->
+                throw IOException("HSP module instances cannot be used as byte buffers.")
         }
     }
 
