@@ -414,6 +414,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         "external-function(type=${node.commandType}, id=0x${node.id.toString(16)})"
                     is Hsp3ExpressionNode.Binary -> "binary(${node.operator})"
                     is Hsp3ExpressionNode.Opaque -> "opaque(type=${node.tokenType},value=${node.tokenValue})"
+                    is Hsp3ExpressionNode.ModuleField -> "module-field(${node.parameterIndex})"
                 }
             }
             throw Hsp3DecodeException(
