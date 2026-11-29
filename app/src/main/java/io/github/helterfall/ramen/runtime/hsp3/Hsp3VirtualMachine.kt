@@ -348,6 +348,10 @@ class Hsp3VirtualMachine(
             pendingAwaitDeadlineMillis = null
         }
 
+        activeInstructions = instructions
+        instructionAddressMap = instructions.mapIndexedNotNull { index, instruction ->
+            instruction.sourceCodeOffset.takeIf { it >= 0 }?.let { it to index }
+        }.toMap()
         status = Hsp3VmStatus.READY
         yieldDelayMillis = 0L
         var remainingBudget = instructionBudget
@@ -618,6 +622,40 @@ class Hsp3VirtualMachine(
                         commandEventGosubModes[messageId] = instruction.gosub
                         programCounter += 1
                     }
+                    is Hsp3Instruction.ModuleFieldAssign -> {
+                        val value = evaluate(instruction.expression)
+                        val updated = if (instruction.operator == Hsp3BytecodeDecoder.CALCCODE_EQ) {
+                            value
+                        } else {
+                            calculate(
+                                instruction.operator,
+                                readModuleField(instruction.parameterIndex),
+                                value
+                            )
+                        }
+                        writeModuleField(instruction.parameterIndex, updated)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleCreate -> {
+                        createModuleInstance(instruction)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleDelete -> {
+                        deleteModuleInstance(instruction.destinationVariable)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleCall -> {
+                        val frame = createModuleFrame(
+                            instruction.functionIndex,
+                            instruction.arguments,
+                            programCounter + 1
+                        )
+                        if (moduleCallStack.size >= maxCallDepth) {
+                            throw IOException("HSP module-call stack exceeded its configured depth.")
+                        }
+                        moduleCallStack.addLast(frame)
+                        programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
+                    }
                     is Hsp3Instruction.Jump -> {
                         programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
                     }
@@ -639,9 +677,16 @@ class Hsp3VirtualMachine(
                         callStack.addLast(programCounter + 1)
                         programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
                     }
-                    Hsp3Instruction.Return -> {
-                        if (callStack.isEmpty()) throw IOException("HSP return has no matching gosub.")
-                        programCounter = callStack.removeLast()
+                    is Hsp3Instruction.Return -> {
+                        val moduleFrame = moduleCallStack.lastOrNull()
+                        if (moduleFrame != null && callStack.size <= moduleFrame.callDepthAtEntry) {
+                            moduleFrame.returnValue = instruction.valueExpression?.let(::evaluate)
+                            moduleCallStack.removeLast()
+                            programCounter = checkedTarget(moduleFrame.returnInstruction, instructions.size)
+                        } else {
+                            if (callStack.isEmpty()) throw IOException("HSP return has no matching gosub.")
+                            programCounter = callStack.removeLast()
+                        }
                     }
                     is Hsp3Instruction.Repeat -> {
                         val repeatCount = instruction.countExpression
@@ -1327,8 +1372,159 @@ class Hsp3VirtualMachine(
             function = ::evaluateFunction,
             arrayVariable = ::arrayValueOf,
             externalSystemVariable = ::externalSystemValue,
-            externalFunction = ::invokeExternalFunction
+            externalFunction = ::invokeExternalFunction,
+            moduleField = ::readModuleField,
+            moduleFunction = { commandType, functionIndex, arguments, targetOffset ->
+                if (commandType != Hsp3BytecodeDecoder.TYPE_MODCMD) {
+                    Hsp3RuntimeValue.IntegerValue(0)
+                } else {
+                    invokeModuleFunctionInline(functionIndex, arguments, targetOffset)
+                }
+            }
         )
+
+    private fun defaultModuleFieldValue(memberType: Int): Hsp3RuntimeValue = when (memberType) {
+        2 -> Hsp3RuntimeValue.StringValue("")
+        3 -> Hsp3RuntimeValue.DoubleValue(0.0)
+        else -> Hsp3RuntimeValue.IntegerValue(0)
+    }
+
+    private fun createModuleInstance(instruction: Hsp3Instruction.ModuleCreate) {
+        val tag = externalLibraries.moduleParameters.getOrNull(instruction.structTagParameterIndex)
+            ?: throw IOException("HSP newmod references missing MINFO[${instruction.structTagParameterIndex}].")
+        if (tag.memberType != MPTYPE_STRUCTTAG) {
+            throw IOException("HSP newmod MINFO[${instruction.structTagParameterIndex}] is not a module tag.")
+        }
+        val structInfo = externalLibraries.functionAt(tag.subId)
+            ?: throw IOException("HSP newmod references missing module FINFO[${tag.subId}].")
+        if (structInfo.libraryIndex != STRUCTDAT_INDEX_STRUCT) {
+            throw IOException("HSP newmod FINFO[${tag.subId}] is not a module structure.")
+        }
+        val instance = Hsp3RuntimeValue.ModuleValue(tag.subId)
+        val fields = externalLibraries.moduleParameters
+            .drop(structInfo.parameterIndex)
+            .take(structInfo.parameterCount)
+        fields.forEachIndexed { argumentIndex, field ->
+            val initialValue = instruction.initializers.getOrNull(argumentIndex)?.let(::evaluate)
+                ?: defaultModuleFieldValue(field.memberType)
+            instance.fields[field.index] = initialValue
+        }
+        variables[instruction.destinationVariable] = instance
+    }
+
+    private fun deleteModuleInstance(destinationVariable: Int) {
+        val instance = variables[destinationVariable] as? Hsp3RuntimeValue.ModuleValue
+        instance?.fields?.clear()
+        variables[destinationVariable] = Hsp3RuntimeValue.IntegerValue(0)
+    }
+
+    private fun createModuleFrame(
+        functionIndex: Int,
+        arguments: List<Hsp3Expression?>,
+        returnInstruction: Int
+    ): ModuleFrame {
+        val functionInfo = externalLibraries.functionAt(functionIndex)
+            ?: throw IOException("HSP module call references missing FINFO[$functionIndex].")
+        if (functionInfo.libraryIndex != STRUCTDAT_INDEX_FUNC &&
+            functionInfo.libraryIndex != STRUCTDAT_INDEX_CFUNC
+        ) {
+            throw IOException("FINFO[$functionIndex] is not an HSP user function.")
+        }
+        val localValues = linkedMapOf<Int, Hsp3RuntimeValue>()
+        var moduleInstance: Hsp3RuntimeValue.ModuleValue? = null
+        val parameters = externalLibraries.moduleParameters
+            .drop(functionInfo.parameterIndex)
+            .take(functionInfo.parameterCount)
+        parameters.forEachIndexed { argumentIndex, parameter ->
+            val value = arguments.getOrNull(argumentIndex)?.let(::evaluate)
+                ?: defaultModuleFieldValue(parameter.memberType)
+            localValues[parameter.index] = value
+            if (parameter.memberType == MPTYPE_MODULEVAR) {
+                moduleInstance = value as? Hsp3RuntimeValue.ModuleValue
+                    ?: throw IOException("HSP module method parameter MINFO[${parameter.index}] is not a module instance.")
+            }
+        }
+        return ModuleFrame(
+            functionIndex = functionIndex,
+            returnInstruction = returnInstruction,
+            callDepthAtEntry = callStack.size,
+            localValues = localValues,
+            instance = moduleInstance
+        )
+    }
+
+    private fun readModuleField(parameterIndex: Int): Hsp3RuntimeValue {
+        val parameter = externalLibraries.moduleParameters.getOrNull(parameterIndex)
+            ?: throw IOException("TYPE_STRUCT references missing MINFO[$parameterIndex].")
+        val frame = moduleCallStack.lastOrNull()
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] was evaluated outside a module function.")
+        if (parameter.subId == STRUCTPRM_SUBID_STACK) {
+            return frame.localValues[parameterIndex] ?: defaultModuleFieldValue(parameter.memberType)
+        }
+        val instance = frame.instance
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] requires an active module instance.")
+        if (parameter.subId != instance.typeId) {
+            throw IOException("TYPE_STRUCT MINFO[$parameterIndex] belongs to module ${parameter.subId}, not ${instance.typeId}.")
+        }
+        return instance.fields[parameterIndex] ?: defaultModuleFieldValue(parameter.memberType)
+    }
+
+    private fun writeModuleField(parameterIndex: Int, value: Hsp3RuntimeValue) {
+        val parameter = externalLibraries.moduleParameters.getOrNull(parameterIndex)
+            ?: throw IOException("TYPE_STRUCT references missing MINFO[$parameterIndex].")
+        val frame = moduleCallStack.lastOrNull()
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] was assigned outside a module function.")
+        if (parameter.subId == STRUCTPRM_SUBID_STACK) {
+            frame.localValues[parameterIndex] = value
+            return
+        }
+        val instance = frame.instance
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] requires an active module instance.")
+        if (parameter.subId != instance.typeId) {
+            throw IOException("TYPE_STRUCT MINFO[$parameterIndex] belongs to module ${parameter.subId}, not ${instance.typeId}.")
+        }
+        instance.fields[parameterIndex] = value
+    }
+
+    private fun invokeModuleFunctionInline(
+        functionIndex: Int,
+        arguments: List<Hsp3RuntimeValue?>,
+        targetCodeOffsetBytes: Int
+    ): Hsp3RuntimeValue {
+        val entry = instructionAddressMap[targetCodeOffsetBytes]
+            ?: throw IOException("defcfunc FINFO[$functionIndex] target is not a decoded command boundary.")
+        val frame = createModuleFrame(
+            functionIndex,
+            arguments.map { value ->
+                value?.let { captured ->
+                    Hsp3Expression(Hsp3ExpressionNode.Literal(captured))
+                }
+            },
+            activeInstructions.size
+        )
+        if (moduleCallStack.size >= maxCallDepth) {
+            throw IOException("HSP defcfunc call stack exceeded its configured depth.")
+        }
+        val outerCounter = programCounter
+        val outerStatus = status
+        val outerYieldDelay = yieldDelayMillis
+        moduleCallStack.addLast(frame)
+        programCounter = entry
+        status = Hsp3VmStatus.READY
+        val snapshot = runSlice(activeInstructions, instructionBudget = MAX_INLINE_FUNCTION_BUDGET)
+        val result = frame.returnValue
+        if (moduleCallStack.lastOrNull() === frame) moduleCallStack.removeLast()
+        programCounter = outerCounter
+        status = outerStatus
+        yieldDelayMillis = outerYieldDelay
+        if (snapshot.status == Hsp3VmStatus.FAILED) {
+            throw IOException(snapshot.error ?: "HSP defcfunc FINFO[$functionIndex] failed.")
+        }
+        if (snapshot.status != Hsp3VmStatus.ENDED) {
+            throw IOException("HSP defcfunc FINFO[$functionIndex] did not return within the inline execution budget.")
+        }
+        return result ?: throw IOException("HSP defcfunc FINFO[$functionIndex] returned no value.")
+    }
 
     private fun invokeExternalFunction(
         commandType: Int,
@@ -1599,5 +1795,15 @@ class Hsp3VirtualMachine(
         private const val MAX_ARRAY_ELEMENTS = 1_000_000L
         private const val DEFAULT_STRING_BUFFER_SIZE = 64
         private const val MAX_STRING_BUFFER_BYTES = 16 * 1024 * 1024
+        private const val MAX_INLINE_FUNCTION_BUDGET = 100_000
+        private const val MPTYPE_STRING = 2
+        private const val MPTYPE_DNUM = 3
+        private const val MPTYPE_INUM = 4
+        private const val MPTYPE_STRUCTTAG = -5
+        private const val MPTYPE_MODULEVAR = -7
+        private const val STRUCTPRM_SUBID_STACK = -1
+        private const val STRUCTDAT_INDEX_FUNC = -1
+        private const val STRUCTDAT_INDEX_CFUNC = -2
+        private const val STRUCTDAT_INDEX_STRUCT = -3
     }
 }
