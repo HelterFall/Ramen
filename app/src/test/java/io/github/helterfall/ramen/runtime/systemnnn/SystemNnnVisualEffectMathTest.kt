@@ -280,13 +280,11 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun stretchBltNegativeDestinationUsesFullBitmapSourceAndNativeCenterPlacement() {
-        val placement = checkNotNull(
+    fun stretchBltUsesDstRectFromAsItsBaseWithoutRepeatingScreenCenterOffset() {
+        val fromRect = SystemNnnNativeRect(-85, 0, 900, 600)
+        val unscaled = checkNotNull(
             SystemNnnVisualEffectMath.stretchBltPlacement(
-                screenWidth = 800f,
-                screenHeight = 600f,
-                destinationX = -85,
-                destinationY = 0,
+                baseRect = fromRect,
                 bitmapWidth = 900,
                 bitmapHeight = 600,
                 scaleX = 1f,
@@ -294,20 +292,14 @@ class SystemNnnVisualEffectMathTest {
                 pivot = SystemNnnVisualOffset(0f, 0f)
             )
         )
+        assertEquals(-85f, unscaled.left, 0.001f)
+        assertEquals(0f, unscaled.top, 0.001f)
+        assertEquals(900f, unscaled.width, 0.001f)
+        assertEquals(600f, unscaled.height, 0.001f)
 
-        // C++ STRETCHBLT clips the destination against the screen; -85 is
-        // not a source x-coordinate and the full 900x600 bitmap is sampled.
-        assertEquals(-135f, placement.left, 0.001f)
-        assertEquals(0f, placement.top, 0.001f)
-        assertEquals(900f, placement.width, 0.001f)
-        assertEquals(600f, placement.height, 0.001f)
-
-        val native101Percent = checkNotNull(
+        val zoomed = checkNotNull(
             SystemNnnVisualEffectMath.stretchBltPlacement(
-                screenWidth = 800f,
-                screenHeight = 600f,
-                destinationX = -85,
-                destinationY = 0,
+                baseRect = fromRect,
                 bitmapWidth = 900,
                 bitmapHeight = 600,
                 scaleX = 1.01f,
@@ -315,10 +307,11 @@ class SystemNnnVisualEffectMathTest {
                 pivot = SystemNnnVisualOffset(0f, 0f)
             )
         )
-        assertEquals(-139f, native101Percent.left, 0.001f)
-        assertEquals(-3f, native101Percent.top, 0.001f)
-        assertEquals(909f, native101Percent.width, 0.001f)
-        assertEquals(606f, native101Percent.height, 0.001f)
+        // The 1.01x resize pivots around dstRectFrom's center, not x=400.
+        assertEquals(-89f, zoomed.left, 0.001f)
+        assertEquals(-3f, zoomed.top, 0.001f)
+        assertEquals(909f, zoomed.width, 0.001f)
+        assertEquals(606f, zoomed.height, 0.001f)
     }
 
     @Test
@@ -1158,19 +1151,36 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun flash60TwoOnNineOffUsesNativePulsesThenPermanentBlackFill() {
+    fun flash40TwoOnTwentyOneOffStopsWithoutAContinuousTerminalFill() {
+        val parameters = listOf(40, 2, 21, 0, 0, 0)
+        for (frame in listOf(0, 1, 23, 24)) {
+            assertTrue("expected FLASH pulse at frame $frame",
+                SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
+        }
+        for (frame in listOf(2, 22, 25, 39, 40)) {
+            assertFalse("expected FLASH off interval at frame $frame",
+                SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
+        }
+
+        // The intro's independent FADEIN (10) still provides its native black
+        // opening frame; FLASH must not replace it with a terminal FILL.
+        val fadeIn = checkNotNull(SystemNnnVisualEffectMath.screenFade(
+            10, 0, listOf(60, 0, 0, 0, 0)
+        ))
+        assertEquals(1f, fadeIn.alpha, 0.001f)
+    }
+
+    @Test
+    fun flash60TwoOnNineOffRemainsPeriodicAtCountMaxWithoutPersistentFill() {
         val parameters = listOf(60, 2, 9, 0, 0, 0)
         for (frame in listOf(0, 1, 11, 12, 22, 23, 33, 34, 44, 45, 55, 56)) {
-            assertTrue("expected pulse at frame $frame",
+            assertTrue("expected FLASH pulse at frame $frame",
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
-        for (frame in listOf(2, 3, 10, 13, 21, 24, 32, 35, 43, 46, 54, 57, 59)) {
-            assertFalse("expected off interval at frame $frame",
+        for (frame in listOf(2, 3, 10, 13, 21, 24, 32, 35, 43, 46, 54, 57, 59, 60)) {
+            assertFalse("expected FLASH off interval at frame $frame",
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
-        val afterCountMax = SystemNnnVisualEffectMath.flashState(60, parameters)
-        assertTrue(afterCountMax.drawsFill)
-        assertEquals(SystemNnnVisualColor(0, 0, 0), afterCountMax.color)
     }
 
     @Test
@@ -1188,32 +1198,41 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun stretchBlt205To200PercentNegativeDestinationMatchesNativeCppCenterFormula() {
-        // The trace's frame 5 uses an effective scale of 1815x1210 for
-        // a 900x600 source, with the script-provided destination (266,-88).
+    fun stretchBlt205To200PercentZoomUsesTheFromRectCenter() {
+        // At the traced second insertion frame the source rect is (266,-88,900,600).
         val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
-            screenWidth = 800f,
-            screenHeight = 600f,
-            destinationX = 266,
-            destinationY = -88,
+            baseRect = SystemNnnNativeRect(266, -88, 900, 600),
             bitmapWidth = 900,
             bitmapHeight = 600,
             scaleX = 1815f / 900f,
             scaleY = 1210f / 600f,
             pivot = SystemNnnVisualOffset(0f, 0f)
         ))
-        assertEquals(-241f, placement.left, 0.001f)
+        // Removing the duplicate 50px screen-center shift moves left from -241 to -191.
+        assertEquals(-191f, placement.left, 0.001f)
         assertEquals(-393f, placement.top, 0.001f)
         assertEquals(1815f, placement.width, 0.001f)
         assertEquals(1210f, placement.height, 0.001f)
 
-        // At the viewport's upper edge the native clipped source starts near y=195.
         assertEquals(
-            318 to 195,
+            293 to 195,
             SystemNnnVisualEffectMath.stretchBltSourcePixelAtViewportPoint(
                 placement, 900, 600, viewportX = 400, viewportY = 0
             )
         )
+
+        val zoomed205Percent = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
+            baseRect = SystemNnnNativeRect(269, -88, 900, 600),
+            bitmapWidth = 900,
+            bitmapHeight = 600,
+            scaleX = 2.05f,
+            scaleY = 2.05f,
+            pivot = SystemNnnVisualOffset(0f, 0f)
+        ))
+        assertEquals(-203f, zoomed205Percent.left, 0.001f)
+        assertEquals(-403f, zoomed205Percent.top, 0.001f)
+        assertEquals(1845f, zoomed205Percent.width, 0.001f)
+        assertEquals(1230f, zoomed205Percent.height, 0.001f)
     }
 
 
