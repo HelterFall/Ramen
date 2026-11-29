@@ -721,7 +721,10 @@ class Hsp3VirtualMachineTest {
         )
 
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
-        assertEquals(0x34AB, snapshot.variables[1])
+        assertEquals(
+            Hsp3RuntimeValue.IntegerValue(0x34AB),
+            snapshot.arrayValues[1 to listOf(0)]
+        )
     }
 
     @Test
