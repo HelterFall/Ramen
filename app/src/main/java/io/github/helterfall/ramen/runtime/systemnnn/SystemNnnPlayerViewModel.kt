@@ -455,6 +455,27 @@ data class SystemNnnSpriteReference(
     val nativeEffectCommandOffset: Long? = null
 )
 
+private data class SystemNnnSuspendedPendingSceneVisuals(
+    val sceneBackground: Bitmap?,
+    val sceneBackgroundResourceId: String?,
+    val sceneBackgroundMetadata: SystemNnnImageResourceMetadata?,
+    val sceneSprites: List<SystemNnnSpriteBitmap>,
+    val sceneBufferedSprites: List<SystemNnnSpriteBitmap>,
+    val pendingBackgroundResourceId: String?,
+    val pendingBackgroundResourceIndex: Long?,
+    val pendingBackgroundBankNamespace: String?,
+    val pendingBackgroundBankSlot: Int?,
+    val pendingScreenEffectId: Int?,
+    val pendingScreenEffectParameters: List<Int>,
+    val pendingScreenEffectCommandOffset: Long?,
+    val pendingScreenEffectLayerIndex: Int?,
+    val pendingSpriteLayers: Map<Int, SystemNnnSpriteReference>,
+    val pendingBufferedLayerReferences: Map<Int, SystemNnnSpriteReference>,
+    val pendingLayerVisuals: Map<Int, SystemNnnVisualLayerConfiguration>,
+    val pendingSpriteLayersChanged: Boolean,
+    val imageStatusMessage: String?
+)
+
 /**
  * Lifecycle-aware player state machine.
  *
@@ -493,6 +514,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
     private var sceneReplayFilmCursor: Int = 0
     private val visualLayerConfigurationStore = SystemNnnVisualLayerConfigurationStore()
     private val retainedLayerBufferStore = SystemNnnRetainedLayerBufferStore()
+    private var suspendedPendingSceneVisuals: SystemNnnSuspendedPendingSceneVisuals? = null
     private var diagnosticLog: SystemNnnDiagnosticLog? = null
 
     private data class ModuleCallFrame(
@@ -953,6 +975,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
         sceneReplayFilms: List<SystemNnnSceneReplayFilm> = emptyList(),
         initialGameConfig: SystemNnnGameConfig = SystemNnnGameConfig()
     ) {
+        suspendedPendingSceneVisuals = null
         releaseAssets()
         nativeGameConfig = initialGameConfig
         nativeRuntimeState = SystemNnnNativeRuntimeState(
@@ -1775,43 +1798,57 @@ class SystemNnnPlayerViewModel : ViewModel() {
         uiState = uiState.copy(isLoading = true, errorMessage = null)
 
         try {
-            var sceneBackground = uiState.backgroundBitmap
-            var sceneBackgroundResourceId = uiState.backgroundResourceId
-            var sceneBackgroundMetadata = uiState.backgroundMetadata
-            var sceneSprites = uiState.sprites
-            var sceneBufferedSprites = uiState.bufferedSprites
-            var pendingBackgroundResourceId: String? = null
-            var pendingBackgroundResourceIndex: Long? = null
-            var pendingBackgroundBankNamespace: String? = null
-            var pendingBackgroundBankSlot: Int? = null
-            var pendingScreenEffectId = uiState.screenEffectId
-            var pendingScreenEffectParameters = uiState.screenEffectParameters
-            var pendingScreenEffectCommandOffset = uiState.screenEffectCommandOffset
-            var pendingScreenEffectLayerIndex = uiState.screenEffectLayerIndex
+            val suspended = suspendedPendingSceneVisuals
+            suspendedPendingSceneVisuals = null
+            var sceneBackground = if (suspended != null) suspended.sceneBackground else uiState.backgroundBitmap
+            var sceneBackgroundResourceId =
+                if (suspended != null) suspended.sceneBackgroundResourceId else uiState.backgroundResourceId
+            var sceneBackgroundMetadata =
+                if (suspended != null) suspended.sceneBackgroundMetadata else uiState.backgroundMetadata
+            var sceneSprites = if (suspended != null) suspended.sceneSprites else uiState.sprites
+            var sceneBufferedSprites =
+                if (suspended != null) suspended.sceneBufferedSprites else uiState.bufferedSprites
+            var pendingBackgroundResourceId = suspended?.pendingBackgroundResourceId
+            var pendingBackgroundResourceIndex = suspended?.pendingBackgroundResourceIndex
+            var pendingBackgroundBankNamespace = suspended?.pendingBackgroundBankNamespace
+            var pendingBackgroundBankSlot = suspended?.pendingBackgroundBankSlot
+            var pendingScreenEffectId =
+                if (suspended != null) suspended.pendingScreenEffectId else uiState.screenEffectId
+            var pendingScreenEffectParameters =
+                suspended?.pendingScreenEffectParameters ?: uiState.screenEffectParameters
+            var pendingScreenEffectCommandOffset =
+                if (suspended != null) suspended.pendingScreenEffectCommandOffset else uiState.screenEffectCommandOffset
+            var pendingScreenEffectLayerIndex =
+                if (suspended != null) suspended.pendingScreenEffectLayerIndex else uiState.screenEffectLayerIndex
             val pendingSpriteLayers = LinkedHashMap<Int, SystemNnnSpriteReference>()
+            if (suspended != null) {
+                pendingSpriteLayers.putAll(suspended.pendingSpriteLayers)
+            } else {
+                sceneSprites.forEach { sprite ->
+                    pendingSpriteLayers[sprite.layerIndex] = SystemNnnSpriteReference(
+                        resourceId = sprite.resourceId,
+                        centerXFraction = sprite.centerXFraction,
+                        widthFraction = sprite.widthFraction,
+                        heightFraction = sprite.heightFraction,
+                        contentDescription = sprite.contentDescription,
+                        nativeBankNamespace = sprite.nativeBankNamespace,
+                        nativeBankSlot = sprite.nativeBankSlot,
+                        layerIndex = sprite.layerIndex,
+                        nativeRect = sprite.nativeRect,
+                        nativeDestinationRectFrom = sprite.nativeDestinationRectFrom,
+                        nativeEffectId = sprite.nativeEffectId,
+                        nativeEffectParameters = sprite.nativeEffectParameters,
+                        nativeEffectCommandOffset = sprite.nativeEffectCommandOffset
+                    )
+                }
+            }
             val pendingBufferedLayerStore = SystemNnnRetainedLayerBufferStore().apply {
-                replaceWith(retainedLayerBufferStore.snapshot())
+                replaceWith(suspended?.pendingBufferedLayerReferences ?: retainedLayerBufferStore.snapshot())
             }
-            val pendingLayerVisuals = visualLayerConfigurationStore.snapshot()
-            sceneSprites.forEach { sprite ->
-                pendingSpriteLayers[sprite.layerIndex] = SystemNnnSpriteReference(
-                    resourceId = sprite.resourceId,
-                    centerXFraction = sprite.centerXFraction,
-                    widthFraction = sprite.widthFraction,
-                    heightFraction = sprite.heightFraction,
-                    contentDescription = sprite.contentDescription,
-                    nativeBankNamespace = sprite.nativeBankNamespace,
-                    nativeBankSlot = sprite.nativeBankSlot,
-                    layerIndex = sprite.layerIndex,
-                    nativeRect = sprite.nativeRect,
-                    nativeDestinationRectFrom = sprite.nativeDestinationRectFrom,
-                    nativeEffectId = sprite.nativeEffectId,
-                    nativeEffectParameters = sprite.nativeEffectParameters,
-                    nativeEffectCommandOffset = sprite.nativeEffectCommandOffset
-                )
-            }
-            var pendingSpriteLayersChanged = false
-            var imageStatusMessage: String? = null
+            val pendingLayerVisuals =
+                LinkedHashMap(suspended?.pendingLayerVisuals ?: visualLayerConfigurationStore.snapshot())
+            var pendingSpriteLayersChanged = suspended?.pendingSpriteLayersChanged ?: false
+            var imageStatusMessage = suspended?.imageStatusMessage
 
             fun clearPendingSceneVisuals() {
                 sceneBackground = null
@@ -1867,74 +1904,29 @@ class SystemNnnPlayerViewModel : ViewModel() {
                 appendImageStatusMessage(resolution.statusMessage)
             }
 
-            // Async GET/PREPARE_OVERRAP captures suspend this interpreter. Publish
-            // the accumulated visual command state first so CLEAR operations are
-            // not discarded when advanceToVisibleEvent() is re-entered.
-            fun publishPendingSceneVisualsForCapture() {
-                validateNativeBankIdentity(
-                    pendingBackgroundBankNamespace,
-                    pendingBackgroundBankSlot
-                )
-                if (pendingBackgroundResourceId != null) {
-                    sceneBackgroundResourceId = pendingBackgroundResourceId
-                    sceneBackgroundMetadata = queryImageMetadata(
-                        resolver, pendingBackgroundResourceId, null,
-                        pendingBackgroundBankNamespace, pendingBackgroundBankSlot
-                    )
-                    sceneBackground = resolveBackground(
-                        pendingBackgroundResourceId!!,
-                        pendingBackgroundBankNamespace,
-                        pendingBackgroundBankSlot,
-                        resolver
-                    )
-                } else if (pendingBackgroundResourceIndex != null) {
-                    sceneBackgroundResourceId = "index:" + pendingBackgroundResourceIndex
-                    sceneBackgroundMetadata = queryImageMetadata(
-                        resolver, null, pendingBackgroundResourceIndex,
-                        pendingBackgroundBankNamespace, pendingBackgroundBankSlot
-                    )
-                    sceneBackground = resolveBackgroundIndex(
-                        pendingBackgroundResourceIndex!!,
-                        pendingBackgroundBankNamespace,
-                        pendingBackgroundBankSlot,
-                        resolver
-                    )
-                }
-
-                if (pendingSpriteLayersChanged) {
-                    val resolution = resolveSprites(
-                        references = pendingSpriteLayers.values.sortedBy { it.layerIndex },
-                        existingSprites = sceneSprites,
-                        resolver = resolver
-                    )
-                    sceneSprites = resolution.sprites
-                    appendImageStatusMessage(resolution.statusMessage)
-                    pendingSpriteLayersChanged = false
-                }
-                resolvePendingBufferedSprites()
-                visualLayerConfigurationStore.replaceWith(pendingLayerVisuals)
-                retainedLayerBufferStore.replaceWith(pendingBufferedLayerStore.snapshot())
-
-                pendingBackgroundResourceId = null
-                pendingBackgroundResourceIndex = null
-                pendingBackgroundBankNamespace = null
-                pendingBackgroundBankSlot = null
-                uiState = uiState.copy(
-                    backgroundBitmap = sceneBackground,
-                    backgroundResourceId = sceneBackgroundResourceId,
-                    backgroundMetadata = sceneBackgroundMetadata,
-                    sprites = sceneSprites,
-                    bufferedSprites = sceneBufferedSprites,
-                    logicalWidth = nativeGameConfig.screenWidth,
-                    logicalHeight = nativeGameConfig.screenHeight,
-                    layerEffects = activeLayerEffectSnapshot(
-                        pendingLayerVisuals, sceneSprites, sceneBufferedSprites
-                    ),
-                    screenEffectId = pendingScreenEffectId,
-                    screenEffectParameters = pendingScreenEffectParameters,
-                    screenEffectCommandOffset = pendingScreenEffectCommandOffset,
-                    screenEffectLayerIndex = pendingScreenEffectLayerIndex,
-                    statusMessage = imageStatusMessage ?: uiState.statusMessage
+            // Async GET/PREPARE_OVERRAP captures suspend interpretation while the
+            // old framebuffer remains on screen. Preserve, but do not publish, the
+            // pending command state and restore it when the capture callback resumes.
+            fun savePendingSceneVisualsForCapture() {
+                suspendedPendingSceneVisuals = SystemNnnSuspendedPendingSceneVisuals(
+                    sceneBackground = sceneBackground,
+                    sceneBackgroundResourceId = sceneBackgroundResourceId,
+                    sceneBackgroundMetadata = sceneBackgroundMetadata,
+                    sceneSprites = sceneSprites,
+                    sceneBufferedSprites = sceneBufferedSprites,
+                    pendingBackgroundResourceId = pendingBackgroundResourceId,
+                    pendingBackgroundResourceIndex = pendingBackgroundResourceIndex,
+                    pendingBackgroundBankNamespace = pendingBackgroundBankNamespace,
+                    pendingBackgroundBankSlot = pendingBackgroundBankSlot,
+                    pendingScreenEffectId = pendingScreenEffectId,
+                    pendingScreenEffectParameters = pendingScreenEffectParameters,
+                    pendingScreenEffectCommandOffset = pendingScreenEffectCommandOffset,
+                    pendingScreenEffectLayerIndex = pendingScreenEffectLayerIndex,
+                    pendingSpriteLayers = LinkedHashMap(pendingSpriteLayers),
+                    pendingBufferedLayerReferences = pendingBufferedLayerStore.snapshot(),
+                    pendingLayerVisuals = LinkedHashMap(pendingLayerVisuals),
+                    pendingSpriteLayersChanged = pendingSpriteLayersChanged,
+                    imageStatusMessage = imageStatusMessage
                 )
             }
 
@@ -2143,7 +2135,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         // GET (73) copies the actual composed viewport. The script
                         // cannot continue until the frame has been captured by Compose.
                         if (command.effectId == 73) {
-                            publishPendingSceneVisualsForCapture()
+                            savePendingSceneVisualsForCapture()
                             requestScreenCapture(SystemNnnScreenCapturePurpose.GET_BUFFER)
                             return
                         }
@@ -2264,7 +2256,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
                                 " params=" + command.parameters.joinToString(";") + " text=" + (command.textValue ?: "none")
                         )
                         if (command.functionId == 0x0011) {
-                            publishPendingSceneVisualsForCapture()
+                            savePendingSceneVisualsForCapture()
                             requestScreenCapture(SystemNnnScreenCapturePurpose.PREPARE_OVERRAP)
                             return
                         } else if (!applyNativeSystemFunction(command.functionId, command.parameters)) {
