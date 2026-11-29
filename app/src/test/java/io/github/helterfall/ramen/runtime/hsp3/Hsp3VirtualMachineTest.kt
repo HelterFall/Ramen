@@ -694,6 +694,37 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun memcpyAndMemsetCopyAndFillBoundedVariableBufferBytes() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        fun intcmd(id: Int, vararg args: Hsp3Expression?) =
+            Hsp3Instruction.NativeCommand(Hsp3BytecodeDecoder.TYPE_INTCMD, id, args.toList())
+
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.Dimension(1, listOf(int(1))),
+                Hsp3Instruction.Dimension(2, listOf(int(1))),
+                Hsp3Instruction.Assign(
+                    1, Hsp3BytecodeDecoder.CALCCODE_EQ, int(0)
+                ),
+                Hsp3Instruction.Assign(
+                    2, Hsp3BytecodeDecoder.CALCCODE_EQ, int(0x12345678)
+                ),
+                intcmd(Hsp3BytecodeDecoder.INTCMD_MEMCPY, variable(1), variable(2),
+                    int(2), int(0), int(1)),
+                intcmd(Hsp3BytecodeDecoder.INTCMD_MEMSET, variable(1),
+                    int(0xAB), int(1), int(0)),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(0x34AB, snapshot.variables[1])
+    }
+
+    @Test
     fun oncmdRegistersACommandLabelAndOnGotoBranchesByZeroBasedIndex() {
         fun int(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
