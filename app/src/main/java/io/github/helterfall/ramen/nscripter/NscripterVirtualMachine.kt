@@ -87,7 +87,8 @@ sealed class NscripterVmYield {
 }
 
 data class NscripterAudioAction(
-    val channel: Int, val fileName: String?, val loop: Boolean, val stop: Boolean
+    val channel: Int, val fileName: String?, val loop: Boolean, val stop: Boolean,
+    val volumePercent: Int? = null
 )
 
 class NscripterVirtualMachine(
