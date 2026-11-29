@@ -171,9 +171,9 @@ class SystemNnnPlayerScreenCompositionTest {
             composeRule.waitForIdle()
             val pixels = composeRule.onNodeWithTag("step131-scene").captureToImage().toPixelMap()
             val center = pixels[pixels.width / 2, pixels.height / 2]
-            // STRETCHBLT frame 0 maps source (225,150) to logical screen
-            // approximately (89,149); allow for HAIKEYIYURE's small translation.
-            val expectedX = (89f / 800f * pixels.width).toInt()
+            // STRETCHBLT now scales around dstRectFrom's center: source
+            // (225,150) lands near logical (138,149), before HAIKEYIYURE jitter.
+            val expectedX = (138f / 800f * pixels.width).toInt()
             val expectedY = (149f / 600f * pixels.height).toInt()
             var brightest = 0f
             for (dy in -4..4) for (dx in -4..4) {
@@ -280,7 +280,10 @@ class SystemNnnPlayerScreenCompositionTest {
 
         composeRule.mainClock.advanceTimeBy(150L)
         composeRule.waitForIdle()
-        assertTrue("Final FLASH fill should cover taopmes01 after CountMax", centerPixelRed() < 0.05f)
+        assertTrue(
+            "FLASH must stop pulsing after CountMax; it must not leave a terminal black fill",
+            centerPixelRed() > 0.95f
+        )
     }
 
     @Test
