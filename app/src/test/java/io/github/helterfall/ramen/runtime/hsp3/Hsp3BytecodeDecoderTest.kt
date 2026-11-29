@@ -697,8 +697,8 @@ class Hsp3BytecodeDecoderTest {
         val words = listOf(
             0x200F, Hsp3BytecodeDecoder.PROGCMD_NEWMOD,
             0x0001, 4,
-            0x0005, 0,
-            0x0004, 15,
+            0x4005, 0, // second argument: module tag MINFO reference
+            0x4004, 15, // third argument: initializer
             0x200F, Hsp3BytecodeDecoder.PROGCMD_DELMOD,
             0x0001, 4,
             0x200F, Hsp3BytecodeDecoder.PROGCMD_END
