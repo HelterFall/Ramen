@@ -484,11 +484,58 @@ class Hsp3CanvasRenderer(
         if (width == 0 || height == 0) return
 
         val sourceRect = Rect(sourceX, sourceY, sourceX + width, sourceY + height)
-        drawRegion(
-            source,
-            sourceRect,
-            RectF(destX.toFloat(), destY.toFloat(), (destX + width).toFloat(), (destY + height).toFloat())
+        if (blendMode == 0 || blendMode == 1) {
+            // Opaque gcopy is a byte-for-byte bitmap transfer in OpenHSP. Use
+            // getPixels/setPixels instead of Canvas scaling so pixels are stable
+            // across independently selected HspWindow targets and API levels.
+            copyOpaquePixels(
+                source.bitmap, activeSurface().bitmap,
+                sourceX, sourceY, width, height, destX, destY
+            )
+            markSurfaceChanged(activeSurface())
+        } else {
+            drawRegion(
+                source,
+                sourceRect,
+                RectF(destX.toFloat(), destY.toFloat(), (destX + width).toFloat(), (destY + height).toFloat())
+            )
+        }
+    }
+
+    private fun copyOpaquePixels(
+        source: Bitmap,
+        destination: Bitmap,
+        sourceX: Int,
+        sourceY: Int,
+        width: Int,
+        height: Int,
+        destinationX: Int,
+        destinationY: Int
+    ) {
+        val offsetX = maxOf(0L, -sourceX.toLong(), -destinationX.toLong())
+        val offsetY = maxOf(0L, -sourceY.toLong(), -destinationY.toLong())
+        val copyWidth = minOf(
+            width.toLong() - offsetX,
+            source.width.toLong() - sourceX.toLong() - offsetX,
+            destination.width.toLong() - destinationX.toLong() - offsetX
         )
+        val copyHeight = minOf(
+            height.toLong() - offsetY,
+            source.height.toLong() - sourceY.toLong() - offsetY,
+            destination.height.toLong() - destinationY.toLong() - offsetY
+        )
+        if (copyWidth <= 0L || copyHeight <= 0L) return
+        val sx = (sourceX.toLong() + offsetX).toInt()
+        val sy = (sourceY.toLong() + offsetY).toInt()
+        val dx = (destinationX.toLong() + offsetX).toInt()
+        val dy = (destinationY.toLong() + offsetY).toInt()
+        val w = copyWidth.toInt()
+        val h = copyHeight.toInt()
+        val pixels = IntArray(w * h)
+        // The temporary snapshot also makes overlapping copies within one HSP
+        // window behave like memmove rather than feeding modified pixels back.
+        source.getPixels(pixels, 0, w, sx, sy, w, h)
+        destination.setPixels(pixels, 0, w, dx, dy, w, h)
     }
 
     @Synchronized
