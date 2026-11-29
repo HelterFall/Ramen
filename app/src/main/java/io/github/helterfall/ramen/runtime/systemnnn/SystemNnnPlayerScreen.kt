@@ -2496,6 +2496,7 @@ internal fun SystemNnnScreenEffectOverlay(
             }.getOrNull()
         }
     }
+    val sourceAvailable = source != null && !source.isRecycled && sourcePixels != null
     val savedPixels = remember(savedGetBufferBitmap) {
         savedGetBufferBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }?.let { bitmap ->
             runCatching {
@@ -2542,7 +2543,6 @@ internal fun SystemNnnScreenEffectOverlay(
         if (renderedBitmap == null) {
             val composeImplementedEffect = effectId == 18
             val supportedPainterFallback = effectId in setOf(10, 11, 54, 55) || composeImplementedEffect
-            val sourceAvailable = source != null && !source.isRecycled && sourcePixels != null
             val waitingForSource = SystemNnnVisualEffectMath.isWaitingForNativeScreenBufferSource(
                 effectId, parameters, sourceAvailable
             )
@@ -2595,6 +2595,19 @@ internal fun SystemNnnScreenEffectOverlay(
     }
 
     when (effectId) {
+        50 -> {
+            if (SystemNnnVisualEffectMath.shouldDrawGradationCaptureFallback(
+                    effectId, sourceAvailable
+                )
+            ) {
+                // Cover the capture latency from the very first composed frame.
+                // The exact native gradient bitmap replaces this provisional tint
+                // as soon as the viewport-prefix capture is returned.
+                Box(
+                    modifier.background(Color(0.62f, 0.04f, 0.06f, 0.38f))
+                )
+            }
+        }
         10, 11 -> {
             val fade = checkNotNull(SystemNnnVisualEffectMath.screenFade(effectId, frame, parameters))
             val color = fade.color
