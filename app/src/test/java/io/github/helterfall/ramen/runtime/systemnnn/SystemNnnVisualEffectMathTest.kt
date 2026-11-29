@@ -1174,10 +1174,17 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun cloudWithZeroCountMaxDoesNotAdvanceItsNativeScrollCounter() {
-        assertFalse(SystemNnnVisualEffectMath.cloudShouldAdvance(0))
-        assertTrue(SystemNnnVisualEffectMath.cloudShouldAdvance(1))
-        assertTrue(SystemNnnVisualEffectMath.cloudShouldAdvance(9_999))
+    fun softwareCloudWithZeroCountMaxKeepsAnIndependentAnimationClock() {
+        assertTrue(SystemNnnVisualEffectMath.cloudShouldAdvance(0))
+        assertFalse(SystemNnnVisualEffectMath.cloudShouldAdvance(1))
+        assertFalse(SystemNnnVisualEffectMath.cloudShouldAdvance(9_999))
+    }
+
+    @Test
+    fun gradationUsesAVisibleFallbackOnlyWhileItsViewportCaptureIsMissing() {
+        assertTrue(SystemNnnVisualEffectMath.shouldDrawGradationCaptureFallback(50, false))
+        assertFalse(SystemNnnVisualEffectMath.shouldDrawGradationCaptureFallback(50, true))
+        assertFalse(SystemNnnVisualEffectMath.shouldDrawGradationCaptureFallback(10, false))
     }
 
     @Test
