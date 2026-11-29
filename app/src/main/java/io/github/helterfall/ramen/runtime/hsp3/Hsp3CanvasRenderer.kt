@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
@@ -54,6 +56,11 @@ interface Hsp3Graphics : Closeable {
     fun mes(value: String, flags: Int) = mes(value)
     fun pos(x: Int, y: Int)
     fun color(red: Int, green: Int, blue: Int)
+    fun hsvcolor(hue: Int, saturation: Int, value: Int) = Unit
+    fun line(x1: Int, y1: Int, x2: Int, y2: Int) = Unit
+    fun circle(x1: Int, y1: Int, x2: Int, y2: Int, filled: Boolean = false) = Unit
+    fun gradf(x1: Int, y1: Int, x2: Int, y2: Int, mode: Int, color1: Int, color2: Int) = Unit
+    fun bmpsave(name: String) = Unit
     fun font(name: String, size: Int, style: Int)
     fun gmode(mode: Int, alpha: Int = 0)
     fun gmode(mode: Int, copyWidth: Int, copyHeight: Int, alpha: Int) = gmode(mode, alpha)
@@ -71,6 +78,7 @@ interface Hsp3Graphics : Closeable {
     fun syscolor(index: Int) = Unit
 
     fun currentPosition(): Pair<Int, Int> = 0 to 0
+    fun info(index: Int): Int = 0
     fun surfaceSize(id: Int): Pair<Int, Int> =
         Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT
     fun currentSurfaceSize(): Pair<Int, Int> = surfaceSize(0)
@@ -81,9 +89,10 @@ interface Hsp3Graphics : Closeable {
 class Hsp3CanvasRenderer(
     private val openAsset: (String) -> InputStream?,
     private val logicalWidth: Int = DEFAULT_WIDTH,
-    private val logicalHeight: Int = DEFAULT_HEIGHT
+    private val logicalHeight: Int = DEFAULT_HEIGHT,
+    private val saveAsset: (String, ByteArray) -> Unit = { _, _ -> }
 ) : Hsp3Graphics {
-    private data class Surface(
+    private data class HspWindow(
         val bitmap: Bitmap,
         val canvas: Canvas,
         var shouldPresent: Boolean = true,
@@ -105,6 +114,8 @@ class Hsp3CanvasRenderer(
         var blendAlpha: Int = 0,
         var gmodeCopyWidth: Int = 32,
         var gmodeCopyHeight: Int = 32,
+        var lastMessageWidth: Int = 0,
+        var lastMessageHeight: Int = 0,
         val textPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = DEFAULT_FONT_SIZE.toFloat()
@@ -119,7 +130,7 @@ class Hsp3CanvasRenderer(
     }
     private data class CellGrid(val width: Int, val height: Int, val baseX: Int, val baseY: Int)
 
-    private val surfaces = linkedMapOf<Int, Surface>()
+    private val surfaces = linkedMapOf<Int, HspWindow>()
     private val cellGrids = linkedMapOf<Int, CellGrid>()
     private val preloadedCellIds = linkedMapOf<String, Int>()
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -182,7 +193,7 @@ class Hsp3CanvasRenderer(
     @Synchronized
     override fun screen(id: Int, width: Int, height: Int) {
         checkOpen()
-        require(id == 0) { "HSP screen must use window ID 0." }
+        require(id >= 0) { "HSP screen ID cannot be negative." }
         createSurface(id, width, height)
         activeId = id
     }
@@ -190,7 +201,7 @@ class Hsp3CanvasRenderer(
     @Synchronized
     override fun buffer(id: Int, width: Int, height: Int) {
         checkOpen()
-        require(id > 0) { "HSP buffer IDs must be greater than zero." }
+        require(id >= 0) { "HSP buffer ID cannot be negative." }
         createSurface(id, width, height)
         // OpenHSP's TYPE_EXTCMD buffer case makes the new Bmscr current.
         activeId = id
@@ -309,10 +320,10 @@ class Hsp3CanvasRenderer(
                             colorKeyCurrentColor = null,
                             colorKeyPixelScratch = null,
                             arithmeticSourcePixelsValid = false
-                        ) ?: Surface(bitmap, Canvas(bitmap))
+                        ) ?: HspWindow(bitmap, Canvas(bitmap))
                         surfaces[targetId] = replacement
                         old?.let { previous ->
-                            // Surface.copy() transferred the suspended frame reference
+                            // HspWindow.copy() transferred the suspended frame reference
                             // to the replacement; release the old bitmap/cache only.
                             previous.suspendedFrame = null
                             recycleSurface(previous)
@@ -340,10 +351,10 @@ class Hsp3CanvasRenderer(
                             colorKeyCurrentColor = null,
                             colorKeyPixelScratch = null,
                             arithmeticSourcePixelsValid = false
-                        ) ?: Surface(replacement, Canvas(replacement))
+                        ) ?: HspWindow(replacement, Canvas(replacement))
                         surfaces[targetId] = replacementSurface
                         old?.let { previous ->
-                            // Preserve the frozen presentation snapshot across Surface replacement.
+                            // Preserve the frozen presentation snapshot across HspWindow replacement.
                             previous.suspendedFrame = null
                             recycleSurface(previous)
                         }
@@ -368,7 +379,7 @@ class Hsp3CanvasRenderer(
 
     override fun celload(name: String, id: Int, mode: Int): Int {
         validateAssetName(name, "celload")
-        if (mode != 0) throw IOException("HSP Canvas renderer only supports full-color celload mode 0.")
+        // OpenHSP celload flags are advisory for true-colour Android bitmaps.
         val cacheKey = name.lowercase(Locale.ROOT)
         synchronized(this) {
             checkOpen()
@@ -391,7 +402,7 @@ class Hsp3CanvasRenderer(
                 }
                 val targetId = if (id >= 0) id else generateSequence(1) { it + 1 }
                     .first { !surfaces.containsKey(it) }
-                val old = surfaces.put(targetId, Surface(bitmap, Canvas(bitmap)))
+                val old = surfaces.put(targetId, HspWindow(bitmap, Canvas(bitmap)))
                 old?.let(::recycleSurface)
                 cellGrids.remove(targetId)
                 preloadedCellIds.entries.removeAll { it.value == targetId }
@@ -502,7 +513,7 @@ class Hsp3CanvasRenderer(
             RectF(position.first.toFloat(), position.second.toFloat(),
                 (position.first + destWidth).toFloat(), (position.second + destHeight).toFloat()),
             filter = quality != 0,
-            applyGmode = true
+            applyGmode = blendMode != PIXEL_ALPHA_BLEND
         )
     }
 
@@ -556,6 +567,71 @@ class Hsp3CanvasRenderer(
             bitmap.setPixels(scanline, 0, scanlineWidth, left, row, scanlineWidth, 1)
         }
         markSurfaceChanged(surface)
+    }
+
+    @Synchronized
+    override fun hsvcolor(hue: Int, saturation: Int, value: Int) {
+        checkOpen()
+        val h = ((hue * 1.5f) % 360f + 360f) % 360f
+        currentColor = Color.HSVToColor(floatArrayOf(h, saturation.coerceIn(0,255) / 255f, value.coerceIn(0,255) / 255f))
+    }
+
+    @Synchronized
+    override fun line(x1: Int, y1: Int, x2: Int, y2: Int) {
+        checkOpen()
+        shapePaint.color = currentColor
+        shapePaint.style = Paint.Style.STROKE
+        shapePaint.strokeWidth = 1f
+        activeSurface().canvas.drawLine(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), shapePaint)
+        shapePaint.style = Paint.Style.FILL
+        markSurfaceChanged(activeSurface())
+    }
+
+    @Synchronized
+    override fun circle(x1: Int, y1: Int, x2: Int, y2: Int, filled: Boolean) {
+        checkOpen()
+        shapePaint.color = currentColor
+        shapePaint.style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
+        shapePaint.strokeWidth = 1f
+        activeSurface().canvas.drawOval(RectF(minOf(x1,x2).toFloat(), minOf(y1,y2).toFloat(), maxOf(x1,x2).toFloat(), maxOf(y1,y2).toFloat()), shapePaint)
+        shapePaint.style = Paint.Style.FILL
+        markSurfaceChanged(activeSurface())
+    }
+
+    @Synchronized
+    override fun gradf(x1: Int, y1: Int, x2: Int, y2: Int, mode: Int, color1: Int, color2: Int) {
+        checkOpen()
+        val first = Color.rgb(color1 and 255, (color1 ushr 8) and 255, (color1 ushr 16) and 255)
+        val second = Color.rgb(color2 and 255, (color2 ushr 8) and 255, (color2 ushr 16) and 255)
+        shapePaint.style = Paint.Style.FILL
+        shapePaint.shader = if (mode == 0) LinearGradient(x1.toFloat(), y1.toFloat(), maxOf(x1 + 1f, x2.toFloat()), y1.toFloat(), first, second, Shader.TileMode.CLAMP)
+            else LinearGradient(x1.toFloat(), y1.toFloat(), x1.toFloat(), maxOf(y1 + 1f, y2.toFloat()), first, second, Shader.TileMode.CLAMP)
+        activeSurface().canvas.drawRect(RectF(minOf(x1,x2).toFloat(), minOf(y1,y2).toFloat(), maxOf(x1,x2).toFloat(), maxOf(y1,y2).toFloat()), shapePaint)
+        shapePaint.shader = null
+        markSurfaceChanged(activeSurface())
+    }
+
+    @Synchronized
+    override fun bmpsave(name: String) {
+        checkOpen()
+        validateAssetName(name, "bmpsave")
+        val bitmap = activeSurface().bitmap
+        val stride = ((bitmap.width * 3 + 3) / 4) * 4
+        val dataBytes = stride.toLong() * bitmap.height
+        if (dataBytes > MAX_ASSET_BYTES - 54L) throw IOException("HSP bmpsave output exceeds the configured size limit.")
+        val output = ByteArray(54 + dataBytes.toInt())
+        fun putInt(at: Int, value: Int) { for (i in 0..3) output[at+i] = (value ushr (8*i)).toByte() }
+        fun putShort(at: Int, value: Int) { output[at] = value.toByte(); output[at+1] = (value ushr 8).toByte() }
+        output[0] = 66; output[1] = 77
+        putInt(2, output.size); putInt(10, 54); putInt(14, 40); putInt(18, bitmap.width); putInt(22, bitmap.height)
+        putShort(26, 1); putShort(28, 24); putInt(34, dataBytes.toInt())
+        val row = IntArray(bitmap.width)
+        for (y in 0 until bitmap.height) {
+            bitmap.getPixels(row, 0, bitmap.width, 0, bitmap.height - 1 - y, bitmap.width, 1)
+            var offset = 54 + y * stride
+            for (pixel in row) { output[offset++] = pixel.toByte(); output[offset++] = (pixel ushr 8).toByte(); output[offset++] = (pixel ushr 16).toByte() }
+        }
+        saveAsset(name, output)
     }
 
     @Synchronized
@@ -613,6 +689,8 @@ class Hsp3CanvasRenderer(
         textPaint.style = baseStyle
         textPaint.strokeWidth = baseStroke
         textPaint.color = foreground
+        activeSurface().lastMessageWidth = widestLine.toInt()
+        activeSurface().lastMessageHeight = (lineHeight * lines.size).toInt()
         markSurfaceChanged(activeSurface())
     }
 
@@ -624,6 +702,32 @@ class Hsp3CanvasRenderer(
 
     @Synchronized
     override fun currentPosition(): Pair<Int, Int> = cursorX to cursorY
+
+    @Synchronized
+    override fun info(index: Int): Int {
+        val surface = activeSurface()
+        val width = surface.bitmap.width
+        val height = surface.bitmap.height
+        return when (index) {
+            2 -> 0 // The Android player hosts one visible OS window (HSP ID 0).
+            3 -> activeId
+            4, 5, 8, 9, 20, 21, 24 -> 0
+            6 -> width - 1
+            7 -> height - 1
+            10, 12, 26 -> width
+            11, 13, 27 -> height
+            14 -> surface.lastMessageWidth
+            15 -> surface.lastMessageHeight
+            16 -> Color.red(currentColor)
+            17 -> Color.green(currentColor)
+            18 -> Color.blue(currentColor)
+            19 -> 0 // 32-bit true-colour surface.
+            22 -> cursorX
+            23 -> cursorY
+            25 -> generateSequence(0) { it + 1 }.first { !surfaces.containsKey(it) }
+            else -> 0
+        }
+    }
 
     @Synchronized
     override fun surfaceSize(id: Int): Pair<Int, Int> {
@@ -690,9 +794,7 @@ class Hsp3CanvasRenderer(
 
     @Synchronized
     override fun gmode(mode: Int, copyWidth: Int, copyHeight: Int, alpha: Int) {
-        require(mode in SUPPORTED_GMODE) {
-            "HSP gmode " + mode + " is not supported by the Canvas renderer."
-        }
+        require(mode in SUPPORTED_GMODE) { "HSP gmode must be between 0 and 7." }
         require(copyWidth >= 0 && copyHeight >= 0) { "HSP gmode copy dimensions cannot be negative." }
         blendMode = mode
         blendAlpha = alpha.coerceIn(0, 256)
@@ -777,7 +879,7 @@ class Hsp3CanvasRenderer(
     }
 
     private fun drawRegion(
-        source: Surface,
+        source: HspWindow,
         sourceRect: Rect,
         destinationRect: RectF,
         filter: Boolean = true,
@@ -806,6 +908,16 @@ class Hsp3CanvasRenderer(
                 source, sourceRect, destinationRect, filter,
                 rotationDegrees, rotationPivotX, rotationPivotY, effectiveMode
             )
+            markSurfaceChanged(destination)
+            return
+        }
+        if (effectiveMode == PIXEL_ALPHA_BLEND &&
+            sourceRect.width() > 0 && sourceRect.height() > 0 &&
+            sourceRect.right + sourceRect.width() <= source.bitmap.width &&
+            sourceRect.bottom <= source.bitmap.height &&
+            rotationDegrees == 0f &&
+            drawPixelAlphaBlend(source, sourceRect, destinationRect)
+        ) {
             markSurfaceChanged(destination)
             return
         }
@@ -839,8 +951,76 @@ class Hsp3CanvasRenderer(
     }
 
     /** HSP modes 2/4 use cached alpha masks; mode 4 applies gfrate in Canvas. */
+    /**
+     * OpenHSP gmode 7 stores the per-channel blend mask immediately to the right
+     * of the source image. Each mask RGB component independently blends one
+     * destination channel with the corresponding source channel.
+     */
+    private fun drawPixelAlphaBlend(
+        source: HspWindow,
+        sourceRect: Rect,
+        destinationRect: RectF
+    ): Boolean {
+        val destination = activeSurface()
+        val sourceBitmap = source.bitmap
+        val targetBitmap = destination.bitmap
+        val left = kotlin.math.floor(destinationRect.left).toInt().coerceAtLeast(0)
+        val top = kotlin.math.floor(destinationRect.top).toInt().coerceAtLeast(0)
+        val right = kotlin.math.ceil(destinationRect.right).toInt().coerceAtMost(targetBitmap.width)
+        val bottom = kotlin.math.ceil(destinationRect.bottom).toInt().coerceAtMost(targetBitmap.height)
+        if (right <= left || bottom <= top) return true
+
+        val width = right - left
+        val height = bottom - top
+        val destinationPixels = IntArray(width * height)
+        val sourceWidthPixels = sourceRect.width()
+        val sourceHeightPixels = sourceRect.height()
+        val sourcePixelCount = sourceWidthPixels * sourceHeightPixels
+        val sourcePixels = IntArray(sourcePixelCount)
+        val maskPixels = IntArray(sourcePixelCount)
+        targetBitmap.getPixels(destinationPixels, 0, width, left, top, width, height)
+        sourceBitmap.getPixels(
+            sourcePixels, 0, sourceWidthPixels, sourceRect.left, sourceRect.top,
+            sourceWidthPixels, sourceHeightPixels
+        )
+        sourceBitmap.getPixels(
+            maskPixels, 0, sourceWidthPixels, sourceRect.right, sourceRect.top,
+            sourceWidthPixels, sourceHeightPixels
+        )
+        val sourceWidth = sourceRect.width().toDouble()
+        val sourceHeight = sourceRect.height().toDouble()
+        val targetWidth = destinationRect.width().toDouble()
+        val targetHeight = destinationRect.height().toDouble()
+        if (targetWidth <= 0.0 || targetHeight <= 0.0) return true
+        for (row in 0 until height) {
+            for (column in 0 until width) {
+                val u = ((left + column + 0.5 - destinationRect.left) / targetWidth)
+                    .coerceIn(0.0, 0.999999)
+                val v = ((top + row + 0.5 - destinationRect.top) / targetHeight)
+                    .coerceIn(0.0, 0.999999)
+                val sx = (u * sourceWidth).toInt().coerceIn(0, sourceRect.width() - 1)
+                val sy = (v * sourceHeight).toInt().coerceIn(0, sourceRect.height() - 1)
+                val sample = sy * sourceRect.width() + sx
+                val sourcePixel = sourcePixels[sample]
+                val maskPixel = maskPixels[sample]
+                val destinationPixel = destinationPixels[row * width + column]
+                fun blend(shift: Int): Int {
+                    val alpha = (maskPixel ushr shift) and 0xFF
+                    val foreground = (sourcePixel ushr shift) and 0xFF
+                    val background = (destinationPixel ushr shift) and 0xFF
+                    return (foreground * alpha + background * (255 - alpha) + 127) / 255
+                }
+                destinationPixels[row * width + column] =
+                    (destinationPixel and -0x1000000) or
+                    (blend(16) shl 16) or (blend(8) shl 8) or blend(0)
+            }
+        }
+        targetBitmap.setPixels(destinationPixels, 0, width, left, top, width, height)
+        return true
+    }
+
     private fun drawColorKeyBlend(
-        source: Surface,
+        source: HspWindow,
         sourceRect: Rect,
         destinationRect: RectF,
         filter: Boolean,
@@ -883,7 +1063,7 @@ class Hsp3CanvasRenderer(
 
     /** HSP modes 5/6 are channel arithmetic, not Porter-Duff blend approximations. */
     private fun drawArithmeticBlend(
-        source: Surface,
+        source: HspWindow,
         sourceRect: Rect,
         destinationRect: RectF,
         filter: Boolean,
@@ -1003,7 +1183,7 @@ class Hsp3CanvasRenderer(
         }
     }
 
-    private fun arithmeticSourcePixels(source: Surface): IntArray {
+    private fun arithmeticSourcePixels(source: HspWindow): IntArray {
         val bitmap = source.bitmap
         val required = bitmap.width * bitmap.height
         var pixels = source.arithmeticSourcePixels
@@ -1020,7 +1200,7 @@ class Hsp3CanvasRenderer(
         return pixels
     }
 
-    private fun arithmeticDestinationPixels(destination: Surface, required: Int): IntArray {
+    private fun arithmeticDestinationPixels(destination: HspWindow, required: Int): IntArray {
         var pixels = destination.arithmeticDestinationPixels
         if (pixels == null || pixels.size < required) {
             pixels = IntArray(required)
@@ -1095,12 +1275,12 @@ class Hsp3CanvasRenderer(
     private fun createSurface(id: Int, width: Int, height: Int) {
         validateDimensions(width, height)
         val bitmap = MutableArgbBitmapDecoder.create(width, height)
-        val old = surfaces.put(id, Surface(bitmap, Canvas(bitmap)))
+        val old = surfaces.put(id, HspWindow(bitmap, Canvas(bitmap)))
         old?.let(::recycleSurface)
         if (id == 0) presentationRevision++
     }
 
-    private fun cachedBlackKeyBitmap(source: Surface): Bitmap {
+    private fun cachedBlackKeyBitmap(source: HspWindow): Bitmap {
         var cached = source.colorKeyBlackBitmap
         if (cached == null || cached.isRecycled ||
             cached.width != source.bitmap.width || cached.height != source.bitmap.height
@@ -1118,7 +1298,7 @@ class Hsp3CanvasRenderer(
         return cached
     }
 
-    private fun cachedCurrentKeyBitmap(source: Surface, keyColor: Int): Bitmap {
+    private fun cachedCurrentKeyBitmap(source: HspWindow, keyColor: Int): Bitmap {
         var cached = source.colorKeyCurrentBitmap
         if (cached == null || cached.isRecycled ||
             cached.width != source.bitmap.width || cached.height != source.bitmap.height
@@ -1142,7 +1322,7 @@ class Hsp3CanvasRenderer(
      * every frame; invalidating must not recycle/reallocate a full-size Bitmap
      * and IntArray on every subsequent gcopy/gzoom.
      */
-    private fun updateColorTransparent(source: Surface, target: Bitmap, keyColor: Int) {
+    private fun updateColorTransparent(source: HspWindow, target: Bitmap, keyColor: Int) {
         val bitmap = source.bitmap
         val pixelCount = bitmap.width * bitmap.height
         var pixels = source.colorKeyPixelScratch
@@ -1162,7 +1342,7 @@ class Hsp3CanvasRenderer(
         target.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     }
 
-    private fun markSurfaceChanged(surface: Surface) {
+    private fun markSurfaceChanged(surface: HspWindow) {
         // Preserve allocated masks and scratch storage; the next use refreshes
         // their contents in-place. This bounds both live bitmap count and GC churn.
         surface.colorKeyBlackBitmapValid = false
@@ -1171,7 +1351,7 @@ class Hsp3CanvasRenderer(
         if (surfaces[0] === surface && surface.shouldPresent) presentationRevision++
     }
 
-    private fun recycleSurface(surface: Surface) {
+    private fun recycleSurface(surface: HspWindow) {
         if (!surface.bitmap.isRecycled) surface.bitmap.recycle()
         surface.suspendedFrame?.let { if (!it.isRecycled) it.recycle() }
         surface.colorKeyBlackBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -1189,7 +1369,7 @@ class Hsp3CanvasRenderer(
         surface.fillScanline = null
     }
 
-    private fun activeSurface(): Surface =
+    private fun activeSurface(): HspWindow =
         surfaces[activeId] ?: throw IOException("The selected HSP surface is unavailable.")
 
 
@@ -1233,6 +1413,7 @@ class Hsp3CanvasRenderer(
         private const val COLOR_KEY_ALPHA = 4
         private const val COLOR_KEY_CURRENT = 4
         private const val SUBTRACTIVE_BLEND = 6
-        private val SUPPORTED_GMODE = 0..6
+        private const val PIXEL_ALPHA_BLEND = 7
+        private val SUPPORTED_GMODE = 0..7
     }
 }

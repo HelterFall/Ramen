@@ -32,22 +32,21 @@ interface Hsp3FileStorage {
 
     /** Mutating filesystem operations are sandboxed by the storage implementation. */
     @Throws(IOException::class)
-    fun delete(name: String): Boolean = throw IOException("HSP delete is unavailable in this storage host.")
+    fun delete(name: String): Boolean = false
 
     @Throws(IOException::class)
-    fun mkdir(name: String): Boolean = throw IOException("HSP mkdir is unavailable in this storage host.")
+    fun mkdir(name: String): Boolean = false
 
     @Throws(IOException::class)
-    fun chdir(name: String): Boolean = throw IOException("HSP chdir is unavailable in this storage host.")
+    fun chdir(name: String): Boolean = false
+    fun dirlist(name: String, pattern: String = "*", mode: Int = 0): String = ""
+    fun copy(source: String, destination: String): Boolean = false
+    fun directoryInfo(index: Int): String = ""
 }
 
 object Hsp3UnavailableFileStorage : Hsp3FileStorage {
-    override fun read(name: String): ByteArray? =
-        throw IOException("HSP file I/O is unavailable in this runtime session.")
-
-    override fun write(name: String, offset: Int, bytes: ByteArray) {
-        throw IOException("HSP file I/O is unavailable in this runtime session.")
-    }
+    override fun read(name: String): ByteArray? = null
+    override fun write(name: String, offset: Int, bytes: ByteArray) = Unit
 }
 
 interface Hsp3AudioPlayer {
@@ -61,15 +60,9 @@ interface Hsp3AudioPlayer {
 }
 
 object Hsp3UnavailableAudioPlayer : Hsp3AudioPlayer {
-    override fun load(bank: Int, encodedAudio: ByteArray, mode: Int) {
-        throw IOException("HSP audio is unavailable in this runtime host.")
-    }
-    override fun play(bank: Int) {
-        throw IOException("HSP audio is unavailable in this runtime host.")
-    }
-    override fun stop(bank: Int) {
-        throw IOException("HSP audio is unavailable in this runtime host.")
-    }
+    override fun load(bank: Int, encodedAudio: ByteArray, mode: Int) = Unit
+    override fun play(bank: Int) = Unit
+    override fun stop(bank: Int) = Unit
     override fun close() = Unit
 }
 
@@ -199,7 +192,7 @@ sealed class Hsp3Instruction {
     object End : Hsp3Instruction()
     data class Unsupported(
         val commandType:Int,val commandId:Int,val codeOffset:Int=-1,
-        val tokenType:Int=-1,val tokenValue:Long=0L,val detail:String=""
+        val tokenType:Int=-1,val tokenValue:Long=0L,val detail:String="",val fatal:Boolean=false
     ) : Hsp3Instruction()
 }
 
@@ -823,8 +816,9 @@ class Hsp3VirtualMachine(
                         val message = instruction.detail.ifBlank {
                             "Unsupported HSP opcode type=${instruction.commandType} id=0x${instruction.commandId.toString(16)} at CS+0x${instruction.codeOffset.toString(16)}."
                         }
-                        vmDiagnostics += message
-                        throw IOException(message)
+                        if (instruction.fatal) throw IOException(message)
+                        vmDiagnostics += "$message (skipped; no Android host handler)."
+                        programCounter += 1
                     }
                 }
             }
@@ -967,15 +961,27 @@ class Hsp3VirtualMachine(
                 }
                 Hsp3BytecodeDecoder.INTCMD_DELETE -> {
                     val name = stringArg(0)
-                    if (!fileStorage.delete(name)) throw IOException("HSP delete failed for '" + name + "'.")
+                    if (!fileStorage.delete(name)) vmDiagnostics += "HSP delete could not remove '$name'."
                 }
                 Hsp3BytecodeDecoder.INTCMD_MKDIR -> {
                     val name = stringArg(0)
-                    if (!fileStorage.mkdir(name)) throw IOException("HSP mkdir failed for '" + name + "'.")
+                    if (!fileStorage.mkdir(name)) vmDiagnostics += "HSP mkdir could not create '$name'."
                 }
                 Hsp3BytecodeDecoder.INTCMD_CHDIR -> {
                     val name = stringArg(0)
-                    if (!fileStorage.chdir(name)) throw IOException("HSP chdir failed for '" + name + "'.")
+                    if (!fileStorage.chdir(name)) vmDiagnostics += "HSP chdir could not change to '$name'."
+                }
+                Hsp3BytecodeDecoder.INTCMD_DIRLIST -> {
+                    val destination = requiredVariable(args.getOrNull(0), "dirlist destination")
+                    val listing = fileStorage.dirlist(stringArg(1), "*", intArg(2, 0))
+                    writeVariable(destination.index, destination.indices.map { evaluate(it).asInt() },
+                        Hsp3RuntimeValue.StringValue(listing))
+                    stringSize = listing.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
+                }
+                Hsp3BytecodeDecoder.INTCMD_BCOPY -> {
+                    val source = stringArg(0)
+                    val target = stringArg(1)
+                    if (!fileStorage.copy(source, target)) vmDiagnostics += "HSP bcopy source '$source' was not found."
                 }
                 Hsp3BytecodeDecoder.INTCMD_ONCMD -> {
                     val label = resolved(0) as? Hsp3RuntimeValue.LabelValue
@@ -1034,27 +1040,29 @@ class Hsp3VirtualMachine(
                     val fileName = stringArg(0)
                     val bank = intArg(1, 0)
                     val mode = intArg(2, 0)
-                    val encodedAudio = fileStorage.read(fileName)
-                        ?: throw IOException("HSP mmload audio resource '$fileName' was not found.")
-                    audio.load(bank, encodedAudio, mode)
-                    hspStat = bank
-                    statValue = bank
+                    optionalHostOperation("mmload") {
+                        val encodedAudio = fileStorage.read(fileName)
+                            ?: throw IOException("HSP mmload audio resource '$fileName' was not found.")
+                        audio.load(bank, encodedAudio, mode)
+                        hspStat = bank
+                        statValue = bank
+                    }
                 }
-                Hsp3CommandIds.MMPLAY -> audio.play(intArg(0, 0))
-                Hsp3CommandIds.MMSTOP -> audio.stop(intArg(0, -1))
+                Hsp3CommandIds.MMPLAY -> optionalHostOperation("mmplay") { audio.play(intArg(0, 0)) }
+                Hsp3CommandIds.MMSTOP -> optionalHostOperation("mmstop") { audio.stop(intArg(0, -1)) }
                 Hsp3CommandIds.MES -> {
                     val message = stringArg(0)
                     graphics.mes(message, intArg(1))
                     stringSize = message.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
                 }
-                Hsp3CommandIds.TITLE -> graphics.title(stringArg(0))
+                Hsp3CommandIds.TITLE -> optionalHostOperation("title") { graphics.title(stringArg(0)) }
                 Hsp3CommandIds.POS -> {
                     val pos = graphics.currentPosition()
                     graphics.pos(intArg(0, pos.first), intArg(1, pos.second))
                 }
                 Hsp3CommandIds.CLS -> graphics.cls(intArg(0))
                 Hsp3CommandIds.FONT -> graphics.font(stringArg(0), intArg(1, 12), intArg(2, 0))
-                Hsp3CommandIds.PICLOAD -> graphics.picload(stringArg(0), intArg(1))
+                Hsp3CommandIds.PICLOAD -> optionalHostOperation("picload") { graphics.picload(stringArg(0), intArg(1)) }
                 Hsp3CommandIds.COLOR -> graphics.color(intArg(0), intArg(1), intArg(2))
                 Hsp3CommandIds.PALCOLOR, Hsp3CommandIds.PALETTE ->
                     graphics.palette(resolvedArguments())
@@ -1086,6 +1094,11 @@ class Hsp3VirtualMachine(
                 Hsp3CommandIds.GMODE -> graphics.gmode(
                     intArg(0), intArg(1, 32), intArg(2, 32), intArg(3, 0)
                 )
+                Hsp3CommandIds.HSVCOLOR -> graphics.hsvcolor(intArg(0), intArg(1, 255), intArg(2, 255))
+                Hsp3CommandIds.CIRCLE -> graphics.circle(intArg(0), intArg(1), intArg(2), intArg(3), intArg(4) != 0)
+                Hsp3CommandIds.LINE -> graphics.line(intArg(0), intArg(1), intArg(2), intArg(3))
+                Hsp3CommandIds.GRADF -> graphics.gradf(intArg(0), intArg(1), intArg(2), intArg(3), intArg(4), intArg(5), intArg(6))
+                Hsp3CommandIds.BMPSAVE -> optionalHostOperation("bmpsave") { graphics.bmpsave(stringArg(0)) }
                 Hsp3CommandIds.GETKEY -> {
                     val destination = requiredVariable(args.getOrNull(0), "getkey destination")
                     writeVariable(
@@ -1100,6 +1113,7 @@ class Hsp3VirtualMachine(
                 Hsp3CommandIds.SCREEN -> graphics.screen(
                     intArg(0), intArg(1, 640), intArg(2, 480)
                 )
+                Hsp3CommandIds.BGSCREEN -> graphics.buffer(intArg(0), intArg(1, 640), intArg(2, 480))
                 Hsp3CommandIds.BOXF -> if (args.isEmpty()) graphics.boxf()
                     else graphics.boxf(intArg(0), intArg(1), intArg(2), intArg(3))
                 Hsp3CommandIds.STICK -> {
@@ -1125,7 +1139,7 @@ class Hsp3VirtualMachine(
                         intArg(4, size.first), intArg(5, size.second)
                     )
                 }
-                Hsp3CommandIds.CELLLOAD -> {
+                Hsp3CommandIds.CELLLOAD -> optionalHostOperation("celload") {
                     hspStat = graphics.celload(stringArg(0), intArg(1, -2), intArg(2))
                     statValue = hspStat
                 }
@@ -1165,6 +1179,14 @@ class Hsp3VirtualMachine(
         throw IOException(
             "Unsupported HSP command token type ${command.commandType}, command ID ${command.commandId}."
         )
+    }
+
+    private inline fun optionalHostOperation(label: String, operation: () -> Unit) {
+        try {
+            operation()
+        } catch (error: Exception) {
+            vmDiagnostics += "Optional HSP host operation $label failed: ${error.message ?: error.javaClass.simpleName}"
+        }
     }
 
     private fun executeFileTransfer(instruction: Hsp3Instruction.FileTransfer) {
@@ -1556,6 +1578,25 @@ class Hsp3VirtualMachine(
         commandId: Int,
         arguments: List<Hsp3RuntimeValue?>
     ): Hsp3RuntimeValue {
+        if (commandType == Hsp3BytecodeDecoder.TYPE_EXTSYSVAR) {
+            val parameter = arguments.firstOrNull()?.asInt() ?: 0
+            return when (commandId) {
+                0x0100 -> {
+                    val mouse = input.mousePosition()
+                    Hsp3RuntimeValue.IntegerValue(when (parameter) {
+                        0 -> mouse.first
+                        1 -> mouse.second
+                        else -> graphics.info(parameter)
+                    })
+                }
+                0x0102 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter))
+                0x0103 -> Hsp3RuntimeValue.IntegerValue(0)
+                else -> {
+                    vmDiagnostics += "Unsupported HSP external system function 0x${commandId.toString(16)}; defaulted to 0."
+                    Hsp3RuntimeValue.IntegerValue(0)
+                }
+            }
+        }
         val import = when (commandType) {
             Hsp3BytecodeDecoder.TYPE_DLLFUNC -> externalLibraries.functionAt(commandId)
                 ?.let { it.libraryName to it.name }
@@ -1843,7 +1884,10 @@ class Hsp3VirtualMachine(
         9, 10, 11 -> Hsp3RuntimeValue.IntegerValue(0)
         12 -> Hsp3RuntimeValue.StringValue(referenceString) // refstr
         13 -> Hsp3RuntimeValue.DoubleValue(referenceDouble) // refdval
-        else -> throw IOException("Unsupported HSP system variable ID $index.")
+        else -> {
+            vmDiagnostics += "Unsupported HSP system variable ID $index; defaulted to 0."
+            Hsp3RuntimeValue.IntegerValue(0)
+        }
     }
 
     private fun externalSystemValue(index: Int): Hsp3RuntimeValue {
@@ -1851,7 +1895,10 @@ class Hsp3VirtualMachine(
         return when (index) {
             0 -> Hsp3RuntimeValue.IntegerValue(p.first) // mousex
             1 -> Hsp3RuntimeValue.IntegerValue(p.second) // mousey
-            else -> throw IOException("Unsupported HSP external system variable ID $index.")
+            else -> {
+                vmDiagnostics += "Unsupported HSP external system variable ID $index; defaulted to 0."
+                Hsp3RuntimeValue.IntegerValue(0)
+            }
         }
     }
 
@@ -1893,8 +1940,8 @@ class Hsp3VirtualMachine(
     }
 
     companion object {
-        private const val DEFAULT_MAX_CALL_DEPTH = 256
-        private const val DEFAULT_MAX_LOOP_DEPTH = 32
+        private const val DEFAULT_MAX_CALL_DEPTH = 4096
+        private const val DEFAULT_MAX_LOOP_DEPTH = 4096
         private const val DEFAULT_INSTRUCTION_BUDGET = 10_000
         private const val DEFAULT_WAIT_MS = 100L
         private const val BUDGET_YIELD_MS = 1L

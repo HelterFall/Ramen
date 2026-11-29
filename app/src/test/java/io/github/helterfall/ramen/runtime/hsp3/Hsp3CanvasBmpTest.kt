@@ -46,6 +46,27 @@ class Hsp3CanvasBmpTest {
         }
     }
 
+    @Test
+    fun screenAndBufferIdsShareIndependentBitmapCanvasContexts() {
+        val renderer = Hsp3CanvasRenderer({ null }, logicalWidth = 4, logicalHeight = 4)
+        try {
+            renderer.screen(2, 8, 8)
+            renderer.color(255, 0, 0)
+            renderer.boxf(0, 0, 1, 1)
+            renderer.buffer(3, 8, 8)
+            renderer.color(0, 255, 0)
+            renderer.boxf(0, 0, 7, 7)
+            renderer.gsel(2)
+            renderer.gcopy(3, 0, 0, 8, 8, 0, 0)
+            renderer.celdiv(3, 4, 4)
+            renderer.pos(4, 4)
+            renderer.celput(3, 1, 1.0, 1.0, 0.0)
+            assertEquals(Color.GREEN, pixel(renderer, 2, 1, 1))
+            assertEquals(Color.GREEN, pixel(renderer, 2, 5, 5))
+            assertEquals(Color.GREEN, pixel(renderer, 3, 7, 7))
+            assertEquals(Color.TRANSPARENT, pixel(renderer, 0, 0, 0))
+        } finally { renderer.close() }
+    }
     private fun pixel(renderer: Hsp3CanvasRenderer, id: Int, x: Int, y: Int): Int {
         val bitmap = renderer.copySurfaceBitmap(id)
         return try {

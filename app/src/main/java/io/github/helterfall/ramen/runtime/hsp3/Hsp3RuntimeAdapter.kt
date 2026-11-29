@@ -174,6 +174,35 @@ class DpmxAssetRepository(
         }
     }
 
+    override fun dirlist(name: String, pattern: String, mode: Int): String {
+        val normalized = if (name.isBlank() || name == ".") "*" else normalizeRelativeName(name)
+        val slash = normalized.lastIndexOf('/')
+        val directoryName = if (slash >= 0) normalized.substring(0, slash) else "."
+        val mask = if (slash >= 0) normalized.substring(slash + 1) else normalized
+        val directory = if (directoryName == ".") currentDirectory
+            else resolveExistingFile(currentDirectory, directoryName)
+        if (directory == null || !directory.isDirectory) return ""
+        val glob = if (pattern == "*" || pattern.isBlank()) mask else pattern
+        val regexText = "^" + glob.split("*").joinToString(".*") { Regex.escape(it) } + "$"
+        return directory.listFiles()?.asSequence()
+            ?.filter { it.name.matches(Regex(regexText, RegexOption.IGNORE_CASE)) }
+            ?.filter { mode == 0 || if (mode == 1) it.isDirectory else it.isFile }
+            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+            ?.joinToString(13.toChar().toString() + 10.toChar()) { it.name } ?: ""
+    }
+    override fun copy(source: String, destination: String): Boolean {
+        val payload = read(source) ?: return false
+        write(destination, 0, payload)
+        return true
+    }
+
+    override fun directoryInfo(index: Int): String = when (index) {
+        0 -> currentDirectory.absolutePath
+        1 -> executableDirectory.absolutePath
+        2, 3, 4, 5 -> ""
+        else -> ""
+    }
+
     override fun delete(name: String): Boolean {
         val normalized = normalizeRelativeName(name)
         val target = resolveExistingFile(currentDirectory, normalized) ?: return false
@@ -462,7 +491,10 @@ class Hsp3RuntimeAdapter(
         val assets = DpmxAssetRepository(prepared.executable, prepared.container, keyResolver, assetRoot)
         try {
             val decodedInstructions = instructionDecoder.decode(prepared.program)
-            val renderer = Hsp3CanvasRenderer(openAsset = assets::open)
+            val renderer = Hsp3CanvasRenderer(
+                openAsset = assets::open,
+                saveAsset = { name, bytes -> assets.write(name, 0, bytes) }
+            )
             val vm = Hsp3VirtualMachine(
                 renderer, input, fileStorage = assets, audio = audio,
                 externalLibraries = prepared.program.externalLibraries
@@ -529,6 +561,7 @@ object Hsp3CommandIds {
     const val MMLOAD = 0x08
     const val MMPLAY = 0x09
     const val MMSTOP = 0x0A
+    const val CIRCLE = 0x12
     const val MES = 0x0F
     const val TITLE = 0x10
     const val POS = 0x11
@@ -536,6 +569,8 @@ object Hsp3CommandIds {
     const val FONT = 0x14
     const val PICLOAD = 0x17
     const val COLOR = 0x18
+    const val BMPSAVE = 0x21
+    const val HSVCOLOR = 0x22
     const val PALCOLOR = 0x19
     const val PALETTE = 0x1A
     const val REDRAW = 0x1B
@@ -546,9 +581,12 @@ object Hsp3CommandIds {
     const val GMODE = 0x20
     const val BUFFER = 0x29
     const val SCREEN = 0x2A
+    const val BGSCREEN = 0x2B
     const val BOXF = 0x31
     const val STICK = 0x34
     const val GRECT = 0x35
+    const val LINE = 0x2F
+    const val GRADF = 0x38
     const val GETKEY = 0x23
     const val CELLLOAD = 0x3C
     const val CELDIV = 0x3D

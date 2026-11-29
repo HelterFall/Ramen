@@ -76,6 +76,31 @@ class Hsp3CanvasBlendTest {
     }
 
     @Test
+    fun gmodeSevenUsesPerChannelMaskFromRightSideOfSourceImage() {
+        val renderer = Hsp3CanvasRenderer({ ByteArrayInputStream(byteArrayOf()) }, 2, 1)
+        try {
+            renderer.color(0, 0, 255)
+            renderer.boxf(0, 0, 1, 0)
+            renderer.buffer(1, 4, 1)
+            renderer.color(255, 0, 0)
+            renderer.boxf(0, 0, 0, 0)
+            renderer.color(0, 255, 0)
+            renderer.boxf(1, 0, 1, 0)
+            renderer.color(255, 255, 255)
+            renderer.boxf(2, 0, 2, 0)
+            renderer.color(128, 128, 128)
+            renderer.boxf(3, 0, 3, 0)
+            renderer.gsel(0)
+            renderer.gmode(7, 2, 1, 0)
+            renderer.gcopy(1, 0, 0, 2, 1, 0, 0)
+            assertPixel(renderer, 255, 0, 0, 0, 0)
+            assertPixel(renderer, 0, 128, 127, 1, 0)
+        } finally {
+            renderer.close()
+        }
+    }
+
+    @Test
     fun gmodeFourUsesAReusableCurrentColorKeyBitmap() {
         val renderer = Hsp3CanvasRenderer({ ByteArrayInputStream(byteArrayOf()) }, 6, 4)
         try {

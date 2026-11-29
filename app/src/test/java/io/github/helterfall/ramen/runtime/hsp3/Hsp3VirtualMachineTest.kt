@@ -302,7 +302,7 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
-    fun unsupportedHspCommandFailsInsteadOfSilentlyAdvancing() {
+    fun unsupportedHspCommandIsLoggedAndSkippedWithoutStoppingTheVm() {
         val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
             listOf(
                 Hsp3Instruction.Unsupported(
@@ -312,9 +312,9 @@ class Hsp3VirtualMachineTest {
                 Hsp3Instruction.End
             )
         )
-        assertEquals(Hsp3VmStatus.FAILED, snapshot.status)
-        assertEquals(1, snapshot.executedInstructions)
-        assertTrue(snapshot.errorMessage!!.contains("0x77"))
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(2, snapshot.executedInstructions)
+        assertEquals(null, snapshot.errorMessage)
         assertTrue(snapshot.diagnostics.any { it.contains("0x77") })
     }
 
@@ -1126,6 +1126,59 @@ class Hsp3VirtualMachineTest {
         }
     }
 
+    @Test
+    fun deepNestedGosubAndRepeatStacksDoNotHitArtificialDepthCaps() {
+        val gosub = mutableListOf<Hsp3Instruction>()
+        val nesting = 64
+        for (index in 0 until nesting) {
+            gosub += Hsp3Instruction.Gosub(2 + index * 2)
+            gosub += if (index == 0) Hsp3Instruction.End else Hsp3Instruction.Return()
+        }
+        gosub += Hsp3Instruction.Return()
+        val callSnapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(gosub, instructionBudget = 10_000)
+        assertEquals(Hsp3VmStatus.ENDED, callSnapshot.status)
+
+        val loops = buildList {
+            repeat(nesting) { add(Hsp3Instruction.Repeat(1)) }
+            repeat(nesting) { add(Hsp3Instruction.Loop) }
+            add(Hsp3Instruction.End)
+        }
+        val loopSnapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(loops, instructionBudget = 10_000)
+        assertEquals(Hsp3VmStatus.ENDED, loopSnapshot.status)
+    }
+
+    @Test
+    fun nativeWindowAndDrawingCommandsAcceptMultipleWindowIds() {
+        fun integer(value: Int) = Hsp3Expression(Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value)))
+        fun command(id: Int, vararg args: Int) = Hsp3Instruction.NativeCommand(
+            Hsp3BytecodeDecoder.TYPE_EXTCMD, id, args.map { integer(it) }
+        )
+        val graphics = RecordingGraphics()
+        val snapshot = Hsp3VirtualMachine(graphics).runSlice(listOf(
+            command(Hsp3CommandIds.SCREEN, 0, 320, 240),
+            command(Hsp3CommandIds.SCREEN, 2, 160, 120),
+            command(Hsp3CommandIds.BUFFER, 3, 64, 64),
+            command(Hsp3CommandIds.BGSCREEN, 4, 80, 80),
+            command(Hsp3CommandIds.GSEL, 2),
+            command(Hsp3CommandIds.GCOPY, 3, 0, 0, 16, 16),
+            command(Hsp3CommandIds.CELDIV, 3, 8, 8, 0, 0),
+            command(Hsp3CommandIds.CELPUT, 3, 1, 1, 1, 0),
+            command(Hsp3CommandIds.GMODE, 7, 16, 16, 255),
+            command(Hsp3CommandIds.LINE, 0, 0, 10, 10),
+            command(Hsp3CommandIds.CIRCLE, 0, 0, 8, 8, 1),
+            command(Hsp3CommandIds.HSVCOLOR, 120, 255, 255),
+            command(Hsp3CommandIds.GRADF, 0, 0, 20, 20, 0, 0x0000FF, 0x00FF00),
+            command(Hsp3CommandIds.BMPSAVE, 0),
+            Hsp3Instruction.End
+        ))
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(graphics.calls.contains("screen:2:160x120"))
+        assertTrue(graphics.calls.contains("buffer:3:64x64"))
+        assertTrue(graphics.calls.contains("buffer:4:80x80"))
+        assertTrue(graphics.calls.contains("gsel:2"))
+        assertTrue(graphics.calls.any { it.startsWith("gcopy:3:") })
+        assertTrue(graphics.calls.any { it.startsWith("celput:3:") })
+    }
     private class RecordingGraphics : Hsp3Graphics {
         val calls = mutableListOf<String>()
 

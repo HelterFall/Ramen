@@ -108,7 +108,10 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                 val msg=e.message ?: e.javaClass.simpleName
                 diagnosticBuffer+=Hsp3DecodeDiagnostic(t.codeOffset,t.type,t.value,t.extensionFlags,msg)
                 pending+=PendingInstruction(command.codeOffset) { _,_ ->
-                    Hsp3Instruction.Unsupported(command.type,command.value.toInt(),t.codeOffset,t.type,t.value,msg)
+                    Hsp3Instruction.Unsupported(
+                        command.type, command.value.toInt(), t.codeOffset, t.type, t.value, msg,
+                        fatal = true
+                    )
                 }
             }
         }
@@ -323,7 +326,11 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                     }
                     TYPE_SYSVAR,TYPE_EXTSYSVAR -> {
                         val next=tokens.getOrNull(i+1)
-                        if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
+                        if (t.type == TYPE_EXTSYSVAR && next?.type == TYPE_MARK && next.value == '('.code.toLong()) {
+                            val (args, nextIndex) = readParenthesizedArguments(tokens, i + 1, program)
+                            stack.addLast(Hsp3ExpressionNode.ExternalFunction(t.type, t.value.toInt(), args))
+                            i = nextIndex - 1
+                        } else if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
                             i=skipParenthesized(tokens,i+1)-1
                             diagnosticBuffer+=Hsp3DecodeDiagnostic(
                                 t.codeOffset,t.type,t.value,t.extensionFlags,
@@ -560,8 +567,8 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                     }
                     INTCMD_NOTESEL, INTCMD_NOTEADD, INTCMD_NOTEDEL,
                     INTCMD_NOTELOAD, INTCMD_NOTESAVE, INTCMD_NOTEUNSEL, INTCMD_NOTEGET,
-                    INTCMD_DELETE, INTCMD_MKDIR, INTCMD_CHDIR, INTCMD_ONCMD,
-                    INTCMD_MEMSET, INTCMD_MEMCPY -> PendingInstruction(pc) { _, _ ->
+                    INTCMD_DELETE, INTCMD_MKDIR, INTCMD_CHDIR, INTCMD_DIRLIST, INTCMD_BCOPY,
+                    INTCMD_ONCMD, INTCMD_MEMSET, INTCMD_MEMCPY -> PendingInstruction(pc) { _, _ ->
                         Hsp3Instruction.NativeCommand(TYPE_INTCMD, commandId, args)
                     }
                     else -> PendingInstruction(pc) { _, _ ->
@@ -1035,6 +1042,8 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val INTCMD_DELETE = 0x12
         const val INTCMD_MKDIR = 0x13
         const val INTCMD_CHDIR = 0x14
+        const val INTCMD_DIRLIST = 0x15
+        const val INTCMD_BCOPY = 0x18
         const val INTCMD_EXIST = 0x11
         const val INTCMD_BLOAD = 0x16
         const val INTCMD_BSAVE = 0x17
@@ -1078,6 +1087,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         )
         private val SUPPORTED_INTCMD_COMMANDS = setOf(
             INTCMD_ONCMD, INTCMD_EXIST, INTCMD_DELETE, INTCMD_MKDIR, INTCMD_CHDIR,
+            INTCMD_DIRLIST, INTCMD_BCOPY,
             INTCMD_BLOAD, INTCMD_BSAVE, INTCMD_MEMCPY, INTCMD_MEMSET,
             INTCMD_NOTESEL, INTCMD_NOTEADD, INTCMD_NOTEDEL, INTCMD_NOTELOAD,
             INTCMD_NOTESAVE, INTCMD_NOTEUNSEL, INTCMD_NOTEGET,
@@ -1089,6 +1099,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             0x28, // mesbox
             0x30, // clrobj
             0x33, // objmode
+            Hsp3CommandIds.CIRCLE,
+            Hsp3CommandIds.BMPSAVE,
+            Hsp3CommandIds.HSVCOLOR,
+            Hsp3CommandIds.LINE,
+            Hsp3CommandIds.GRADF,
+            Hsp3CommandIds.BGSCREEN,
             Hsp3CommandIds.MMLOAD,
             Hsp3CommandIds.MMPLAY,
             Hsp3CommandIds.MMSTOP,
@@ -1116,7 +1132,13 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             Hsp3CommandIds.SCREEN,
             Hsp3CommandIds.BOXF,
             Hsp3CommandIds.STICK,
-            Hsp3CommandIds.GRECT
+            Hsp3CommandIds.GRECT,
+            Hsp3CommandIds.CIRCLE,
+            Hsp3CommandIds.BMPSAVE,
+            Hsp3CommandIds.HSVCOLOR,
+            Hsp3CommandIds.LINE,
+            Hsp3CommandIds.GRADF,
+            Hsp3CommandIds.BGSCREEN
         )
 
         private fun constantExpression(value: Hsp3RuntimeValue) =
