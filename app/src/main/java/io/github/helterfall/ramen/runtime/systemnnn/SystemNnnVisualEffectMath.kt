@@ -207,26 +207,25 @@ internal object SystemNnnVisualEffectMath {
 
 
     /**
-     * Native FLASH (17). Before CountIsMax it flashes the whole screen; at
-     * countMax the native command changes to FILL and the final color remains.
+     * Native FLASH (17) is a periodic whole-screen pulse. Its CountMax only
+     * ends the effect clock; it does not turn the last pulse into persistent FILL.
+     * A lasting fill is a separate native FILL (54) layer command.
      */
     fun flashState(frame: Int, parameters: List<Int>): SystemNnnFlashState {
-        val duration = (parameters.getOrNull(0) ?: 20).coerceAtLeast(0)
         val onTime = parameters.getOrNull(1) ?: 1
         val offTime = parameters.getOrNull(2) ?: onTime
         val period = (onTime.toLong() + offTime.toLong()).coerceAtLeast(1L)
         val red = parameters.getOrNull(3) ?: 255
         val green = parameters.getOrNull(4) ?: red
         val blue = parameters.getOrNull(5) ?: green
-        val finalFill = frame >= duration
-        val activePulse = !finalFill && Math.floorMod(frame.toLong(), period) < onTime.toLong()
+        val activePulse = Math.floorMod(frame.toLong(), period) < onTime.toLong()
         return SystemNnnFlashState(
             color = SystemNnnVisualColor(
                 red.coerceIn(0, 255),
                 green.coerceIn(0, 255),
                 blue.coerceIn(0, 255)
             ),
-            drawsFill = finalFill || activePulse
+            drawsFill = activePulse
         )
     }
 
@@ -1095,31 +1094,28 @@ internal object SystemNnnVisualEffectMath {
         )
 
     /**
-     * Returns the full-bitmap destination in logical screen coordinates.
-     * destinationX/Y are native lp->dst.left/top offsets from screen center;
-     * they are never source-bitmap coordinates. Canvas clips negative edges.
+     * Applies STRETCHBLT to the supplied native destination rectangle.
+     * The image scales around that rectangle's center; its x/y are already
+     * absolute destination coordinates and must not be offset by screen center.
      */
     fun stretchBltPlacement(
-        screenWidth: Float,
-        screenHeight: Float,
-        destinationX: Int,
-        destinationY: Int,
+        baseRect: SystemNnnNativeRect,
         bitmapWidth: Int,
         bitmapHeight: Int,
         scaleX: Float,
         scaleY: Float,
         pivot: SystemNnnVisualOffset
     ): SystemNnnStretchBltPlacement? {
-        if (screenWidth <= 0f || screenHeight <= 0f ||
+        if (baseRect.width <= 0 || baseRect.height <= 0 ||
             bitmapWidth <= 0 || bitmapHeight <= 0 ||
             !scaleX.isFinite() || !scaleY.isFinite() ||
             scaleX <= 0f || scaleY <= 0f
         ) return null
 
-        // The Android/TINYAN3DLIB implementation rounds the destination
-        // size first, then uses integer division for the scaled image center.
-        val destinationWidth = (bitmapWidth * scaleX + 0.5f).toInt()
-        val destinationHeight = (bitmapHeight * scaleY + 0.5f).toInt()
+        // Scale the destination rectangle first, then retain the native
+        // integer center/pivot arithmetic used by the blitter.
+        val destinationWidth = (baseRect.width * scaleX + 0.5f).toInt()
+        val destinationHeight = (baseRect.height * scaleY + 0.5f).toInt()
         if (destinationWidth < 1 || destinationHeight < 1) return null
         val scaledCenterX = (
             (bitmapWidth / 2 + pivot.x.toInt()).toLong() * destinationWidth.toLong() /
@@ -1130,8 +1126,8 @@ internal object SystemNnnVisualEffectMath {
                 bitmapHeight.toLong()
             ).toInt()
         return SystemNnnStretchBltPlacement(
-            left = (screenWidth.toInt() / 2 + destinationX - scaledCenterX).toFloat(),
-            top = (screenHeight.toInt() / 2 + destinationY - scaledCenterY).toFloat(),
+            left = (baseRect.x + baseRect.width / 2 - scaledCenterX).toFloat(),
+            top = (baseRect.y + baseRect.height / 2 - scaledCenterY).toFloat(),
             width = destinationWidth.toFloat(),
             height = destinationHeight.toFloat()
         )
