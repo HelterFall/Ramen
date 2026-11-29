@@ -3,6 +3,11 @@ package io.github.helterfall.ramen.runtime.systemnnn
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -277,4 +282,57 @@ class SystemNnnPlayerScreenCompositionTest {
         composeRule.waitForIdle()
         assertTrue("Final FLASH fill should cover taopmes01 after CountMax", centerPixelRed() < 0.05f)
     }
+
+    @Test
+    fun gradation50UsesTheRecordedPrefixAndRemainsBelowTheNextNativeLayer() {
+        val sourceBitmap = mutableStateOf<Bitmap?>(null)
+        val parameters = listOf(
+            120, -133, -147, -161, -229, -237, -247, 0, 0,
+            -133, -147, -161, -229, -237, -247
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                val prefixCapture = rememberGraphicsLayer()
+                LaunchedEffect(prefixCapture) {
+                    sourceBitmap.value = captureSystemNnnScreenEffectPrefix(prefixCapture)
+                }
+                Box(Modifier.fillMaxSize().testTag("gradation-scene")) {
+                    Box(
+                        Modifier.fillMaxSize().drawWithContent {
+                            prefixCapture.record { this@drawWithContent.drawContent() }
+                            drawContent()
+                        }
+                    ) {
+                        Box(Modifier.fillMaxSize().background(Color(0xFFF0F0F0)))
+                    }
+                    sourceBitmap.value?.let { captured ->
+                        SystemNnnScreenEffectOverlay(
+                            effectId = 50,
+                            parameters = parameters,
+                            frame = 0,
+                            referenceWidth = 800f,
+                            referenceHeight = 600f,
+                            sourceBitmap = captured,
+                            savedGetBufferBitmap = null,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    // Native layers with an index greater than GRADATION's
+                    // layer are painted after the screen-buffer effect.
+                    Box(Modifier.fillMaxSize().background(Color.Blue.copy(alpha = 0.5f)))
+                }
+            }
+        }
+
+        composeRule.waitUntil(10_000L) { sourceBitmap.value != null }
+        composeRule.waitForIdle()
+        val pixels = composeRule.onNodeWithTag("gradation-scene").captureToImage().toPixelMap()
+        val center = pixels[pixels.width / 2, pixels.height / 2]
+        assertTrue(
+            "The upper native layer must remain visible above the GRADATION result; center=$center",
+            center.blue > 0.40f && center.red < 0.20f
+        )
+    }
+
 }
