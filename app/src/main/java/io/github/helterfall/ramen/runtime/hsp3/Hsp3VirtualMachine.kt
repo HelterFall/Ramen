@@ -29,6 +29,16 @@ interface Hsp3FileStorage {
     /** Writes bytes inside the imported game's private directory. */
     @Throws(IOException::class)
     fun write(name: String, offset: Int, bytes: ByteArray)
+
+    /** Mutating filesystem operations are sandboxed by the storage implementation. */
+    @Throws(IOException::class)
+    fun delete(name: String): Boolean = throw IOException("HSP delete is unavailable in this storage host.")
+
+    @Throws(IOException::class)
+    fun mkdir(name: String): Boolean = throw IOException("HSP mkdir is unavailable in this storage host.")
+
+    @Throws(IOException::class)
+    fun chdir(name: String): Boolean = throw IOException("HSP chdir is unavailable in this storage host.")
 }
 
 object Hsp3UnavailableFileStorage : Hsp3FileStorage {
@@ -129,6 +139,11 @@ sealed class Hsp3Instruction {
         val destinationVariable: Int,
         val keyCode: Hsp3Expression,
         val destinationIndices: List<Hsp3Expression> = emptyList()
+    ) : Hsp3Instruction()
+    data class OnBranch(
+        val selector: Hsp3Expression,
+        val targets: List<Int>,
+        val gosub: Boolean
     ) : Hsp3Instruction()
     data class Jump(val targetInstruction: Int) : Hsp3Instruction()
     data class JumpIfZero(val variable: Int, val targetInstruction: Int) : Hsp3Instruction()
@@ -243,6 +258,9 @@ class Hsp3VirtualMachine(
     )
 
     private val variables = linkedMapOf<Int, Hsp3RuntimeValue>()
+    private var selectedNoteReference: Hsp3VariableReference? = null
+    private var previousNoteReference: Hsp3VariableReference? = null
+    private val commandEventTargets = linkedMapOf<Int, Int>()
     private val arrayDimensions = linkedMapOf<Int, List<Int>>()
     private val arrayValues = linkedMapOf<Pair<Int, List<Int>>, Hsp3RuntimeValue>()
     private val stringBuffers = linkedMapOf<Int, ByteArray>()
@@ -545,6 +563,21 @@ class Hsp3VirtualMachine(
                         )
                         programCounter += 1
                     }
+                    is Hsp3Instruction.OnBranch -> {
+                        val selected = evaluate(instruction.selector).asInt()
+                        val target = instruction.targets.getOrNull(selected)
+                        if (target == null) {
+                            programCounter += 1
+                        } else if (instruction.gosub) {
+                            if (callStack.size >= maxCallDepth) {
+                                throw IOException("HSP on-gosub stack exceeded its configured depth.")
+                            }
+                            callStack.addLast(programCounter + 1)
+                            programCounter = checkedTarget(target, instructions.size)
+                        } else {
+                            programCounter = checkedTarget(target, instructions.size)
+                        }
+                    }
                     is Hsp3Instruction.Jump -> {
                         programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
                     }
@@ -755,6 +788,94 @@ class Hsp3VirtualMachine(
         fun doubleArg(index: Int, default: Double = 0.0) =
             arg(index, Hsp3RuntimeValue.DoubleValue(default)).asDouble()
         fun resolvedArguments(): List<Hsp3RuntimeValue?> = args.indices.map(::resolved)
+
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_INTCMD) {
+            when (command.commandId) {
+                Hsp3BytecodeDecoder.INTCMD_NOTESEL -> {
+                    val target = requiredVariable(args.getOrNull(0), "notesel destination")
+                    previousNoteReference = selectedNoteReference
+                    selectedNoteReference = target
+                    if (readVariable(target.index, target.indices.map { evaluate(it).asInt() })
+                            !is Hsp3RuntimeValue.StringValue
+                    ) writeSelectedNote("")
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEADD -> {
+                    val lineText = stringArg(0)
+                    val lines = selectedNoteLines()
+                    val index = intArg(1, -1)
+                    if (index < 0) lines += lineText
+                    else lines.add(index.coerceAtMost(lines.size), lineText)
+                    writeSelectedNote(lines.joinToString("\\n"))
+                    statValue = lines.size
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEDEL -> {
+                    val lines = selectedNoteLines()
+                    val index = intArg(0)
+                    if (index !in lines.indices) {
+                        throw IOException("HSP notedel line index is outside the selected note buffer.")
+                    }
+                    lines.removeAt(index)
+                    writeSelectedNote(lines.joinToString("\\n"))
+                    statValue = lines.size
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTELOAD -> {
+                    val name = stringArg(0)
+                    val payload = fileStorage.read(name)
+                        ?: throw IOException("HSP noteload file was not found: " + name)
+                    val limit = intArg(1, -1)
+                    val count = if (limit < 0) payload.size else minOf(limit, payload.size)
+                    val text = String(payload, 0, count, Hsp3StringEncoding.WINDOWS_31J)
+                    writeSelectedNote(text)
+                    stringSize = count
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTESAVE -> {
+                    val name = stringArg(0)
+                    val payload = selectedNoteText().toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+                    fileStorage.write(name, 0, payload)
+                    stringSize = payload.size
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEUNSEL -> {
+                    selectedNoteReference = previousNoteReference
+                    previousNoteReference = null
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEGET -> {
+                    val destination = requiredVariable(args.getOrNull(0), "noteget destination")
+                    val line = selectedNoteLines().getOrNull(intArg(1, 0)) ?: ""
+                    writeVariable(
+                        destination.index,
+                        destination.indices.map { evaluate(it).asInt() },
+                        Hsp3RuntimeValue.StringValue(line)
+                    )
+                }
+                Hsp3BytecodeDecoder.INTCMD_DELETE -> {
+                    val name = stringArg(0)
+                    if (!fileStorage.delete(name)) throw IOException("HSP delete failed for '" + name + "'.")
+                }
+                Hsp3BytecodeDecoder.INTCMD_MKDIR -> {
+                    val name = stringArg(0)
+                    if (!fileStorage.mkdir(name)) throw IOException("HSP mkdir failed for '" + name + "'.")
+                }
+                Hsp3BytecodeDecoder.INTCMD_CHDIR -> {
+                    val name = stringArg(0)
+                    if (!fileStorage.chdir(name)) throw IOException("HSP chdir failed for '" + name + "'.")
+                }
+                Hsp3BytecodeDecoder.INTCMD_ONCMD -> {
+                    val label = resolved(0) as? Hsp3RuntimeValue.LabelValue
+                    if (label != null) {
+                        commandEventTargets[intArg(1)] = label.codeOffsetBytes
+                    } else if (intArg(0) == 0) {
+                        commandEventTargets.remove(intArg(1))
+                    }
+                }
+                else -> throw IOException("Unsupported HSP intcmd ID " + command.commandId + ".")
+            }
+            return
+        }
+
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_MODCMD) {
+            invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
+            return
+        }
 
         if (command.commandType == Hsp3BytecodeDecoder.TYPE_DLLFUNC ||
             command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL
@@ -970,6 +1091,50 @@ class Hsp3VirtualMachine(
         }
     }
 
+    private fun selectedNoteText(): String {
+        val reference = selectedNoteReference
+            ?: throw IOException("HSP note command requires a prior notesel.")
+        val indices = reference.indices.map { evaluate(it).asInt() }
+        return readVariable(reference.index, indices).asString()
+    }
+
+    private fun selectedNoteLines(): MutableList<String> {
+        val text = selectedNoteText()
+        if (text.isEmpty()) return mutableListOf()
+        val lines = mutableListOf<String>()
+        var start = 0
+        for (index in text.indices) {
+            if (text[index] == '\\n') {
+                lines += text.substring(start, index).removeSuffix("\\r")
+                start = index + 1
+            }
+        }
+        if (start < text.length || !text.endsWith('\\n')) {
+            lines += text.substring(start).removeSuffix("\\r")
+        }
+        return lines
+    }
+
+    private fun writeSelectedNote(text: String) {
+        val reference = selectedNoteReference
+            ?: throw IOException("HSP note command requires a prior notesel.")
+        val indices = reference.indices.map { evaluate(it).asInt() }
+        val value = Hsp3RuntimeValue.StringValue(text)
+        val buffer = stringBuffers[reference.index]
+        if (buffer != null && indices.isEmpty()) {
+            val encoded = text.toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+            if (encoded.size + 1 > buffer.size) {
+                throw IOException("HSP note text exceeds its selected sdim buffer capacity.")
+            }
+            buffer.fill(0)
+            encoded.copyInto(buffer)
+        }
+        writeVariable(reference.index, indices, value)
+    }
+
+    /** Returns the bytecode target registered by oncmd, if any. */
+    fun commandEventTarget(commandId: Int): Int? = commandEventTargets[commandId]
+
     private fun linearIndexToIndices(linearIndex: Int, dimensions: List<Int>): List<Int> {
         var remaining = linearIndex
         val result = MutableList(dimensions.size) { 0 }
@@ -1017,11 +1182,15 @@ class Hsp3VirtualMachine(
         commandId: Int,
         arguments: List<Hsp3RuntimeValue?>
     ): Hsp3RuntimeValue {
-        val import = if (commandType == Hsp3BytecodeDecoder.TYPE_DLLFUNC) {
-            externalLibraries.functionAt(commandId)?.let { it.libraryName to it.name }
+        val import = when (commandType) {
+            Hsp3BytecodeDecoder.TYPE_DLLFUNC -> externalLibraries.functionAt(commandId)
+                ?.let { it.libraryName to it.name }
                 ?: ("<FINFO #$commandId>" to "<unknown function>")
-        } else {
-            externalLibraries.plugins.getOrNull(commandId)?.let { it.libraryName to it.functionName }
+            Hsp3BytecodeDecoder.TYPE_MODCMD -> externalLibraries.functionAt(commandId)
+                ?.let { "<HSP module>" to it.name }
+                ?: ("<module #$commandId>" to "<unknown module function>")
+            else -> externalLibraries.plugins.getOrNull(commandId)
+                ?.let { it.libraryName to it.functionName }
                 ?: ("<HPIDAT #$commandId>" to "<unknown plugin function>")
         }
         val result = externalCallShim.invoke(import.first, import.second, arguments.size)
@@ -1057,6 +1226,24 @@ class Hsp3VirtualMachine(
                 Hsp3RuntimeValue.IntegerValue(randomGenerator.nextInt(bound))
             }
             0x002 -> Hsp3RuntimeValue.IntegerValue(string(0).toByteArray(Hsp3StringEncoding.WINDOWS_31J).size) // strlen()
+            0x00E -> {
+                val mode = intDefault(0, 0)
+                val lines = selectedNoteLines()
+                when (mode) {
+                    0 -> Hsp3RuntimeValue.IntegerValue(lines.size)
+                    1 -> Hsp3RuntimeValue.IntegerValue(
+                        selectedNoteText().toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
+                    )
+                    else -> throw IOException("noteinfo() mode must be 0 or 1.")
+                }
+            }
+            0x013 -> {
+                val needle = string(0)
+                val start = intDefault(1, 0).coerceAtLeast(0)
+                val lines = selectedNoteLines()
+                val found = (start until lines.size).firstOrNull { lines[it].contains(needle) } ?: -1
+                Hsp3RuntimeValue.IntegerValue(found)
+            }
             0x00F -> {
                 val source = string(0).toByteArray(Hsp3StringEncoding.WINDOWS_31J)
                 val start = intDefault(1, 0)
