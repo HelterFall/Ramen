@@ -38,6 +38,47 @@ class AndroidGpkImageDecoderTest {
     }
 
     @Test
+    fun packTypeZero24BitBmpWithoutMaskSelectsSequentialDwqDecoder() {
+        val bmp = ByteArray(0x36 + 4)
+        putU32(bmp, 10, 0x36)
+        putU32(bmp, 18, 1)
+        putU32(bmp, 22, 1)
+        putU16(bmp, 28, 24)
+        putU32(bmp, 30, 0)
+        bmp[0x36] = 0x12
+        bmp[0x37] = 0x34
+        bmp[0x38] = 0x56
+
+        val resource = GpkImageResource(
+            name = "ev0601a",
+            format = GpkImageFormat.BMP,
+            blockOffset = 0L,
+            blockSizeBytes = bmp.size.toLong(),
+            payloadOffset = 0L,
+            payloadSizeBytes = bmp.size.toLong(),
+            widthPixels = 1,
+            heightPixels = 1,
+            packType = 0,
+            bmpPixelDataOffsetBytes = 0x36L,
+            bmpBitsPerPixel = 24,
+            bmpCompression = 0L,
+            bmpTopDown = false,
+            hasAlpha = false
+        )
+
+        val failure = assertThrows(IOException::class.java) {
+            AndroidGpkImageDecoder().decode(ByteArraySource(bmp), resource)
+        }
+
+        // The JVM Android stub cannot allocate a Bitmap. This decoder-specific
+        // message proves PACKTYPE=0/24-bit/no-mask selected decodeSequentialDwqBmp
+        // rather than the BitmapFactory or alpha-mask branches.
+        assertEquals("Could not allocate the sequential DWQ bitmap.", failure.message)
+    }
+
+    @Test
+    fun dwqJpegAlphaMaskReplacesOnlyTheAlphaChannel() {
+    @Test
     fun dwqJpegAlphaMaskReplacesOnlyTheAlphaChannel() {
         val source = intArrayOf(0xFF112233.toInt(), 0xFFABCDEF.toInt(), 0xFF010203.toInt())
         val alpha = intArrayOf(0, 127, 255)
