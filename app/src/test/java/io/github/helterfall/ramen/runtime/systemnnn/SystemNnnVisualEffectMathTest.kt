@@ -723,7 +723,7 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun flashUsesNativeOnOffCycleThenStaysOnItsFinalFillColor() {
+    fun flashUsesNativeOnOffCycleWithoutInventingFillWhenOnTimeIsZero() {
         val parameters = listOf(20, 2, 3, 20, 30, 40)
 
         assertEquals(SystemNnnVisualColor(20, 30, 40),
@@ -733,20 +733,18 @@ class SystemNnnVisualEffectMathTest {
         assertFalse(SystemNnnVisualEffectMath.flashState(2, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(5, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(20, parameters).drawsFill)
-        assertTrue(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
+        assertFalse(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
     }
 
     @Test
-    fun flashUsesTheIntroVectorAndNativeCountMaxFillTransition() {
+    fun flashUsesTheIntroVectorAndStopsAtCountMaxWithoutTerminalFill() {
         val parameters = listOf(40, 2, 21, 0, 0, 0)
         assertTrue(SystemNnnVisualEffectMath.flashState(0, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(1, parameters).drawsFill)
         assertFalse(SystemNnnVisualEffectMath.flashState(2, parameters).drawsFill)
         assertFalse(SystemNnnVisualEffectMath.flashState(22, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(23, parameters).drawsFill)
-        assertTrue(SystemNnnVisualEffectMath.flashState(40, parameters).drawsFill)
-        assertEquals(SystemNnnVisualColor(0, 0, 0),
-            SystemNnnVisualEffectMath.flashState(40, parameters).color)
+        assertFalse(SystemNnnVisualEffectMath.flashState(40, parameters).drawsFill)
     }
 
     @Test
