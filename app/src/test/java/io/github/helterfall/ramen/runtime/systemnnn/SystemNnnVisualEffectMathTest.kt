@@ -1156,4 +1156,72 @@ class SystemNnnVisualEffectMathTest {
         assertTrue(kotlin.math.abs(first.x) <= 8f)
         assertTrue(kotlin.math.abs(first.y) <= 6f)
     }
+
+    @Test
+    fun flash60TwoOnNineOffUsesNativePulsesThenPermanentBlackFill() {
+        val parameters = listOf(60, 2, 9, 0, 0, 0)
+        for (frame in listOf(0, 1, 11, 12, 22, 23, 33, 34, 44, 45, 55, 56)) {
+            assertTrue("expected pulse at frame $frame",
+                SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
+        }
+        for (frame in listOf(2, 3, 10, 13, 21, 24, 32, 35, 43, 46, 54, 57, 59)) {
+            assertFalse("expected off interval at frame $frame",
+                SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
+        }
+        val afterCountMax = SystemNnnVisualEffectMath.flashState(60, parameters)
+        assertTrue(afterCountMax.drawsFill)
+        assertEquals(SystemNnnVisualColor(0, 0, 0), afterCountMax.color)
+    }
+
+    @Test
+    fun cloudWithZeroCountMaxDoesNotAdvanceItsNativeScrollCounter() {
+        assertFalse(SystemNnnVisualEffectMath.cloudShouldAdvance(0))
+        assertTrue(SystemNnnVisualEffectMath.cloudShouldAdvance(1))
+        assertTrue(SystemNnnVisualEffectMath.cloudShouldAdvance(9_999))
+    }
+
+    @Test
+    fun stretchBlt205To200PercentNegativeDestinationMatchesNativeCppCenterFormula() {
+        // The trace's frame 5 uses an effective scale of 1815x1210 for
+        // a 900x600 source, with the script-provided destination (266,-88).
+        val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
+            screenWidth = 800f,
+            screenHeight = 600f,
+            destinationX = 266,
+            destinationY = -88,
+            bitmapWidth = 900,
+            bitmapHeight = 600,
+            scaleX = 1815f / 900f,
+            scaleY = 1210f / 600f,
+            pivot = SystemNnnVisualOffset(0f, 0f)
+        ))
+        assertEquals(-241f, placement.left, 0.001f)
+        assertEquals(-393f, placement.top, 0.001f)
+        assertEquals(1815f, placement.width, 0.001f)
+        assertEquals(1210f, placement.height, 0.001f)
+
+        // At the viewport's upper edge the native clipped source starts near y=195.
+        assertEquals(
+            318 to 195,
+            SystemNnnVisualEffectMath.stretchBltSourcePixelAtViewportPoint(
+                placement, 900, 600, viewportX = 400, viewportY = 0
+            )
+        )
+    }
+
+    @Test
+    fun drawWithoutOverrapParametersAdvancesExistingTransitionInsteadOfCancellingIt() {
+        val duration = 60
+        var elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(0, 1, duration)
+        elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(elapsed, 0, duration)
+        assertEquals(1, elapsed)
+        assertEquals(1f / 60f, SystemNnnVisualEffectMath.overrapProgress(elapsed, duration), 0.0001f)
+        elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(elapsed, 38, duration)
+        assertEquals(39, elapsed)
+        elapsed = SystemNnnVisualEffectMath.advanceOverrapFrames(elapsed, 21, duration)
+        assertEquals(60, elapsed)
+        assertEquals(1f, SystemNnnVisualEffectMath.overrapProgress(elapsed, duration), 0f)
+    }
+
+
 }
