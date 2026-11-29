@@ -299,6 +299,35 @@ class Hsp3BytecodeDecoderTest {
     }
 
     @Test
+    fun decodesOncmdGosubLabelAndMessageIdWithoutPostfixStackResidue() {
+        val words = listOf(
+            0x2008, Hsp3BytecodeDecoder.INTCMD_ONCMD,
+            0x000F, Hsp3BytecodeDecoder.PROGCMD_GOSUB,
+            0x0007, 0,
+            0x4004, 73,
+            0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+        )
+        withProgram(
+            createAx(words, objectTempWordOffsets = listOf(8))
+        ) { program ->
+            val decoder = Hsp3BytecodeDecoder()
+            val instructions = decoder.decode(program)
+            val registration = instructions.first() as Hsp3Instruction.OnCmdRegister
+
+            assertEquals(16, registration.targetCodeOffset)
+            assertEquals(
+                Hsp3RuntimeValue.IntegerValue(73),
+                registration.messageId.evaluate(
+                    variable = { Hsp3RuntimeValue.IntegerValue(0) },
+                    systemVariable = { Hsp3RuntimeValue.IntegerValue(0) }
+                )
+            )
+            assertTrue(registration.gosub)
+            assertTrue(decoder.diagnostics.none { it.message.contains("postfix expression leaves") })
+        }
+    }
+
+    @Test
     fun recognizesRequestedOpenHspIntcmdAndWindowExtcmdOpcodeIds() {
         val intcmdIds = listOf(
             Hsp3BytecodeDecoder.INTCMD_ONCMD,
