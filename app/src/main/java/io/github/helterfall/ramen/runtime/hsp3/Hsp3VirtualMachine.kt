@@ -867,6 +867,32 @@ class Hsp3VirtualMachine(
                         commandEventTargets.remove(intArg(1))
                     }
                 }
+                Hsp3BytecodeDecoder.INTCMD_MEMCPY -> {
+                    val destination = requiredVariable(args.getOrNull(0), "memcpy destination")
+                    val source = requiredVariable(args.getOrNull(1), "memcpy source")
+                    if (destination.indices.isNotEmpty() || source.indices.isNotEmpty()) {
+                        throw IOException("HSP memcpy requires base buffer variables.")
+                    }
+                    copyVariableBytes(
+                        destination.index,
+                        source.index,
+                        intArg(2, 0),
+                        intArg(3, 0),
+                        intArg(4, 0)
+                    )
+                }
+                Hsp3BytecodeDecoder.INTCMD_MEMSET -> {
+                    val destination = requiredVariable(args.getOrNull(0), "memset destination")
+                    if (destination.indices.isNotEmpty()) {
+                        throw IOException("HSP memset requires a base buffer variable.")
+                    }
+                    fillVariableBytes(
+                        destination.index,
+                        intArg(1, 0),
+                        intArg(2, 0),
+                        intArg(3, 0)
+                    )
+                }
                 else -> throw IOException("Unsupported HSP intcmd ID " + command.commandId + ".")
             }
             return
@@ -1044,6 +1070,53 @@ class Hsp3VirtualMachine(
         } else {
             throw IOException("Unsupported HSP file command ID " + instruction.commandId)
         }
+    }
+
+    private fun copyVariableBytes(
+        destination: Int,
+        source: Int,
+        length: Int,
+        destinationOffset: Int,
+        sourceOffset: Int
+    ) {
+        if (length < 0 || destinationOffset < 0 || sourceOffset < 0) {
+            throw IOException("HSP memcpy offsets and length must be non-negative.")
+        }
+        val destinationBytes = variableBytes(destination)
+        val sourceBytes = variableBytes(source)
+        if (destinationOffset > destinationBytes.size - length ||
+            sourceOffset > sourceBytes.size - length
+        ) {
+            throw IOException("HSP memcpy exceeds a source or destination buffer.")
+        }
+        if (length == 0) return
+        val updated = destinationBytes.copyOf()
+        sourceBytes.copyInto(
+            destination = updated,
+            destinationOffset = destinationOffset,
+            startIndex = sourceOffset,
+            endIndex = sourceOffset + length
+        )
+        writeVariableBytes(destination, updated, updated.size)
+    }
+
+    private fun fillVariableBytes(
+        destination: Int,
+        value: Int,
+        length: Int,
+        offset: Int
+    ) {
+        if (length < 0 || offset < 0) {
+            throw IOException("HSP memset offset and length must be non-negative.")
+        }
+        val current = variableBytes(destination)
+        if (offset > current.size - length) {
+            throw IOException("HSP memset exceeds its destination buffer.")
+        }
+        if (length == 0) return
+        val updated = current.copyOf()
+        updated.fill(value.toByte(), offset, offset + length)
+        writeVariableBytes(destination, updated, updated.size)
     }
 
     private fun variableBytes(index: Int): ByteArray {
