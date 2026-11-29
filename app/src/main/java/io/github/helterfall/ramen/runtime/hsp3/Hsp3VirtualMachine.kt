@@ -1523,7 +1523,7 @@ class Hsp3VirtualMachine(
         status = outerStatus
         yieldDelayMillis = outerYieldDelay
         if (snapshot.status == Hsp3VmStatus.FAILED) {
-            throw IOException(snapshot.error ?: "HSP defcfunc FINFO[$functionIndex] failed.")
+            throw IOException(snapshot.errorMessage ?: "HSP defcfunc FINFO[$functionIndex] failed.")
         }
         if (snapshot.status != Hsp3VmStatus.ENDED) {
             throw IOException("HSP defcfunc FINFO[$functionIndex] did not return within the inline execution budget.")
