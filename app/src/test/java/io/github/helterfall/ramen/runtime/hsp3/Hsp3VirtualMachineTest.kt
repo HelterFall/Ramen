@@ -3,6 +3,7 @@ package io.github.helterfall.ramen.runtime.hsp3
 import io.github.helterfall.ramen.parser.Hsp3ExternalFunctionInfo
 import io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest
 import io.github.helterfall.ramen.parser.Hsp3LibraryInfo
+import io.github.helterfall.ramen.parser.Hsp3ModuleParameterInfo
 import io.github.helterfall.ramen.parser.Hsp3StringEncoding
 
 import org.junit.Assert.assertEquals
@@ -765,6 +766,121 @@ class Hsp3VirtualMachineTest {
             Hsp3RuntimeValue.IntegerValue(0x34AB),
             snapshot.arrayValues[1 to listOf(0)]
         )
+    }
+
+    @Test
+    fun newmodDelmodAndDeffuncReadWriteMinfoModuleFields() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        fun field(index: Int) = Hsp3Expression(Hsp3ExpressionNode.ModuleField(index))
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = emptyList(),
+            functions = listOf(
+                Hsp3ExternalFunctionInfo(
+                    index = 0, libraryIndex = -3, subId = 0, parameterIndex = 1,
+                    parameterCount = 1, nameIndex = 0, name = "counter",
+                    libraryName = "<HSP module>", stackBytes = 4, flags = 0
+                ),
+                Hsp3ExternalFunctionInfo(
+                    index = 1, libraryIndex = -1, subId = 0, parameterIndex = 2,
+                    parameterCount = 1, nameIndex = 0, name = "increment",
+                    libraryName = "<HSP module>", stackBytes = 8, flags = 0
+                )
+            ),
+            plugins = emptyList(),
+            moduleParameterCount = 3,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList(),
+            moduleParameters = listOf(
+                Hsp3ModuleParameterInfo(0, -5, 0, -1),
+                Hsp3ModuleParameterInfo(1, 4, 0, 0),
+                Hsp3ModuleParameterInfo(2, -7, 0, 0)
+            )
+        )
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.ModuleCreate(0, 0, listOf(int(5))),
+                Hsp3Instruction.ModuleCall(1, listOf(variable(0)), 3),
+                Hsp3Instruction.Jump(7),
+                Hsp3Instruction.Assign(1, Hsp3BytecodeDecoder.CALCCODE_EQ, field(1)),
+                Hsp3Instruction.ModuleFieldAssign(1, Hsp3BytecodeDecoder.CALCCODE_EQ, int(7)),
+                Hsp3Instruction.Assign(2, Hsp3BytecodeDecoder.CALCCODE_EQ, field(1)),
+                Hsp3Instruction.Return(),
+                Hsp3Instruction.ModuleDelete(0),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(Hsp3RuntimeValue.IntegerValue(5), snapshot.values[1])
+        assertEquals(Hsp3RuntimeValue.IntegerValue(7), snapshot.values[2])
+        assertEquals(Hsp3RuntimeValue.IntegerValue(0), snapshot.values[0])
+    }
+
+    @Test
+    fun defcfuncUsesFinfoTargetAndReturnsItsRuntimeValue() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = emptyList(),
+            functions = listOf(
+                Hsp3ExternalFunctionInfo(
+                    index = 0, libraryIndex = -3, subId = 0, parameterIndex = 1,
+                    parameterCount = 1, nameIndex = 0, name = "counter",
+                    libraryName = "<HSP module>", stackBytes = 4, flags = 0
+                ),
+                Hsp3ExternalFunctionInfo(
+                    index = 1, libraryIndex = -2, subId = 0, parameterIndex = 2,
+                    parameterCount = 1, nameIndex = 0, name = "counter_value",
+                    libraryName = "<HSP module>", stackBytes = 8, flags = 0
+                )
+            ),
+            plugins = emptyList(),
+            moduleParameterCount = 3,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList(),
+            moduleParameters = listOf(
+                Hsp3ModuleParameterInfo(0, -5, 0, -1),
+                Hsp3ModuleParameterInfo(1, 4, 0, 0),
+                Hsp3ModuleParameterInfo(2, -7, 0, 0)
+            )
+        )
+        val customFunction = Hsp3Expression(
+            Hsp3ExpressionNode.ExternalFunction(
+                Hsp3BytecodeDecoder.TYPE_MODCMD,
+                1,
+                listOf(variable(0)),
+                targetCodeOffsetBytes = 0x300
+            )
+        )
+        val functionBody = Hsp3Instruction.ModuleFieldAssign(
+            1, Hsp3BytecodeDecoder.CALCCODE_EQ, int(11)
+        ).also { it.sourceCodeOffset = 0x300 }
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.ModuleCreate(0, 0, listOf(int(5))),
+                Hsp3Instruction.Assign(2, Hsp3BytecodeDecoder.CALCCODE_EQ, customFunction),
+                Hsp3Instruction.Jump(5),
+                functionBody,
+                Hsp3Instruction.Return(Hsp3Expression(Hsp3ExpressionNode.ModuleField(1))),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(Hsp3RuntimeValue.IntegerValue(11), snapshot.values[2])
     }
 
     @Test
