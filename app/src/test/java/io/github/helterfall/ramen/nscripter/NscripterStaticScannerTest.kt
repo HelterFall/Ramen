@@ -65,6 +65,39 @@ class NscripterStaticScannerTest {
     }
 
     @Test
+    fun NarcissuHeaderCompatibilityDirectivesAreNotReportedUnsupported() {
+        val root = Files.createTempDirectory("narcissu-compatibility-scan").toFile()
+        try {
+            File(root, "0.utf").writeText(
+                "*define\\n" +
+                    "spi \\"jpgplgin.dll|jpg\\"\\n" +
+                    "versionstr \\"NarcissuRus 1.0\\"\\n" +
+                    "cdfadeout 500\\n" +
+                    "defmp3vol 65\\n" +
+                    "defsevol 70\\n" +
+                    "defvoicevol 80\\n" +
+                    "globalon\\n" +
+                    "kidokuskip\\n" +
+                    "killmenu 0\\n" +
+                    "mode_ext\\n" +
+                    "mode_wave_demo\\n" +
+                    "usewheel\\n" +
+                    "game\\n" +
+                    "*start\\n" +
+                    "ready\\n"
+            )
+            val report = NscripterStaticScanner().scan(root)
+            assertTrue(report.unsupportedDirectives.isEmpty())
+            assertEquals(1, report.commandCounts["spi"])
+            assertEquals(1, report.commandCounts["defmp3vol"])
+            assertEquals(1, report.commandCounts["killmenu"])
+            assertEquals(1, report.commandCounts["usewheel"])
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun countsAllDefineHeaderDirectivesIncludingUnprefixedOnes() {
         val root = Files.createTempDirectory("nscripter-define-header").toFile()
         try {
