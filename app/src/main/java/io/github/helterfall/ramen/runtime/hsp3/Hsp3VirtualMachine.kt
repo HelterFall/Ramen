@@ -1271,23 +1271,15 @@ class Hsp3VirtualMachine(
 
     private fun writeVariableBytes(index: Int, source: ByteArray, count: Int) {
         val boundedCount = count.coerceIn(0, source.size)
-        if (stringBuffers.containsKey(index)) {
-            writeVariable(
-                index,
-                emptyList(),
-                Hsp3RuntimeValue.StringValue(decodeStringBuffer(source.copyOf(boundedCount)))
-            )
+        stringBuffers[index]?.let { buffer ->
+            writeStringBufferBytes(index, emptyList(), source, boundedCount, buffer.size)
             return
         }
-        stringArrayBufferSizes[index]?.let {
+        stringArrayBufferSizes[index]?.let { initialCapacity ->
             val dimensions = arrayDimensions[index]
                 ?: throw IOException("HSP sdim array has no declared dimensions.")
             val firstElement = List(dimensions.size) { 0 }
-            writeVariable(
-                index,
-                firstElement,
-                Hsp3RuntimeValue.StringValue(decodeStringBuffer(source.copyOf(boundedCount)))
-            )
+            writeStringBufferBytes(index, firstElement, source, boundedCount, initialCapacity)
             return
         }
         val dimensions = arrayDimensions[index]
@@ -1768,6 +1760,35 @@ class Hsp3VirtualMachine(
             writeStringBufferValue(index, resolvedIndices, value, initialCapacity)
         } ?: value
         arrayValues[index to resolvedIndices.toList()] = storedValue
+    }
+
+    /**
+     * Copies binary input without treating embedded NUL bytes as the end of
+     * the stored buffer. OpenHSP's bload writes raw bytes into the selected
+     * flex buffer; the visible HSP string is still terminated at the first NUL.
+     */
+    private fun writeStringBufferBytes(
+        index: Int,
+        indices: List<Int>,
+        source: ByteArray,
+        count: Int,
+        initialCapacity: Int
+    ) {
+        val key = index to indices.toList()
+        val scalar = indices.isEmpty() && stringBuffers.containsKey(index)
+        val existing = if (scalar) stringBuffers[index] else stringArrayBuffers[key]
+        val capacity = existing?.size ?: initialCapacity
+        val target = existing ?: ByteArray(capacity)
+        target.fill(0)
+        source.copyInto(target, endIndex = minOf(count, target.size))
+        val value = Hsp3RuntimeValue.StringValue(decodeStringBuffer(target))
+        if (scalar) {
+            stringBuffers[index] = target
+            variables[index] = value
+        } else {
+            stringArrayBuffers[key] = target
+            arrayValues[key] = value
+        }
     }
 
     /**
