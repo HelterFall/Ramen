@@ -74,6 +74,7 @@ object Hsp3UnavailableAudioPlayer : Hsp3AudioPlayer {
 }
 
 sealed class Hsp3Instruction {
+    internal var sourceCodeOffset: Int = -1
     data class Screen(val id: Int, val width: Int, val height: Int) : Hsp3Instruction()
     data class Buffer(val id: Int, val width: Int, val height: Int) : Hsp3Instruction()
     data class SelectSurface(val id: Int) : Hsp3Instruction()
@@ -150,11 +151,27 @@ sealed class Hsp3Instruction {
         val messageId: Hsp3Expression,
         val gosub: Boolean
     ) : Hsp3Instruction()
+    data class ModuleFieldAssign(
+        val parameterIndex: Int,
+        val operator: Int,
+        val expression: Hsp3Expression
+    ) : Hsp3Instruction()
+    data class ModuleCreate(
+        val destinationVariable: Int,
+        val structTagParameterIndex: Int,
+        val initializers: List<Hsp3Expression?>
+    ) : Hsp3Instruction()
+    data class ModuleDelete(val destinationVariable: Int) : Hsp3Instruction()
+    data class ModuleCall(
+        val functionIndex: Int,
+        val arguments: List<Hsp3Expression?>,
+        val targetInstruction: Int
+    ) : Hsp3Instruction()
     data class Jump(val targetInstruction: Int) : Hsp3Instruction()
     data class JumpIfZero(val variable: Int, val targetInstruction: Int) : Hsp3Instruction()
     data class JumpIfFalse(val condition: Hsp3Expression, val targetInstruction: Int) : Hsp3Instruction()
     data class Gosub(val targetInstruction: Int) : Hsp3Instruction()
-    object Return : Hsp3Instruction()
+    data class Return(val valueExpression: Hsp3Expression? = null) : Hsp3Instruction()
     data class Repeat(
         val count: Int,
         val exitInstruction: Int = -1,
@@ -289,6 +306,17 @@ class Hsp3VirtualMachine(
     private var randomGenerator = java.util.Random()
     private val vmDiagnostics = mutableListOf<String>()
     private val handledExternalCallKeys = mutableSetOf<String>()
+    private data class ModuleFrame(
+        val functionIndex: Int,
+        val returnInstruction: Int,
+        val callDepthAtEntry: Int,
+        val localValues: MutableMap<Int, Hsp3RuntimeValue>,
+        val instance: Hsp3RuntimeValue.ModuleValue?,
+        var returnValue: Hsp3RuntimeValue? = null
+    )
+    private val moduleCallStack = ArrayDeque<ModuleFrame>()
+    private var activeInstructions: List<Hsp3Instruction> = emptyList()
+    private var instructionAddressMap: Map<Int, Int> = emptyMap()
 
     init {
         require(maxCallDepth > 0)
