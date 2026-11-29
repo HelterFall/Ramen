@@ -58,6 +58,18 @@ interface Hsp3Graphics : Closeable {
     fun gmode(mode: Int, alpha: Int = 0)
     fun gmode(mode: Int, copyWidth: Int, copyHeight: Int, alpha: Int) = gmode(mode, alpha)
     fun redraw(enabled: Boolean)
+
+    /** UI hosts may present a native dialog; the returned value follows HSP stat. */
+    fun dialog(message: String, type: Int = 0, title: String = ""): Int = 0
+
+    /** The Canvas-only host has no editable native widget layer; UI hosts can override this. */
+    fun mesbox(value: String, x: Int, y: Int, flags: Int = 1, maxLength: Int = -1) = Unit
+
+    /** Control-object hooks are no-ops until a host provides native HSP controls. */
+    fun clrobj(start: Int = 0, end: Int = -1) = Unit
+    fun objmode(mode: Int, tabMove: Int = 0) = Unit
+    fun syscolor(index: Int) = Unit
+
     fun currentPosition(): Pair<Int, Int> = 0 to 0
     fun surfaceSize(id: Int): Pair<Int, Int> =
         Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT
