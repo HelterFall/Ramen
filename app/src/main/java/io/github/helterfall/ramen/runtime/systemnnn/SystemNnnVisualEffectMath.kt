@@ -712,6 +712,19 @@ internal object SystemNnnVisualEffectMath {
             rect.y.toLong() + rect.height.toLong() <= 0L
 
     /**
+     * A STRETCHBLT layer's configured native rect is only the transform anchor.
+     * Its final scaled placement can overlap the viewport even when this unscaled
+     * rect is fully outside, so raw-rect bounds must not be reported as invisible.
+     */
+    fun isNativeLayerRectDefinitelyOutsideViewport(
+        effectId: Int?,
+        rect: SystemNnnNativeRect,
+        screenWidth: Int,
+        screenHeight: Int
+    ): Boolean = effectId != 65 &&
+        isNativeRectFullyOutsideViewport(rect, screenWidth, screenHeight)
+
+    /**
      * Native CAllEffect::SetEffectScript treats MAE (id=1) as a continuation
      * marker: it returns TRUE without calling SetParam, so the current effect
      * stays active. IDs 4..7 remain unregistered and are rejected.
