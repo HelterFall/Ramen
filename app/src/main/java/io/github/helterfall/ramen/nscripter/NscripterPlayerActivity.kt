@@ -33,17 +33,16 @@ class NscripterPlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            BackHandler(
-                enabled = !loading && !ended &&
-                    (vm?.hasTextGosub() == true || scene.menu.isNotEmpty())
-            ) {
+            // Consume Back while a game is active so the platform/engine
+            // default Japanese system menu can never steal this input.
+            BackHandler(enabled = !loading && !ended) {
                 if (vm?.invokeTextGosub() == true) {
                     timedWait = null
                     timedWaitToken++
                     transitionDuration = 0
                     menuVisible = false
                     advance()
-                } else {
+                } else if (scene.menu.isNotEmpty()) {
                     menuVisible = !menuVisible
                 }
             }
@@ -69,6 +68,7 @@ class NscripterPlayerActivity : ComponentActivity() {
                         }
                     },
                     onButton = { vm?.acceptButton(it); advance() },
+                    onWheel = { vm?.acceptButton(it); advance() },
                     onChoice = { vm?.acceptChoice(it); advance() },
                     onMenu = { action ->
                         vm?.performMenuAction(action)
