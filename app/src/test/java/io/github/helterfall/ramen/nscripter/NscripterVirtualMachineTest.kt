@@ -388,7 +388,7 @@ class NscripterVirtualMachineTest {
         val program = NscripterScriptProgram.parse(
             """
             *start
-            A!sd!s50!w 700^B
+            A!sd!s0!w 0^B
             next-line
             end
             """.trimIndent()
@@ -409,7 +409,13 @@ class NscripterVirtualMachineTest {
             print
             windowback
             windoweffect 10, 200
+            effect 2, 10, 500
+            defaultspeed 50, 20, 0
+            menusetwindow 20, 22, 1, 2, 0, 1, #222222
+            textgosub *yes
             setwindow 16, 16, 20, 4, 26, 26, 0, 0, 0, 0, 0, "#ffffff", 0, 320, 639, 479
+            setwindow3 16, 16, 20, 4, 26, 26, 0, 0, 0, 0, 0, #ffffff, 0, 320, 639, 479
+            setwindow4 16, 16, 500, 4, 26, 26, 0, 0, 0, 0, 0, #ffffff, 0, 320, 639, 479, 0
             clickstr "。!?", 2
             selectcolor "#ffff00", "#ffffff"
             btn 1, "OK", 10, 10, 100, 40
@@ -468,23 +474,28 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
-    fun mapsAllSeventeenSetwindowArgumentsToThe800By600Canvas() {
+    fun mapsAllSeventeenSetwindow4ArgumentsToThe800By600Canvas() {
         val program = NscripterScriptProgram.parse(
             """
             ;mode800
             *start
-            setwindow 24, 340, 24, 4, 26, 28, 1, 2, 18, 1, 1, #181818, 1, 0, 315, 799, 599
+            setwindow4 24, 340, 624, 4, 26, 28, 1, 2, 18, 1, 1, #181818, 0, 315, 799, 599, 0
             positioned text
             end
             """.trimIndent()
         )
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val initial = vm.resume()
+        assertTrue(initial is NscripterVmYield.TimedWait)
+        assertEquals(18, vm.snapshot().textWindow.speed)
+        assertTrue(vm.acceptTap())
         val result = vm.resume()
         assertTrue(result is NscripterVmYield.Dialogue)
         val window = vm.snapshot().textWindow
         assertEquals(24, window.textX)
         assertEquals(340, window.textY)
         assertEquals(24, window.columns)
+        assertEquals(624, window.textAreaWidthPixels)
         assertEquals(4, window.lines)
         assertEquals(26, window.fontSizeX)
         assertEquals(28, window.fontSizeY)
@@ -573,6 +584,268 @@ class NscripterVirtualMachineTest {
         val next = vm.resume()
         assertTrue(next is NscripterVmYield.Dialogue)
         assertEquals("Новая страница", (next as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+
+    @Test
+    fun keepsAlphaZeroSetwindowBackdropTransparentAndUsesActualWindowBounds() {
+        val program = NscripterScriptProgram.parse(
+            """
+            ;mode800
+            *start
+            setwindow 24, 340, 24, 4, 26, 28, 1, 2, 0, 1, 1, #00000000, 0, 315, 799, 599
+            Text@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        val window = vm.snapshot().textWindow
+        assertTrue(window.isWindow)
+        assertEquals("#00000000", window.color)
+        assertEquals(0, window.x)
+        assertEquals(315, window.y)
+        assertEquals(800, window.width)
+        assertEquals(285, window.height)
+    }
+
+    @Test
+    fun supportsSeventeenArgumentSetwindow4PixelWidthAndClearLogFlag() {
+        val program = NscripterScriptProgram.parse(
+            """
+            ;mode800
+            *start
+            setwindow4 10, 20, 300, 4, 12, 16, 3, 4, 0, 1, 1, #000000, 5, 6, 305, 250, 1
+            Text
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        val window = vm.snapshot().textWindow
+        assertEquals(300, window.textAreaWidthPixels)
+        assertEquals(25, window.columns)
+        assertEquals(5, window.x)
+        assertEquals(6, window.y)
+        assertEquals(301, window.width)
+        assertEquals(245, window.height)
+    }
+
+    @Test
+    fun positionsClickIndicatorImmediatelyAfterLastCharacterUsingSetwindowPitch() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            setwindow 10, 20, 10, 4, 12, 16, 3, 4, 0, 0, 1, #000000, 0, 0, 200, 200
+            ABC@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.Dialogue)
+        val scene = (first as NscripterVmYield.Dialogue).scene
+        assertTrue(scene.clickIndicatorVisible)
+        assertEquals(55, scene.clickIndicatorX)
+        assertEquals(20, scene.clickIndicatorY)
+    }
+
+    @Test
+    fun typewriterUsesSetwindowAndDefaultspeedAndFirstTapFinishesCurrentLine() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            defaultspeed 50, 20, 0
+            game
+            *start
+            setwindow 0, 0, 20, 4, 12, 16, 0, 0, 40, 0, 1, #000000, 0, 0, 300, 200
+            A!s5B!sdC@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.TimedWait)
+        assertEquals(40, (first as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("A", first.scene.dialogue)
+
+        vm.completeTimedWait()
+        val second = vm.resume()
+        assertTrue(second is NscripterVmYield.TimedWait)
+        assertEquals(5, (second as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("AB", second.scene.dialogue)
+
+        vm.completeTimedWait()
+        val third = vm.resume()
+        assertTrue(third is NscripterVmYield.TimedWait)
+        assertEquals(20, (third as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("ABC", third.scene.dialogue)
+
+        assertTrue(vm.acceptTap())
+        assertEquals("ABC", vm.snapshot().dialogue)
+        assertFalse(vm.snapshot().isTyping)
+        assertTrue(vm.snapshot().clickIndicatorVisible)
+        assertTrue(vm.acceptTap())
+        assertTrue(vm.resume() is NscripterVmYield.Finished)
+    }
+
+    @Test
+    fun inlineWaitTagIgnoresTapUntilSpecifiedPauseFinishes() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            setwindow 0, 0, 20, 4, 12, 16, 0, 0, 0, 0, 1, #000000, 0, 0, 300, 200
+            A!w 40B@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val pause = vm.resume()
+        assertTrue(pause is NscripterVmYield.TimedWait)
+        assertEquals(40, (pause as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("A", pause.scene.dialogue)
+        assertFalse(vm.acceptTap())
+
+        vm.completeTimedWait()
+        val afterPause = vm.resume()
+        assertTrue(afterPause is NscripterVmYield.Dialogue)
+        assertEquals("AB", (afterPause as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(afterPause.scene.clickIndicatorVisible)
+    }
+
+    @Test
+    fun printUsesConfiguredEffectTypeAndDuration() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            effect 2, 10, 750
+            game
+            *start
+            bg "scene.jpg", 1
+            print 2
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val frame = vm.resume()
+        assertTrue(frame is NscripterVmYield.Frame)
+        assertEquals(10, (frame as NscripterVmYield.Frame).effectType)
+        assertEquals(750, frame.effectDurationMillis)
+        assertEquals("scene.jpg", frame.scene.background)
+    }
+
+    @Test
+    fun textgosubInvokesNativeMenuRoutineAndReturnsToInterruptedScript() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            textgosub *native_menu
+            menusetwindow 18, 22, 1, 3, 0, 1, #222222
+            game
+            *start
+            Hello@
+            textclear
+            after-menu
+            end
+            *native_menu
+            textclear
+            Native menu@
+            return
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val beforeMenu = vm.resume()
+        assertTrue(beforeMenu is NscripterVmYield.Dialogue)
+        assertTrue(vm.hasTextGosub())
+        assertEquals(18, vm.snapshot().menuWindowStyle.fontSizeX)
+        assertEquals("#222222", vm.snapshot().menuWindowStyle.color)
+
+        assertTrue(vm.invokeTextGosub())
+        val menu = vm.resume()
+        assertTrue(menu is NscripterVmYield.Dialogue)
+        assertEquals("Native menu", (menu as NscripterVmYield.Dialogue).scene.dialogue)
+
+        assertTrue(vm.acceptTap())
+        val resumed = vm.resume()
+        assertTrue(resumed is NscripterVmYield.Dialogue)
+        assertEquals("after-menu", (resumed as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+
+    @Test
+    fun supportsFourteenArgumentImageBackdropSetwindow() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            setwindow 12, 24, 20, 4, 26, 26, 0, 2, 0, 1, 1, "window.png", 5, 6
+            Text@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        val window = vm.snapshot().textWindow
+        assertEquals("window.png", window.backgroundImage)
+        assertEquals(5, window.x)
+        assertEquals(6, window.y)
+        assertEquals(640, window.width)
+        assertEquals(480, window.height)
+        assertTrue(window.isWindow)
+    }
+
+    @Test
+    fun tapDuringTypewriterCompletesCharactersButPreservesFollowingInlineWait() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            defaultspeed 50, 20, 0
+            game
+            *start
+            setwindow 0, 0, 20, 4, 12, 16, 0, 0, 50, 0, 0, transparent, 0, 0, 300, 200
+            AB!w 35!s0C@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.TimedWait)
+        assertEquals("A", first.scene.dialogue)
+
+        assertTrue(vm.acceptTap())
+        val mandatoryPause = vm.resume()
+        assertTrue(mandatoryPause is NscripterVmYield.TimedWait)
+        assertEquals(35, (mandatoryPause as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("AB", mandatoryPause.scene.dialogue)
+        assertFalse(vm.acceptTap())
+
+        vm.completeTimedWait()
+        val finish = vm.resume()
+        assertTrue(finish is NscripterVmYield.Dialogue)
+        assertEquals("ABC", (finish as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(finish.scene.clickIndicatorVisible)
+    }
+
+
+    @Test
+    fun supportsNarcissuSeventeenArgumentSetwindowBackdropVisibilityFlag() {
+        val program = NscripterScriptProgram.parse(
+            """
+            ;mode800
+            *start
+            setwindow 24, 340, 24, 4, 26, 28, 1, 2, 0, 1, 1, #999999, 0, 0, 315, 799, 599
+            Text@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        val window = vm.snapshot().textWindow
+        assertFalse(window.isWindow)
+        assertEquals("#999999", window.color)
+        assertEquals(0, window.x)
+        assertEquals(315, window.y)
+        assertEquals(800, window.width)
+        assertEquals(285, window.height)
     }
 
 

@@ -27,7 +27,8 @@ data class NscripterScriptProgram(
             "savefileexist", "savenumber", "saveon", "savetime",
             "mov", "jumpb", "jumpf", "btndef", "erasetextwindow",
             "bgm", "mp3", "mp3loop", "click", "vsp", "textclear", "repaint",
-            "textshow", "texthide", "clickstr", "selectcolor"
+            "textshow", "texthide", "clickstr", "selectcolor", "effect", "defaultspeed",
+            "textgosub", "menusetwindow", "setwindow3", "setwindow4"
         )
 
         /**

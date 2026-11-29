@@ -26,13 +26,26 @@ class NscripterPlayerActivity : ComponentActivity() {
     private var ended by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)
     private var timedWait by mutableStateOf<Int?>(null)
+    private var timedWaitToken by mutableStateOf(0)
+    private var transitionDuration by mutableStateOf(0)
     private var menuVisible by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            BackHandler(enabled = scene.menu.isNotEmpty() && !ended) {
-                menuVisible = !menuVisible
+            BackHandler(
+                enabled = !loading && !ended &&
+                    (vm?.hasTextGosub() == true || scene.menu.isNotEmpty())
+            ) {
+                if (vm?.invokeTextGosub() == true) {
+                    timedWait = null
+                    timedWaitToken++
+                    transitionDuration = 0
+                    menuVisible = false
+                    advance()
+                } else {
+                    menuVisible = !menuVisible
+                }
             }
             androidx.compose.material3.MaterialTheme {
                 NscripterPlayerScreen(
@@ -41,10 +54,20 @@ class NscripterPlayerActivity : ComponentActivity() {
                     screenWidth = screenWidth,
                     screenHeight = screenHeight,
                     timedWaitMillis = timedWait,
+                    timerToken = timedWaitToken,
+                    transitionDurationMillis = transitionDuration,
+                    canInvokeTextGosub = vm?.hasTextGosub() == true,
+                    onInvokeTextGosub = { invokeScriptMenu() },
                     isLoading = loading,
                     isEnded = ended,
                     errorMessage = error,
-                    onTap = { vm?.acceptTap(); advance() },
+                    onTap = {
+                        if (vm?.acceptTap() == true) {
+                            timedWait = null
+                            timedWaitToken++
+                            advance()
+                        }
+                    },
                     onButton = { vm?.acceptButton(it); advance() },
                     onChoice = { vm?.acceptChoice(it); advance() },
                     onMenu = { action ->
@@ -57,6 +80,8 @@ class NscripterPlayerActivity : ComponentActivity() {
                     onTimedWaitComplete = {
                         vm?.completeTimedWait()
                         timedWait = null
+                        timedWaitToken++
+                        transitionDuration = 0
                         advance()
                     }
                 )
@@ -155,28 +180,40 @@ class NscripterPlayerActivity : ComponentActivity() {
         try {
             when (val yield = engine.resume()) {
                 is NscripterVmYield.Frame -> {
+                    transitionDuration = yield.effectDurationMillis
                     scene = yield.scene
                     audioPlayer?.apply(engine.takeAudioActions())
-                    mainHandler.postDelayed({ advance() }, 24L)
+                    if (yield.effectDurationMillis > 0) {
+                        timedWait = yield.effectDurationMillis
+                        timedWaitToken++
+                    } else {
+                        mainHandler.postDelayed({ advance() }, 24L)
+                    }
                 }
                 is NscripterVmYield.Dialogue -> {
+                    transitionDuration = 0
                     scene = yield.scene
                     audioPlayer?.apply(engine.takeAudioActions())
                 }
                 is NscripterVmYield.TimedWait -> {
+                    transitionDuration = 0
                     scene = yield.scene
                     timedWait = yield.milliseconds
+                    timedWaitToken++
                     audioPlayer?.apply(engine.takeAudioActions())
                 }
                 is NscripterVmYield.ButtonWait -> {
+                    transitionDuration = 0
                     scene = yield.scene
                     audioPlayer?.apply(engine.takeAudioActions())
                 }
                 is NscripterVmYield.ChoiceWait -> {
+                    transitionDuration = 0
                     scene = yield.scene
                     audioPlayer?.apply(engine.takeAudioActions())
                 }
                 is NscripterVmYield.Finished -> {
+                    transitionDuration = 0
                     scene = yield.scene
                     ended = true
                     audioPlayer?.apply(engine.takeAudioActions())
@@ -186,6 +223,16 @@ class NscripterPlayerActivity : ComponentActivity() {
         } catch (exception: Exception) {
             error = exception.message ?: "Ошибка выполнения сценария."
             loading = false
+        }
+    }
+
+    private fun invokeScriptMenu() {
+        if (vm?.invokeTextGosub() == true) {
+            timedWait = null
+            timedWaitToken++
+            transitionDuration = 0
+            menuVisible = false
+            advance()
         }
     }
 

@@ -19,15 +19,25 @@ data class NscripterHotspot(
 
 data class NscripterChoice(val label: String, val destination: String) : Serializable
 data class NscripterMenuItem(val label: String, val action: String) : Serializable
+data class NscripterMenuWindowStyle(
+    val fontSizeX: Int = 26, val fontSizeY: Int = 26,
+    val pitchX: Int = 0, val pitchY: Int = 2,
+    val bold: Boolean = true, val shadow: Boolean = true,
+    val color: String = "#999999"
+) : Serializable
+data class NscripterEffectDefinition(
+    val effectType: Int, val durationMillis: Int, val maskFile: String? = null
+) : Serializable
 
 data class NscripterTextWindow(
     val x: Int = 0, val y: Int = 0, val width: Int = 640, val height: Int = 480,
     val textX: Int = 8, val textY: Int = 16, val columns: Int = 23,
     val lines: Int = 16, val fontSizeX: Int = 26, val fontSizeY: Int = 26,
-    val pitchX: Int = 0, val pitchY: Int = 2, val speed: Int = 20,
+    val pitchX: Int = 0, val pitchY: Int = 2, val speed: Int = 0,
     val bold: Boolean = true, val shadow: Boolean = true,
     val isWindow: Boolean = true, val color: String = "#999999",
-    val backgroundImage: String? = null
+    val backgroundImage: String? = null,
+    val textAreaWidthPixels: Int? = null
 ) : Serializable
 
 data class NscripterSceneState(
@@ -44,7 +54,10 @@ data class NscripterSceneState(
     val eraseTextWindowDuringEffect: Boolean = true,
     val selectMouseOverColor: String = "#FFFF00",
     val selectMouseOffColor: String = "#FFFFFF",
-    val clickIndicatorVisible: Boolean = false
+    val clickIndicatorVisible: Boolean = false,
+    val clickIndicatorX: Int = 0, val clickIndicatorY: Int = 0,
+    val isTyping: Boolean = false,
+    val menuWindowStyle: NscripterMenuWindowStyle = NscripterMenuWindowStyle()
 ) : Serializable
 
 data class NscripterSavedGame(
@@ -60,7 +73,11 @@ interface NscripterSaveStore {
 }
 
 sealed class NscripterVmYield {
-    data class Frame(val scene: NscripterSceneState) : NscripterVmYield()
+    data class Frame(
+        val scene: NscripterSceneState,
+        val effectDurationMillis: Int = 0,
+        val effectType: Int = 1
+    ) : NscripterVmYield()
     data class Dialogue(val scene: NscripterSceneState) : NscripterVmYield()
     data class TimedWait(val milliseconds: Int, val scene: NscripterSceneState) : NscripterVmYield()
     data class ButtonWait(val scene: NscripterSceneState, val textButton: Boolean) : NscripterVmYield()
@@ -79,7 +96,10 @@ class NscripterVirtualMachine(
     private data class LoopFrame(
         val variable: String, val endValue: Int, val step: Int, val bodyPc: Int
     )
-    private enum class WaitState { NONE, TAP, TAP_CONTINUE, PAGE, TIMER, BUTTON, TEXT_BUTTON, CHOICE }
+    private enum class WaitState { NONE, TAP, TAP_CONTINUE, PAGE, TIMER, TYPEWRITER, BUTTON, TEXT_BUTTON, CHOICE }
+    private data class TextPrintStep(
+        val text: String? = null, val delayMillis: Int = 0, val skippable: Boolean = true
+    )
 
     private var pc = program.defineInstruction ?: program.startInstruction
     private var waitState = WaitState.NONE
@@ -95,6 +115,17 @@ class NscripterVirtualMachine(
     private var saveCapacity = 9
     private var clickWaitCharacters = ""
     private var clickWaitPageThreshold = 0
+    private var defaultSpeeds = listOf(50, 20, 0)
+    private var selectedDefaultSpeed = 20
+    private val effectDefinitions = HashMap<Int, NscripterEffectDefinition>()
+    private var textGosubDestination: String? = null
+    private var pendingTextSteps: List<TextPrintStep>? = null
+    private var pendingTextIndex = 0
+    private var pendingWaitMillis = 0
+    private var pendingTextFinishWait = WaitState.NONE
+    private var pendingTextShowCursor = false
+    private var pendingCursorDialogue = ""
+    private var currentPrintPauseSkippable = true
     var archiveEnabled: Boolean = true
         private set
     private var scene = NscripterSceneState(
@@ -108,10 +139,16 @@ class NscripterVirtualMachine(
             WaitState.TAP, WaitState.TAP_CONTINUE, WaitState.PAGE ->
                 return NscripterVmYield.Dialogue(scene)
             WaitState.TIMER -> return NscripterVmYield.TimedWait(0, scene)
+            WaitState.TYPEWRITER -> return NscripterVmYield.TimedWait(pendingWaitMillis, scene)
             WaitState.BUTTON, WaitState.TEXT_BUTTON ->
                 return NscripterVmYield.ButtonWait(scene, waitState == WaitState.TEXT_BUTTON)
             WaitState.CHOICE -> return NscripterVmYield.ChoiceWait(scene)
             WaitState.NONE -> Unit
+        }
+
+        pendingTextSteps?.let {
+            val pendingYield = advancePendingText()
+            if (pendingYield != null) return pendingYield
         }
 
         var executed = 0
@@ -120,7 +157,7 @@ class NscripterVirtualMachine(
             val args = splitNscripterArguments(instruction.arguments)
             when (instruction.command) {
                 "text" -> {
-                    val rawText = stripInlineTextControls(interpolate(instruction.arguments)).trimEnd()
+                    val rawText = interpolate(instruction.arguments).trimEnd()
                     val pageWait = rawText.endsWith("\\")
                     val clickWait = rawText.endsWith("@")
                     val suppressNewline = rawText.endsWith("/")
@@ -137,19 +174,30 @@ class NscripterVirtualMachine(
                     val pageByClickCharacter = clickCharacter && clickWaitPageThreshold > 0 &&
                         (scene.dialogue.count { it == '\n' } + displayText.count { it == '\n' }) >=
                         (scene.textWindow.lines - clickWaitPageThreshold).coerceAtLeast(1)
+                    val appendNewline = !suppressNewline &&
+                        (nextIsText || pageWait || clickWait || clickCharacter)
+                    pendingCursorDialogue = scene.dialogue + displayText
+                    pendingTextSteps = createTextPrintSteps(
+                        displayText + if (appendNewline) "\n" else ""
+                    )
+                    pendingTextIndex = 0
+                    pendingTextFinishWait = when {
+                        pageWait || pageByClickCharacter -> WaitState.PAGE
+                        clickWait || clickCharacter -> WaitState.TAP_CONTINUE
+                        !nextIsText && !suppressNewline -> WaitState.TAP_CONTINUE
+                        else -> WaitState.NONE
+                    }
+                    pendingTextShowCursor =
+                        pageWait || clickWait || clickCharacter || !nextIsText && !suppressNewline
+                    currentPrintPauseSkippable = true
                     scene = scene.copy(
-                        dialogue = scene.dialogue + displayText +
-                            if (!suppressNewline && (nextIsText || pageWait || clickWait || clickCharacter)) "\n" else "",
                         speaker = instruction.speaker ?: scene.speaker,
                         choices = emptyList(),
-                        clickIndicatorVisible = pageWait || clickWait || clickCharacter || !nextIsText && !suppressNewline
+                        clickIndicatorVisible = false,
+                        isTyping = pendingTextSteps!!.isNotEmpty()
                     )
-                    when {
-                        pageWait || pageByClickCharacter -> waitState = WaitState.PAGE
-                        clickWait || clickCharacter -> waitState = WaitState.TAP_CONTINUE
-                        !nextIsText && !suppressNewline -> waitState = WaitState.TAP_CONTINUE
-                    }
-                    if (waitState != WaitState.NONE) return NscripterVmYield.Dialogue(scene)
+                    val pendingYield = advancePendingText()
+                    if (pendingYield != null) return pendingYield
                 }
                 "bg" -> {
                     val image = args.firstOrNull()?.let(::resolveString)
@@ -176,8 +224,21 @@ class NscripterVirtualMachine(
                         if (sprite.number == number) sprite.copy(visible = visible) else sprite
                     })
                 }
-                "textclear" -> scene = scene.copy(dialogue = "", speaker = null, clickIndicatorVisible = false)
-                "repaint", "print" -> return NscripterVmYield.Frame(scene)
+                "textclear" -> scene = scene.copy(
+                    dialogue = "", speaker = null, clickIndicatorVisible = false,
+                    isTyping = false, clickIndicatorX = 0, clickIndicatorY = 0
+                )
+                "repaint" -> return NscripterVmYield.Frame(scene)
+                "print" -> {
+                    val effectId = args.firstOrNull()?.let(::value) ?: 1
+                    if (effectId != 0) {
+                        val effect = effectDefinitions[effectId]
+                        val directType = effectId.takeIf { it in 2..18 }
+                        val duration = effect?.durationMillis ?: if (directType != null) 500 else 0
+                        val type = effect?.effectType ?: directType ?: 1
+                        return NscripterVmYield.Frame(scene, duration.coerceIn(0, 10000), type)
+                    }
+                }
                 "windowback" -> scene = scene.copy(windowBack = true)
                 "btndef" -> scene = scene.copy(
                     buttonDefinition = args.firstOrNull()?.let(::resolveString)
@@ -189,34 +250,107 @@ class NscripterVirtualMachine(
                     windowEffect = args.getOrNull(0)?.let(::value) ?: 10,
                     windowEffectMillis = args.getOrNull(1)?.let(::value)?.coerceIn(0, 10000) ?: 0
                 )
-                "setwindow" -> {
-                    requireArgs(instruction, args, 16)
-                    // Standard NScripter uses 16 args; the extended Narcissu form
-                    // inserts isWindow immediately before the four window bounds.
-                    val hasWindowFlag = args.size >= 17
-                    val boundsStart = if (hasWindowFlag) 13 else 12
-                    val windowFlag = if (hasWindowFlag) value(args[12]) != 0 else true
-                    val left = value(args[boundsStart])
-                    val top = value(args[boundsStart + 1])
-                    val right = value(args[boundsStart + 2])
-                    val bottom = value(args[boundsStart + 3])
-                    val colorOrImage = resolveString(args[11])
+                "setwindow", "setwindow3", "setwindow4" -> {
+                    val command = instruction.command
+                    val isSetwindow4 = command == "setwindow4"
+                    val colorOrImage = resolveString(args.getOrNull(11) ?: "")
+                    val imageBackdrop = !colorOrImage.startsWith("#") &&
+                        !colorOrImage.equals("transparent", true) &&
+                        !colorOrImage.equals("none", true)
+                    // Narcissu's PC script also uses a 17-argument setwindow
+                    // extension with an explicit backdrop visibility flag.
+                    // Keep that distinct from official ONScripter setwindow4.
+                    val narcissuExtendedWindow = command == "setwindow" && args.size == 17
+                    val expectedCount = when {
+                        narcissuExtendedWindow -> 17
+                        isSetwindow4 && imageBackdrop -> 15
+                        isSetwindow4 -> 17
+                        imageBackdrop -> 14
+                        else -> 16
+                    }
+                    if (args.size != expectedCount) {
+                        throw IOException(
+                            instruction.command + " expects " + expectedCount +
+                                " arguments for this window form, found " + args.size + "."
+                        )
+                    }
+                    val clearHistory = isSetwindow4 && args.lastOrNull()?.let(::value) == 1
+                    val boundsStart = if (narcissuExtendedWindow) 13 else 12
+                    val hasColorBounds = !imageBackdrop
+                    val hasImageOrigin = imageBackdrop
+                    val left = if (hasColorBounds || hasImageOrigin) value(args[boundsStart]) else 0
+                    val top = if (hasColorBounds || hasImageOrigin) value(args[boundsStart + 1]) else 0
+                    val right = if (hasColorBounds) value(args[boundsStart + 2]) else program.screenWidth - 1
+                    val bottom = if (hasColorBounds) value(args[boundsStart + 3]) else program.screenHeight - 1
+                    val backdropVisible = when {
+                        narcissuExtendedWindow -> value(args[12]) != 0
+                        else -> !colorOrImage.equals("transparent", true) &&
+                            !colorOrImage.equals("none", true) &&
+                            colorOrImage.isNotBlank()
+                    }
+                    val fontWidth = value(args[4]).coerceAtLeast(1)
+                    val textWidthPixels = if (isSetwindow4) value(args[2]).coerceAtLeast(1) else null
+                    val columnCount = if (textWidthPixels != null) {
+                        ((textWidthPixels + fontWidth - 1) / fontWidth).coerceAtLeast(1)
+                    } else value(args[2]).coerceAtLeast(1)
                     scene = scene.copy(
                         textWindow = NscripterTextWindow(
                             x = left, y = top,
                             width = (right - left + 1).coerceAtLeast(1),
                             height = (bottom - top + 1).coerceAtLeast(1),
                             textX = value(args[0]), textY = value(args[1]),
-                            columns = value(args[2]), lines = value(args[3]),
-                            fontSizeX = value(args[4]), fontSizeY = value(args[5]),
+                            columns = columnCount, lines = value(args[3]).coerceAtLeast(1),
+                            fontSizeX = fontWidth, fontSizeY = value(args[5]).coerceAtLeast(1),
                             pitchX = value(args[6]), pitchY = value(args[7]),
-                            speed = value(args[8]), bold = value(args[9]) != 0,
-                            shadow = value(args[10]) != 0, isWindow = windowFlag,
+                            speed = value(args[8]).coerceIn(0, 1000),
+                            bold = value(args[9]) != 0,
+                            shadow = value(args[10]) != 0,
+                            isWindow = backdropVisible,
                             color = colorOrImage,
-                            backgroundImage = colorOrImage.takeIf { !it.startsWith("#") }
+                            backgroundImage = colorOrImage.takeIf { imageBackdrop },
+                            textAreaWidthPixels = textWidthPixels
                         ),
-                        textWindowVisible = true
+                        textWindowVisible = true,
+                        dialogue = if (clearHistory) "" else scene.dialogue,
+                        clickIndicatorVisible = if (clearHistory) false else scene.clickIndicatorVisible,
+                        clickIndicatorX = if (clearHistory) 0 else scene.clickIndicatorX,
+                        clickIndicatorY = if (clearHistory) 0 else scene.clickIndicatorY
                     )
+                }
+                "menusetwindow" -> {
+                    requireArgs(instruction, args, 7)
+                    scene = scene.copy(menuWindowStyle = NscripterMenuWindowStyle(
+                        fontSizeX = value(args[0]), fontSizeY = value(args[1]),
+                        pitchX = value(args[2]), pitchY = value(args[3]),
+                        bold = value(args[4]) != 0, shadow = value(args[5]) != 0,
+                        color = resolveString(args[6])
+                    ))
+                }
+                "defaultspeed" -> {
+                    requireArgs(instruction, args, 3)
+                    defaultSpeeds = args.take(3).map { value(it).coerceIn(0, 1000) }
+                    selectedDefaultSpeed = defaultSpeeds[1]
+                }
+                "effect" -> {
+                    requireArgs(instruction, args, 2)
+                    val id = value(args[0])
+                    val effectType = value(args[1])
+                    val duration = args.getOrNull(2)?.let(::value) ?: 0
+                    val mask = args.getOrNull(3)?.let(::resolveString)
+                    effectDefinitions[id] = NscripterEffectDefinition(
+                        effectType = effectType,
+                        durationMillis = duration.coerceIn(0, 10000),
+                        maskFile = mask
+                    )
+                }
+                "textgosub" -> {
+                    val rawLabel = args.firstOrNull()
+                        ?: throw IOException("textgosub requires a label.")
+                    val label = rawLabel.trim().removePrefix("*").lowercase(Locale.ROOT)
+                    if (label !in program.labels) {
+                        throw IOException("Unknown textgosub label '*" + label + "'.")
+                    }
+                    textGosubDestination = label
                 }
                 "selectcolor" -> {
                     requireArgs(instruction, args, 2)
@@ -320,7 +454,10 @@ class NscripterVirtualMachine(
                     }
                 }
                 "click" -> {
-                    scene = scene.copy(dialogue = "", speaker = null, choices = emptyList(), clickIndicatorVisible = false)
+                    scene = scene.copy(
+                        dialogue = "", speaker = null, choices = emptyList(),
+                        clickIndicatorVisible = false, isTyping = false
+                    )
                     waitState = WaitState.TAP
                     return NscripterVmYield.Dialogue(scene)
                 }
@@ -411,22 +548,56 @@ class NscripterVirtualMachine(
         return NscripterVmYield.Finished(scene)
     }
 
-    fun acceptTap() {
-        when (waitState) {
+    fun acceptTap(): Boolean {
+        if (scene.isTyping) {
+            if (waitState == WaitState.TYPEWRITER && !currentPrintPauseSkippable) return false
+            fastForwardPendingText()
+            return true
+        }
+        return when (waitState) {
             WaitState.TAP, WaitState.PAGE, WaitState.TIMER -> {
                 waitState = WaitState.NONE
-                scene = scene.copy(dialogue = "", clickIndicatorVisible = false)
+                scene = scene.copy(
+                    dialogue = "", clickIndicatorVisible = false,
+                    clickIndicatorX = 0, clickIndicatorY = 0, isTyping = false
+                )
+                true
             }
             WaitState.TAP_CONTINUE -> {
                 waitState = WaitState.NONE
                 scene = scene.copy(clickIndicatorVisible = false)
+                true
             }
-            else -> Unit
+            else -> false
         }
     }
 
     fun completeTimedWait() {
-        if (waitState == WaitState.TIMER) waitState = WaitState.NONE
+        if (waitState == WaitState.TIMER || waitState == WaitState.TYPEWRITER) {
+            waitState = WaitState.NONE
+            pendingWaitMillis = 0
+            currentPrintPauseSkippable = true
+        }
+    }
+
+    fun hasTextGosub(): Boolean = textGosubDestination != null
+
+    fun invokeTextGosub(): Boolean {
+        val destination = textGosubDestination ?: return false
+        if (pendingTextSteps != null) {
+            val steps = pendingTextSteps.orEmpty()
+            while (pendingTextIndex < steps.size) {
+                steps[pendingTextIndex++].text?.let { text ->
+                    scene = scene.copy(dialogue = scene.dialogue + text)
+                }
+            }
+            pendingTextSteps = null
+            scene = scene.copy(isTyping = false, clickIndicatorVisible = false)
+        }
+        waitState = WaitState.NONE
+        callStack.addLast(pc)
+        jump(destination)
+        return true
     }
 
     fun acceptButton(number: Int) {
@@ -800,6 +971,118 @@ class NscripterVirtualMachine(
             }
             cursor++
             return token
+        }
+    }
+
+    private fun advancePendingText(): NscripterVmYield? {
+        val steps = pendingTextSteps ?: return null
+        while (pendingTextIndex < steps.size) {
+            val step = steps[pendingTextIndex++]
+            if (step.text != null) {
+                scene = scene.copy(dialogue = scene.dialogue + step.text, isTyping = true)
+                currentPrintPauseSkippable = true
+            } else {
+                currentPrintPauseSkippable = step.skippable
+            }
+            if (step.delayMillis > 0) {
+                pendingWaitMillis = step.delayMillis
+                waitState = WaitState.TYPEWRITER
+                return NscripterVmYield.TimedWait(step.delayMillis, scene)
+            }
+        }
+        finishPendingText()
+        return if (waitState == WaitState.NONE) null else NscripterVmYield.Dialogue(scene)
+    }
+
+    private fun fastForwardPendingText() {
+        val steps = pendingTextSteps ?: return
+        while (pendingTextIndex < steps.size) {
+            val step = steps[pendingTextIndex++]
+            if (step.text == null && !step.skippable && step.delayMillis > 0) {
+                currentPrintPauseSkippable = false
+                pendingWaitMillis = step.delayMillis
+                waitState = WaitState.TYPEWRITER
+                return
+            }
+            if (step.text != null) scene = scene.copy(dialogue = scene.dialogue + step.text)
+        }
+        finishPendingText()
+    }
+
+    private fun finishPendingText() {
+        pendingTextSteps = null
+        pendingTextIndex = 0
+        pendingWaitMillis = 0
+        val showCursor = pendingTextShowCursor
+        val destinationWait = pendingTextFinishWait
+        pendingTextShowCursor = false
+        pendingTextFinishWait = WaitState.NONE
+        val cursor = if (showCursor) textCursor(pendingCursorDialogue) else 0 to 0
+        scene = scene.copy(
+            isTyping = false,
+            clickIndicatorVisible = showCursor,
+            clickIndicatorX = cursor.first,
+            clickIndicatorY = cursor.second
+        )
+        waitState = destinationWait
+    }
+
+    private fun textCursor(text: String): Pair<Int, Int> {
+        val window = scene.textWindow
+        val columns = window.columns.coerceAtLeast(1)
+        val lines = text.split('\n')
+        var row = 0
+        for (line in lines.dropLast(1)) {
+            val count = line.codePointCount(0, line.length)
+            row += (count + columns - 1).div(columns).coerceAtLeast(1)
+        }
+        val lastLine = lines.lastOrNull().orEmpty()
+        val count = lastLine.codePointCount(0, lastLine.length)
+        val column = count % columns
+        row += count / columns
+        val x = window.textX + column * (window.fontSizeX.coerceAtLeast(1) + window.pitchX)
+        val y = window.textY + row * (window.fontSizeY.coerceAtLeast(1) + window.pitchY)
+        return x.coerceAtLeast(0) to y.coerceAtLeast(0)
+    }
+
+    private fun createTextPrintSteps(text: String): List<TextPrintStep> {
+        val steps = ArrayList<TextPrintStep>()
+        var speed = scene.textWindow.speed.coerceIn(0, 1000)
+        var cursor = 0
+        val controls = Regex("(?i)!sd|!s\\s*\\d+|!w\\s*\\d+")
+        while (cursor < text.length) {
+            val match = controls.find(text, cursor)
+            val end = match?.range?.first ?: text.length
+            appendPrintCharacters(text.substring(cursor, end), speed, steps)
+            if (match == null) break
+            val token = match.value.replace(Regex("\\s+"), "").lowercase(Locale.ROOT)
+            when {
+                token == "!sd" -> speed = selectedDefaultSpeed
+                token.startsWith("!s") ->
+                    speed = token.drop(2).toIntOrNull()?.coerceIn(0, 1000) ?: speed
+                token.startsWith("!w") -> {
+                    val pause = token.drop(2).toIntOrNull()?.coerceIn(0, 10000) ?: 0
+                    if (pause > 0) {
+                        steps += TextPrintStep(text = null, delayMillis = pause, skippable = false)
+                    }
+                }
+            }
+            cursor = match.range.last + 1
+        }
+        return steps
+    }
+
+    private fun appendPrintCharacters(
+        text: String, speed: Int, output: MutableList<TextPrintStep>
+    ) {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (codePoint != '^'.code) {
+                val character = String(Character.toChars(codePoint))
+                output += TextPrintStep(character, speed.coerceIn(0, 1000))
+            }
+            index += Character.charCount(codePoint)
         }
     }
 

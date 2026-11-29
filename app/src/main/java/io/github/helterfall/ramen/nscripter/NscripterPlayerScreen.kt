@@ -1,6 +1,10 @@
 package io.github.helterfall.ramen.nscripter
 
 import android.graphics.Bitmap
+import android.view.MotionEvent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
+import androidx.compose.ui.input.pointer.consume
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -39,6 +50,10 @@ fun NscripterPlayerScreen(
     screenWidth: Int,
     screenHeight: Int,
     timedWaitMillis: Int?,
+    timerToken: Int,
+    transitionDurationMillis: Int,
+    canInvokeTextGosub: Boolean,
+    onInvokeTextGosub: () -> Unit,
     isLoading: Boolean,
     isEnded: Boolean,
     errorMessage: String?,
@@ -51,7 +66,7 @@ fun NscripterPlayerScreen(
     onTimedWaitComplete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LaunchedEffect(timedWaitMillis) {
+    LaunchedEffect(timedWaitMillis, timerToken) {
         val wait = timedWaitMillis
         if (wait != null) {
             delay(wait.toLong().coerceAtLeast(0L))
@@ -72,18 +87,57 @@ fun NscripterPlayerScreen(
                     screenWidth.coerceAtLeast(1).toFloat() / screenHeight.coerceAtLeast(1),
                     matchHeightConstraintsFirst = true
                 )
-                .background(Color(scene.backgroundColor?.let(::parseSceneColor) ?: 0xFF000000.toInt()))
+                .background(Color.Black)
+                .pointerInput(canInvokeTextGosub, onInvokeTextGosub) {
+                    if (canInvokeTextGosub) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var invoked = false
+                            do {
+                                val event = awaitPointerEvent()
+                                if (!invoked && event.changes.count { it.pressed } >= 2) {
+                                    invoked = true
+                                    event.changes.forEach { it.consume() }
+                                    onInvokeTextGosub()
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
+                }
+                .pointerInteropFilter { event ->
+                    val secondaryButton =
+                        event.buttonState and MotionEvent.BUTTON_SECONDARY != 0
+                    val rightClick = event.action == MotionEvent.ACTION_BUTTON_PRESS &&
+                        event.actionButton == MotionEvent.BUTTON_SECONDARY && secondaryButton
+                    if (canInvokeTextGosub && rightClick) {
+                        onInvokeTextGosub()
+                        true
+                    } else {
+                        false
+                    }
+                }
                 .clickable(
                     interactionSource = screenInteractionSource,
                     indication = null,
                     enabled = scene.buttons.isEmpty() && scene.choices.isEmpty() &&
-                        timedWaitMillis == null && !isEnded,
+                        (scene.isTyping || timedWaitMillis == null) && !isEnded,
                     onClick = onTap
                 )
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-            val background = remember(scene.background, resources) {
-                scene.background?.let { resources?.loadBitmap(it) }
+            Crossfade(
+                targetState = scene,
+                animationSpec = if (transitionDurationMillis > 0) {
+                    tween(durationMillis = transitionDurationMillis.coerceAtMost(10000))
+                } else snap(),
+                label = "nscripter-scene-crossfade"
+            ) { displayScene ->
+            BoxWithConstraints(
+                Modifier.fillMaxSize().background(
+                    Color(displayScene.backgroundColor?.let(::parseSceneColor) ?: 0xFF000000.toInt())
+                )
+            ) {
+            val background = remember(displayScene.background, resources) {
+                displayScene.background?.let { resources?.loadBitmap(it) }
             }
             if (background != null) {
                 DisposableEffect(background) { onDispose { background.recycleIfNeeded() } }
@@ -95,7 +149,7 @@ fun NscripterPlayerScreen(
                 )
             }
 
-            scene.sprites.filter { it.visible }.forEach { sprite ->
+            displayScene.sprites.filter { it.visible }.forEach { sprite ->
                 val bitmap = remember(sprite, resources) {
                     resources?.loadBitmap(
                         sprite.image,
@@ -123,9 +177,9 @@ fun NscripterPlayerScreen(
                 }
             }
 
-            scene.buttons.forEach { button ->
+            displayScene.buttons.forEach { button ->
                 val sprite = button.spriteNumber?.let { number ->
-                    scene.sprites.firstOrNull { it.number == number }
+                    displayScene.sprites.firstOrNull { it.number == number }
                 }
                 val bitmap = sprite?.let {
                     remember(it, resources) {
@@ -155,17 +209,18 @@ fun NscripterPlayerScreen(
                     }
                 }
             }
-        }
 
-        if (scene.textWindowVisible && (scene.dialogue.isNotEmpty() || scene.choices.isNotEmpty())) {
-            val window = scene.textWindow
+        if (displayScene.textWindowVisible && (displayScene.dialogue.isNotEmpty() || displayScene.choices.isNotEmpty())) {
+            val window = displayScene.textWindow
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val canvasWidth = screenWidth.coerceAtLeast(1)
                 val canvasHeight = screenHeight.coerceAtLeast(1)
-                val textWidthPixels = (
+                val calculatedTextWidth = (
                     window.columns.coerceAtLeast(1) * window.fontSizeX.coerceAtLeast(1) +
                         (window.columns - 1).coerceAtLeast(0) * window.pitchX
-                    ).coerceAtMost((canvasWidth - window.textX).coerceAtLeast(1))
+                    )
+                val textWidthPixels = (window.textAreaWidthPixels ?: calculatedTextWidth)
+                    .coerceAtMost((canvasWidth - window.textX).coerceAtLeast(1))
                 val textHeightPixels = (
                     window.lines.coerceAtLeast(1) *
                         (window.fontSizeY.coerceAtLeast(1) + window.pitchY.coerceAtLeast(0))
@@ -182,9 +237,12 @@ fun NscripterPlayerScreen(
                         )).toSp()
                 }
                 val letterSpacing = with(androidx.compose.ui.platform.LocalDensity.current) {
-                    (maxWidth * (window.pitchX.toFloat() / canvasWidth)).toSp()
+                    val nominalGlyphWidth = window.fontSizeY.coerceAtLeast(1) * 0.6f
+                    val spacing = window.fontSizeX.coerceAtLeast(1) - nominalGlyphWidth + window.pitchX
+                    (maxWidth * (spacing / canvasWidth)).toSp()
                 }
                 val textStyle = androidx.compose.ui.text.TextStyle(
+                    fontFamily = FontFamily.Monospace,
                     fontSize = fontSize,
                     lineHeight = lineHeight,
                     letterSpacing = letterSpacing,
@@ -197,18 +255,41 @@ fun NscripterPlayerScreen(
                 )
 
                 if (window.isWindow) {
-                    Box(
-                        Modifier
-                            .offset(
-                                x = maxWidth * (window.x.toFloat() / canvasWidth),
-                                y = maxHeight * (window.y.toFloat() / canvasHeight)
-                            )
-                            .size(
-                                width = maxWidth * (window.width.coerceAtLeast(1).toFloat() / canvasWidth),
-                                height = maxHeight * (window.height.coerceAtLeast(1).toFloat() / canvasHeight)
-                            )
-                            .background(parseWindowColor(window.color))
-                    )
+                    val windowImage = remember(window.backgroundImage, resources) {
+                        window.backgroundImage?.let { resources?.loadBitmap(it) }
+                    }
+                    if (windowImage != null) {
+                        DisposableEffect(windowImage) {
+                            onDispose { windowImage.recycleIfNeeded() }
+                        }
+                        Image(
+                            bitmap = windowImage.asImageBitmap(),
+                            contentDescription = "NScripter text window backdrop",
+                            modifier = Modifier
+                                .offset(
+                                    x = maxWidth * (window.x.toFloat() / canvasWidth),
+                                    y = maxHeight * (window.y.toFloat() / canvasHeight)
+                                )
+                                .size(
+                                    width = maxWidth * (window.width.coerceAtLeast(1).toFloat() / canvasWidth),
+                                    height = maxHeight * (window.height.coerceAtLeast(1).toFloat() / canvasHeight)
+                                ),
+                            contentScale = ContentScale.FillBounds
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .offset(
+                                    x = maxWidth * (window.x.toFloat() / canvasWidth),
+                                    y = maxHeight * (window.y.toFloat() / canvasHeight)
+                                )
+                                .size(
+                                    width = maxWidth * (window.width.coerceAtLeast(1).toFloat() / canvasWidth),
+                                    height = maxHeight * (window.height.coerceAtLeast(1).toFloat() / canvasHeight)
+                                )
+                                .background(parseWindowColor(window.color))
+                        )
+                    }
                 }
 
                 Column(
@@ -222,25 +303,25 @@ fun NscripterPlayerScreen(
                         maxHeight * (window.pitchY.coerceAtLeast(0).toFloat() / canvasHeight)
                     )
                 ) {
-                    scene.speaker?.takeIf { it.isNotBlank() }?.let {
+                    displayScene.speaker?.takeIf { it.isNotBlank() }?.let {
                         Text(it, color = Color.White, style = textStyle)
                     }
-                    if (scene.dialogue.isNotEmpty()) {
+                    if (displayScene.dialogue.isNotEmpty()) {
                         Text(
-                            scene.dialogue,
+                            displayScene.dialogue,
                             color = Color.White,
                             style = textStyle,
                             maxLines = window.lines.coerceAtLeast(1),
                             overflow = androidx.compose.ui.text.style.TextOverflow.Clip
                         )
                     }
-                    scene.choices.forEachIndexed { index, choice ->
+                    displayScene.choices.forEachIndexed { index, choice ->
                         val interaction = remember(index) { MutableInteractionSource() }
                         val pressed = interaction.collectIsPressedAsState().value
                         Text(
                             choice.label,
                             color = parseTextColor(
-                                if (pressed) scene.selectMouseOverColor else scene.selectMouseOffColor
+                                if (pressed) displayScene.selectMouseOverColor else displayScene.selectMouseOffColor
                             ),
                             style = textStyle,
                             modifier = Modifier.clickable(
@@ -252,35 +333,36 @@ fun NscripterPlayerScreen(
                     }
                 }
 
-                if (scene.clickIndicatorVisible) {
+                if (displayScene.clickIndicatorVisible) {
                     Text(
                         "▼",
                         color = Color.White,
                         style = textStyle,
                         modifier = Modifier.offset(
-                            x = maxWidth * (
-                                (window.textX + textWidthPixels - window.fontSizeX).coerceAtLeast(0).toFloat() /
-                                    canvasWidth
-                                ),
-                            y = maxHeight * (
-                                (window.textY + textHeightPixels - window.fontSizeY).coerceAtLeast(0).toFloat() /
-                                    canvasHeight
-                                )
+                            x = maxWidth * (displayScene.clickIndicatorX.coerceAtLeast(0).toFloat() / canvasWidth),
+                            y = maxHeight * (displayScene.clickIndicatorY.coerceAtLeast(0).toFloat() / canvasHeight)
                         )
                     )
                 }
             }
         }
 
-        if (scene.menu.isNotEmpty() && menuVisible) {
+        if (displayScene.menu.isNotEmpty() && menuVisible) {
+            val menuStyle = displayScene.menuWindowStyle
             Column(
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .background(parseWindowColor(menuStyle.color))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(menuStyle.pitchY.coerceAtLeast(0).dp)
             ) {
-                scene.menu.forEach { item ->
+                displayScene.menu.forEach { item ->
                     Text(
                         item.label,
                         color = Color.White,
+                        fontSize = menuStyle.fontSizeY.coerceAtLeast(1).sp,
+                        fontWeight = if (menuStyle.bold) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier.clickable { onMenu(item.action) }.padding(8.dp)
                     )
                 }
@@ -288,6 +370,8 @@ fun NscripterPlayerScreen(
         }
 
 
+        }
+            }
         }
     }
 }
