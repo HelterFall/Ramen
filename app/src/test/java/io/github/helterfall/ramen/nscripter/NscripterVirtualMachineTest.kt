@@ -402,6 +402,21 @@ class NscripterVirtualMachineTest {
     @Test
     fun parserRecognizesEveryRequestedRuntimeCommand() {
         val source = """
+            *define
+            spi "jpgplgin.dll|jpg"
+            versionstr "NarcissuRus 1.0"
+            cdfadeout 500
+            defmp3vol 65
+            defsevol 70
+            defvoicevol 80
+            globalon
+            kidokuskip
+            killmenu 0
+            mode_ext
+            mode_wave_demo
+            usewheel
+            game
+            *start
             bg "bg.jpg", 1
             lsp 1, "sprite.png", 0, 0, :c
             lsph 2, "hidden.png", 2, 2, :a
@@ -774,12 +789,12 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val beforeMenu = vm.resume()
         assertTrue(beforeMenu is NscripterVmYield.Dialogue)
-        assertEquals("Hello\\n", (beforeMenu as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Hello\n", (beforeMenu as NscripterVmYield.Dialogue).scene.dialogue)
 
         assertTrue(vm.acceptTap())
         val menu = vm.resume()
         assertTrue(menu is NscripterVmYield.Dialogue)
-        assertEquals("Native menu\\n", (menu as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Native menu\n", (menu as NscripterVmYield.Dialogue).scene.dialogue)
 
         // A click inside textgosub handles its own wait instead of recursing.
         assertTrue(vm.acceptTap())
@@ -884,7 +899,7 @@ class NscripterVirtualMachineTest {
         val program = NscripterScriptProgram.parse(
             """
             *start
-            setwindow 8, 16, 20, 4, 26, 26, 0, 2, 20, 1, 1, #999999, 0, 0, 799, 599
+            setwindow 8, 16, 20, 4, 26, 26, 0, 2, 0, 1, 1, #999999, 0, 0, 799, 599
             Text@
             end
             """.trimIndent()
