@@ -808,8 +808,8 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         "dstRect" to traceRect(destination)
                     )
                 }
-                if (SystemNnnVisualEffectMath.isNativeRectFullyOutsideViewport(
-                        destination, logicalWidth, logicalHeight
+                if (SystemNnnVisualEffectMath.isNativeLayerRectDefinitelyOutsideViewport(
+                        sprite.nativeEffectId, destination, logicalWidth, logicalHeight
                     )
                 ) {
                     anomalies += mapOf(
