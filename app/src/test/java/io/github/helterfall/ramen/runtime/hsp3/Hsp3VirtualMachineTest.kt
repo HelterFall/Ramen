@@ -3,6 +3,7 @@ package io.github.helterfall.ramen.runtime.hsp3
 import io.github.helterfall.ramen.parser.Hsp3ExternalFunctionInfo
 import io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest
 import io.github.helterfall.ramen.parser.Hsp3LibraryInfo
+import io.github.helterfall.ramen.parser.Hsp3StringEncoding
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
