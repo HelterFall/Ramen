@@ -504,7 +504,7 @@ class NscripterVirtualMachineTest {
         assertEquals(18, window.speed)
         assertTrue(window.bold)
         assertTrue(window.shadow)
-        assertTrue(window.isWindow)
+        assertFalse(window.isWindow)
         assertEquals(0, window.x)
         assertEquals(315, window.y)
         assertEquals(800, window.width)
@@ -601,7 +601,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         assertTrue(vm.resume() is NscripterVmYield.Dialogue)
         val window = vm.snapshot().textWindow
-        assertTrue(window.isWindow)
+        assertFalse(window.isWindow)
         assertEquals("#00000000", window.color)
         assertEquals(0, window.x)
         assertEquals(315, window.y)
@@ -771,6 +771,21 @@ class NscripterVirtualMachineTest {
         assertEquals("after-menu", (resumed as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
+
+    @Test
+    fun hexColorSetwindowDoesNotCreateBackdropSurface() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            setwindow 8, 16, 20, 4, 26, 26, 0, 2, 20, 1, 1, #999999, 0, 0, 799, 599
+            Text@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        assertFalse(vm.snapshot().textWindow.isWindow)
+    }
 
     @Test
     fun supportsFourteenArgumentImageBackdropSetwindow() {
