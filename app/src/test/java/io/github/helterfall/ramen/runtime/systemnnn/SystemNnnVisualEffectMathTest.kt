@@ -1113,6 +1113,23 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun stretchBltBoundsDiagnosticsUseTheTransformedFootprintNotItsAnchorRect() {
+        val traceRect = SystemNnnNativeRect(x = 963, y = 274, width = 900, height = 600)
+
+        assertTrue(SystemNnnVisualEffectMath.isNativeRectFullyOutsideViewport(traceRect, 800, 600))
+        assertFalse(
+            SystemNnnVisualEffectMath.isNativeLayerRectDefinitelyOutsideViewport(
+                65, traceRect, 800, 600
+            )
+        )
+        assertTrue(
+            SystemNnnVisualEffectMath.isNativeLayerRectDefinitelyOutsideViewport(
+                0, traceRect, 800, 600
+            )
+        )
+    }
+
+    @Test
     fun nativeLayerSupportIsParameterGatedAndNoOpIsNotWarned() {
         assertTrue(SystemNnnVisualEffectMath.hasNativeLayerEffectPath(0, emptyList()))
         assertTrue(SystemNnnVisualEffectMath.hasNativeLayerEffectPath(17, listOf(20, 2, 3, 20, 30, 40)))
