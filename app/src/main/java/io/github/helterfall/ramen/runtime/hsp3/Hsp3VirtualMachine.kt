@@ -145,6 +145,11 @@ sealed class Hsp3Instruction {
         val targets: List<Int>,
         val gosub: Boolean
     ) : Hsp3Instruction()
+    data class OnCmdRegister(
+        val targetCodeOffset: Int,
+        val messageId: Hsp3Expression,
+        val gosub: Boolean
+    ) : Hsp3Instruction()
     data class Jump(val targetInstruction: Int) : Hsp3Instruction()
     data class JumpIfZero(val variable: Int, val targetInstruction: Int) : Hsp3Instruction()
     data class JumpIfFalse(val condition: Hsp3Expression, val targetInstruction: Int) : Hsp3Instruction()
@@ -261,6 +266,7 @@ class Hsp3VirtualMachine(
     private var selectedNoteReference: Hsp3VariableReference? = null
     private var previousNoteReference: Hsp3VariableReference? = null
     private val commandEventTargets = linkedMapOf<Int, Int>()
+    private val commandEventGosubModes = linkedMapOf<Int, Boolean>()
     private val arrayDimensions = linkedMapOf<Int, List<Int>>()
     private val arrayValues = linkedMapOf<Pair<Int, List<Int>>, Hsp3RuntimeValue>()
     private val stringBuffers = linkedMapOf<Int, ByteArray>()
@@ -577,6 +583,12 @@ class Hsp3VirtualMachine(
                         } else {
                             programCounter = checkedTarget(target, instructions.size)
                         }
+                    }
+                    is Hsp3Instruction.OnCmdRegister -> {
+                        val messageId = evaluate(instruction.messageId).asInt()
+                        commandEventTargets[messageId] = instruction.targetCodeOffset
+                        commandEventGosubModes[messageId] = instruction.gosub
+                        programCounter += 1
                     }
                     is Hsp3Instruction.Jump -> {
                         programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
@@ -1219,17 +1231,34 @@ class Hsp3VirtualMachine(
         val buffer = stringBuffers[reference.index]
         if (buffer != null && indices.isEmpty()) {
             val encoded = text.toByteArray(Hsp3StringEncoding.WINDOWS_31J)
-            if (encoded.size + 1 > buffer.size) {
-                throw IOException("HSP note text exceeds its selected sdim buffer capacity.")
+            val requiredCapacity = encoded.size + 1
+            if (requiredCapacity > MAX_STRING_BUFFER_BYTES) {
+                throw IOException("HSP note text exceeds the configured string-buffer limit.")
             }
-            buffer.fill(0)
-            encoded.copyInto(buffer)
+            var targetBuffer = buffer
+            if (requiredCapacity > targetBuffer.size) {
+                var expandedCapacity = targetBuffer.size.coerceAtLeast(1)
+                while (expandedCapacity < requiredCapacity) {
+                    expandedCapacity = (expandedCapacity.toLong() * 2L)
+                        .coerceAtMost(MAX_STRING_BUFFER_BYTES.toLong()).toInt()
+                    if (expandedCapacity < requiredCapacity && expandedCapacity == MAX_STRING_BUFFER_BYTES) {
+                        throw IOException("HSP note text exceeds the configured string-buffer limit.")
+                    }
+                }
+                targetBuffer = targetBuffer.copyOf(expandedCapacity)
+                stringBuffers[reference.index] = targetBuffer
+            }
+            targetBuffer.fill(0)
+            encoded.copyInto(targetBuffer)
         }
         writeVariable(reference.index, indices, value)
     }
 
     /** Returns the bytecode target registered by oncmd, if any. */
     fun commandEventTarget(commandId: Int): Int? = commandEventTargets[commandId]
+
+    /** True when the registered oncmd handler uses gosub rather than goto. */
+    fun commandEventUsesGosub(commandId: Int): Boolean? = commandEventGosubModes[commandId]
 
     private fun linearIndexToIndices(linearIndex: Int, dimensions: List<Int>): List<Int> {
         var remaining = linearIndex
