@@ -107,24 +107,21 @@ class SystemNnnVisualEffectMathTest {
     @Test
     fun film18Ev0601aPixelSurvivesAllSevenLayersAndTranslucentTaoppt01() {
         val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
-            screenWidth = 800f,
-            screenHeight = 600f,
-            destinationX = -85,
-            destinationY = 0,
+            baseRect = SystemNnnNativeRect(-85, 0, 900, 600),
             bitmapWidth = 900,
             bitmapHeight = 600,
             scaleX = 1.01f,
             scaleY = 1.01f,
             pivot = SystemNnnVisualOffset(0f, 0f)
         ))
-        assertEquals(-139f, placement.left, 0.001f)
+        assertEquals(-89f, placement.left, 0.001f)
         assertEquals(-3f, placement.top, 0.001f)
         assertEquals(909f, placement.width, 0.001f)
         assertEquals(606f, placement.height, 0.001f)
 
-        // Source pixel (225,150) maps near logical (88,149), not at screen center.
+        // The same viewport point now maps from the absolute dstRectFrom anchor.
         assertEquals(
-            225 to 150,
+            175 to 150,
             SystemNnnVisualEffectMath.stretchBltSourcePixelAtViewportPoint(
                 placement, 900, 600, viewportX = 88, viewportY = 149
             )
