@@ -711,7 +711,7 @@ class Hsp3BytecodeDecoderTest {
                     Triple(-5, 0, -1),
                     Triple(4, 0, 0)
                 ),
-                functionInfoRecords = listOf(Triple(-3, 1, 0))
+                functionInfoRecords = listOf(Triple(-3, 0, 0))
             )
         ) { program ->
             val instructions = Hsp3BytecodeDecoder().decode(program)
@@ -1044,7 +1044,7 @@ class Hsp3BytecodeDecoderTest {
             putUInt16(bytes, offset, info.first)
             putUInt16(bytes, offset + 2, 0)
             putUInt32(bytes, offset + 4, info.second.toLong())
-            putUInt32(bytes, offset + 8, 0)
+            putUInt32(bytes, offset + 8, if (info.first == -3) 2 else 1)
             putUInt32(bytes, offset + 12, 0)
             putUInt32(bytes, offset + 16, 0)
             putUInt32(bytes, offset + 20, info.third.toLong())
