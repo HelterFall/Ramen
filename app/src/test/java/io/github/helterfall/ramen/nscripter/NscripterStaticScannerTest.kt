@@ -141,8 +141,8 @@ class NscripterStaticScannerTest {
             assertTrue(json.contains("\"spi\": 1"))
             assertTrue(json.contains("\"versionstr\": 1"))
             assertTrue(json.contains("\"effect\": 5"))
-            assertTrue(json.contains("\"directive\": \"spi\""))
-            assertTrue(json.contains("\"directive\": \"versionstr\""))
+            assertFalse(json.contains("\"directive\": \"spi\""))
+            assertFalse(json.contains("\"directive\": \"versionstr\""))
         } finally {
             root.deleteRecursively()
         }
