@@ -242,6 +242,62 @@ class Hsp3BytecodeDecoderTest {
         }
     }
 
+    @Test
+    fun decodesIntcmdNoteaddAndTypeModcmdAsNativeCommands() {
+        withProgram(
+            createAx(
+                listOf(
+                    0x2008, Hsp3BytecodeDecoder.INTCMD_NOTEADD,
+                    0x200C, 0, // TYPE_MODCMD + EXFLG_1
+                    0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+                )
+            )
+        ) { program ->
+            val decoded = Hsp3BytecodeDecoder().decode(program)
+            val noteAdd = decoded[0] as Hsp3Instruction.NativeCommand
+            val moduleCall = decoded[1] as Hsp3Instruction.NativeCommand
+            assertEquals(Hsp3BytecodeDecoder.TYPE_INTCMD, noteAdd.commandType)
+            assertEquals(Hsp3BytecodeDecoder.INTCMD_NOTEADD, noteAdd.commandId)
+            assertEquals(Hsp3BytecodeDecoder.TYPE_MODCMD, moduleCall.commandType)
+            assertEquals(0, moduleCall.commandId)
+        }
+    }
+
+    @Test
+    fun decodesOnGotoAndOnGosubLabelListsFromOt() {
+        val gotoProgram = createAx(
+            listOf(
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_ON,
+                0x0004, 1,
+                Hsp3BytecodeDecoder.TYPE_PROGCMD, Hsp3BytecodeDecoder.PROGCMD_GOTO,
+                0x4007, 0,
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+            ),
+            objectTempWordOffsets = listOf(4)
+        )
+        withProgram(gotoProgram) { program ->
+            val branch = Hsp3BytecodeDecoder().decode(program).first() as Hsp3Instruction.OnBranch
+            assertEquals(false, branch.gosub)
+            assertEquals(listOf(1), branch.targets)
+        }
+
+        val gosubProgram = createAx(
+            listOf(
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_ON,
+                0x0004, 0,
+                Hsp3BytecodeDecoder.TYPE_PROGCMD, Hsp3BytecodeDecoder.PROGCMD_GOSUB,
+                0x4007, 0,
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+            ),
+            objectTempWordOffsets = listOf(4)
+        )
+        withProgram(gosubProgram) { program ->
+            val branch = Hsp3BytecodeDecoder().decode(program).first() as Hsp3Instruction.OnBranch
+            assertEquals(true, branch.gosub)
+            assertEquals(listOf(1), branch.targets)
+        }
+    }
+
     private fun withProgram(bytes: ByteArray, block: (io.github.helterfall.ramen.parser.Hsp3Program) -> Unit) {
         val directory = Files.createTempDirectory("ramen-hsp3-decoder").toFile()
         try {
@@ -788,7 +844,7 @@ class Hsp3BytecodeDecoderTest {
 
     private fun createGetKeyProgram(): ByteArray {
         val code = listOf(
-            0x2008, 0x23,  // TYPE_INTCMD + EXFLG_1; getkey
+            0x2009, Hsp3CommandIds.GETKEY, // TYPE_EXTCMD + EXFLG_1; getkey
             0x0001, 7,     // destination variable
             0x4004, 13,    // key code argument, starts a new parameter
             0x200F, 0x10   // TYPE_PROGCMD + EXFLG_1; END
