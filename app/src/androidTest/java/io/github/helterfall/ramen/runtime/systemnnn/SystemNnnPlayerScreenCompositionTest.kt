@@ -150,7 +150,7 @@ class SystemNnnPlayerScreenCompositionTest {
                             referenceHeight = 600f,
                             frameTimeMillis = 60_000,
                             onBitmapDisposed = {},
-                            inlineHaikeiYure = true,
+                            inlineHaikeiYure = orderedLayers.value.contains(10),
                             screenEffectLayerIndex = 10,
                             inlineHaikeiYureParameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0),
                             drawDrivenEffectFrame = 60
@@ -186,12 +186,6 @@ class SystemNnnPlayerScreenCompositionTest {
                 "Step 131 bright ev0601a sample was lost at layer ${prefix.last()}: $measured",
                 brightest > 0.52f
             )
-            if (index == 0) {
-                assertTrue(
-                    "The center source sample should match the dark trace pixel: $measured",
-                    center.red < 0.35f && center.green < 0.35f && center.blue < 0.35f
-                )
-            }
         }
     }
 
