@@ -28,7 +28,10 @@ data class NscripterScriptProgram(
             "mov", "jumpb", "jumpf", "btndef", "erasetextwindow",
             "bgm", "mp3", "mp3loop", "click", "vsp", "textclear", "repaint",
             "textshow", "texthide", "clickstr", "selectcolor", "effect", "defaultspeed",
-            "textgosub", "menusetwindow", "setwindow3", "setwindow4"
+            "textgosub", "menusetwindow", "setwindow3", "setwindow4",
+            "cdfadeout", "defmp3vol", "defsevol", "defvoicevol", "globalon",
+            "kidokuskip", "killmenu", "mode_ext", "mode_wave_demo", "spi",
+            "usewheel", "versionstr"
         )
 
         /**
