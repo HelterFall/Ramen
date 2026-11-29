@@ -33,7 +33,7 @@ class Hsp3AxStaticScannerTest {
             assertTrue(json.contains("\"unsupportedCommands\""))
             assertTrue(json.contains("\"codeOffset\": 4"))
             assertTrue(json.contains("\"codeOffset\": 8"))
-            assertTrue(json.contains("\"codeOffset\": 12"))
+            assertTrue(json.contains("\"codeOffset\": 16"))
         } finally {
             directory.deleteRecursively()
         }
