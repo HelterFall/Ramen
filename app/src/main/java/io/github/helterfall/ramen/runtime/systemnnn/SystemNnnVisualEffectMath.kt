@@ -207,18 +207,21 @@ internal object SystemNnnVisualEffectMath {
 
 
     /**
-     * Native FLASH (17) is a periodic whole-screen pulse. Its CountMax only
-     * ends the effect clock; it does not turn the last pulse into persistent FILL.
-     * A lasting fill is a separate native FILL (54) layer command.
+     * Target-specific FLASH (17) is a periodic whole-screen pulse. The terminal
+     * CountMax frame is not painted, so a pulse that happens to align with the
+     * duration cannot be frozen on screen as an accidental persistent fill.
+     * A lasting fill is represented by a separate FILL (54) layer command.
      */
     fun flashState(frame: Int, parameters: List<Int>): SystemNnnFlashState {
+        val duration = (parameters.firstOrNull() ?: 20).coerceIn(0, 9_999)
         val onTime = parameters.getOrNull(1) ?: 1
         val offTime = parameters.getOrNull(2) ?: onTime
         val period = (onTime.toLong() + offTime.toLong()).coerceAtLeast(1L)
         val red = parameters.getOrNull(3) ?: 255
         val green = parameters.getOrNull(4) ?: red
         val blue = parameters.getOrNull(5) ?: green
-        val activePulse = Math.floorMod(frame.toLong(), period) < onTime.toLong()
+        val activePulse = frame in 0 until duration &&
+            Math.floorMod(frame.toLong(), period) < onTime.toLong()
         return SystemNnnFlashState(
             color = SystemNnnVisualColor(
                 red.coerceIn(0, 255),
