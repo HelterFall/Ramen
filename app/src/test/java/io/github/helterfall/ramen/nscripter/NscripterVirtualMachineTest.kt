@@ -427,6 +427,8 @@ class NscripterVirtualMachineTest {
             textbtnstart 1
             textbtnoff
             gettextbtnstr ${'$'}text, 1
+            erasetextbtn
+            textspeed 0
             textexbtn 1
             getcursorpos %x, %y
             getcursorpos2 %x, %y
@@ -454,6 +456,7 @@ class NscripterVirtualMachineTest {
             btn 1, "OK", 10, 10, 100, 40
             spbtn 2, 3
             exbtn 2, 3, "P2"
+            btnwait2 %0
             exbtn_d "C2"
             btnwait %0
             textbtnwait %1
