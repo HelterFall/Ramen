@@ -190,7 +190,10 @@ class NscripterVirtualMachine(
                     val (displayText, inlineButtons) = parseInlineTextButtons(displayTextWithButtons)
                     val clickCharacter = displayText.lastOrNull()?.let { it in clickWaitCharacters } == true &&
                         !suppressedClickChar
-                    val nextIsText = program.instructions.getOrNull(pc)?.command == "text"
+                    val nextCommand = program.instructions.getOrNull(pc)?.command
+                    val nextIsText = nextCommand == "text"
+                    val nextIsButtonWait = nextCommand == "btnwait" ||
+                        nextCommand == "textbtnwait" || nextCommand == "btnwait2"
                     val pageByClickCharacter = clickCharacter && clickWaitPageThreshold > 0 &&
                         (scene.dialogue.count { it == '\n' } + displayText.count { it == '\n' }) >=
                         (scene.textWindow.lines - clickWaitPageThreshold).coerceAtLeast(1)
@@ -204,11 +207,11 @@ class NscripterVirtualMachine(
                     pendingTextFinishWait = when {
                         pageWait || pageByClickCharacter -> WaitState.PAGE
                         clickWait || clickCharacter -> WaitState.TAP_CONTINUE
-                        !nextIsText && !suppressNewline -> WaitState.TAP_CONTINUE
+                        !nextIsText && !nextIsButtonWait && !suppressNewline -> WaitState.TAP_CONTINUE
                         else -> WaitState.NONE
                     }
                     pendingTextShowCursor =
-                        pageWait || clickWait || clickCharacter || !nextIsText && !suppressNewline
+                        pageWait || clickWait || clickCharacter || !nextIsText && !nextIsButtonWait && !suppressNewline
                     currentPrintPauseSkippable = true
                     scene = scene.copy(
                         speaker = instruction.speaker ?: scene.speaker,
