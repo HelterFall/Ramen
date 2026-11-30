@@ -20,7 +20,7 @@ data class NscripterScriptProgram(
     companion object {
         val supportedCommands = setOf(
             "bg", "lsp", "lsph", "csp", "print", "windowback", "windoweffect",
-            "setwindow", "btn", "spbtn", "exbtn", "exbtn_d", "btnwait",
+            "setwindow", "btn", "spbtn", "exbtn", "exbtn_d", "btnwait", "btnwait2",
             "textbtnwait", "csel", "rmenu", "dwave", "dwaveloop", "dwavestop",
             "stop", "numalias", "intlimit", "add", "if", "for", "next", "goto",
             "gosub", "return", "wait", "caption", "game", "end", "nsa",
