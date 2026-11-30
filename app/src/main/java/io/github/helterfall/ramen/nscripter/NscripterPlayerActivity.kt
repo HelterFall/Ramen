@@ -36,7 +36,7 @@ class NscripterPlayerActivity : ComponentActivity() {
             // Consume Back while a game is active so the platform/engine
             // default Japanese system menu can never steal this input.
             BackHandler(enabled = !loading && !ended) {
-                requestSystemMenu()
+                requestSystemMenu(fromRightClick = false)
             }
             androidx.compose.material3.MaterialTheme {
                 NscripterPlayerScreen(
@@ -50,7 +50,7 @@ class NscripterPlayerActivity : ComponentActivity() {
                     canOpenSystemMenu = vm?.isRightClickEnabled() == true &&
                         (vm?.hasTextGosub() == true ||
                             vm?.hasRightClickGosub() == true || scene.menu.isNotEmpty()),
-                    onRequestSystemMenu = { requestSystemMenu() },
+                    onRequestSystemMenu = { requestSystemMenu(fromRightClick = true) },
                     isLoading = loading,
                     isEnded = ended,
                     errorMessage = error,
@@ -66,9 +66,14 @@ class NscripterPlayerActivity : ComponentActivity() {
                     onWheel = { vm?.acceptButton(it); advance() },
                     onChoice = { vm?.acceptChoice(it); advance() },
                     onMenu = { action ->
-                        vm?.performMenuAction(action)
-                        menuVisible = false
-                        advance()
+                        val handled = vm?.performMenuAction(action) == true
+                        if (action.equals("rmenu", ignoreCase = true) && handled) {
+                            // ONScripter's rmenu system call re-enters the menu.
+                            menuVisible = true
+                        } else {
+                            menuVisible = false
+                            advance()
+                        }
                     },
                     menuVisible = menuVisible,
                     onToggleMenu = { menuVisible = !menuVisible },
@@ -227,19 +232,26 @@ class NscripterPlayerActivity : ComponentActivity() {
      * callback for right-click; textgosub remains the text click-wait hook.
      * Do not conflate those three routes.
      */
-    private fun requestSystemMenu() {
+    private fun requestSystemMenu(fromRightClick: Boolean) {
         if (menuVisible) {
             menuVisible = false
             return
         }
         val engine = vm ?: return
-        if (!engine.isRightClickEnabled()) return
+        // roff/rmode disable mouse/two-finger right-click gestures, not the
+        // Android system Back key, which remains the platform menu shortcut.
+        if (fromRightClick && !engine.isRightClickEnabled()) return
         when {
             scene.menu.isNotEmpty() -> menuVisible = true
             engine.invokeRightClickGosub() -> continueAfterMenuCallback()
             // A number of game scripts use textgosub as their only custom
             // pause-menu entry point. Keep it as a compatibility fallback.
             engine.invokeTextGosub() -> continueAfterMenuCallback()
+            else -> {
+                // ONScripter's fallback when no rmenu exists is window erase.
+                engine.performMenuAction("windowerase")
+                continueAfterMenuCallback()
+            }
         }
     }
 
