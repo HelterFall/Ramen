@@ -578,7 +578,11 @@ class NscripterVirtualMachine(
                     // ONScripter's btnwait removes active button definitions
                     // after a positive selection; btnwait2 leaves them intact.
                     deleteButtonsAfterWait = instruction.command == "btnwait"
+                    val buttonSprites = scene.buttons.mapNotNull { it.spriteNumber }.toSet()
                     scene = scene.copy(
+                        sprites = scene.sprites.map { sprite ->
+                            if (sprite.number in buttonSprites) sprite.copy(visible = true) else sprite
+                        },
                         buttonWaitActive = true,
                         textButtonsEnabled = !disableTextButtonsForNextWait
                     )
@@ -588,7 +592,12 @@ class NscripterVirtualMachine(
                 "textbtnwait" -> {
                     buttonResultVariable = args.firstOrNull()
                     waitState = WaitState.TEXT_BUTTON
+                    val buttonSprites = scene.buttons.mapNotNull { it.spriteNumber }.toSet()
                     scene = scene.copy(
+                        sprites = scene.sprites.map { sprite ->
+                            if (sprite.number in buttonSprites) sprite.copy(visible = true) else sprite
+                        },
+                        buttonWaitActive = true,
                         textButtonWaitActive = true,
                         textButtonsEnabled = !disableTextButtonsForNextWait
                     )
