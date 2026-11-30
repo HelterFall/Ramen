@@ -123,6 +123,7 @@ class NscripterVirtualMachine(
     private var pc = program.defineInstruction ?: program.startInstruction
     private var waitState = WaitState.NONE
     private var buttonResultVariable: String? = null
+    private var deleteButtonsAfterWait = false
     private val loops = ArrayList<LoopFrame>()
     private val callStack = java.util.ArrayDeque<Int>()
     private val integerVariables = HashMap<String, Int>()
@@ -571,9 +572,12 @@ class NscripterVirtualMachine(
                     applySpriteControl(resolveString(args[2]))
                 }
                 "exbtn_d" -> applySpriteControl(resolveString(args.firstOrNull() ?: ""))
-                "btnwait" -> {
+                "btnwait", "btnwait2" -> {
                     buttonResultVariable = args.firstOrNull()
                     waitState = WaitState.BUTTON
+                    // ONScripter's btnwait removes active button definitions
+                    // after a positive selection; btnwait2 leaves them intact.
+                    deleteButtonsAfterWait = instruction.command == "btnwait"
                     scene = scene.copy(
                         buttonWaitActive = true,
                         textButtonsEnabled = !disableTextButtonsForNextWait
@@ -817,6 +821,7 @@ class NscripterVirtualMachine(
                 buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
                 buttonResultVariable = null
                 waitState = WaitState.NONE
+                deleteButtonsAfterWait = false
                 // A miss (0) keeps image-button definitions so the script can
                 // loop back into btnwait without rebuilding its hit targets.
                 scene = scene.copy(
@@ -898,14 +903,15 @@ class NscripterVirtualMachine(
 
     fun acceptButton(number: Int) {
         if (waitState != WaitState.BUTTON && waitState != WaitState.TEXT_BUTTON) return
-        val wasImageButtonWait = waitState == WaitState.BUTTON
         buttonResultVariable?.let { setInteger(normalizeVariable(it), number) }
         buttonResultVariable = null
         waitState = WaitState.NONE
+        val deleteSelectedButtons = deleteButtonsAfterWait && number > 0
+        deleteButtonsAfterWait = false
         scene = scene.copy(
-            // Only ordinary btnwait has the deletion flag. textbtnwait keeps
-            // the image-button links, and a miss (0/-1) always keeps them.
-            buttons = if (wasImageButtonWait && number > 0) emptyList() else scene.buttons,
+            // btnwait deletes after a positive selection; btnwait2 and
+            // textbtnwait retain definitions for the next input cycle.
+            buttons = if (deleteSelectedButtons) emptyList() else scene.buttons,
             buttonWaitActive = false,
             textButtonWaitActive = false,
             textButtonsEnabled = if (wasImageButtonWait) true else scene.textButtonsEnabled
