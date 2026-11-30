@@ -902,9 +902,9 @@ class NscripterVirtualMachine(
         buttonResultVariable = null
         waitState = WaitState.NONE
         scene = scene.copy(
-            // NScripter only clears image button definitions after a positive
-            // button selection; 0 and -1 keep them for the next btnwait.
-            buttons = if (number > 0) emptyList() else scene.buttons,
+            // Only ordinary btnwait has the deletion flag. textbtnwait keeps
+            // the image-button links, and a miss (0/-1) always keeps them.
+            buttons = if (wasImageButtonWait && number > 0) emptyList() else scene.buttons,
             buttonWaitActive = false,
             textButtonWaitActive = false,
             textButtonsEnabled = if (wasImageButtonWait) true else scene.textButtonsEnabled
