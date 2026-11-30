@@ -31,7 +31,7 @@ data class NscripterScriptProgram(
             "textgosub", "menusetwindow", "setwindow3", "setwindow4",
             "cdfadeout", "defmp3vol", "defsevol", "defvoicevol", "globalon",
             "kidokuskip", "killmenu", "mode_ext", "mode_wave_demo", "spi",
-            "usewheel", "versionstr"
+            "usewheel", "versionstr", "rgosub", "roff", "linkcolor", "texec", "texec2"
         )
 
         /**
