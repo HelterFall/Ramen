@@ -58,7 +58,11 @@ data class NscripterSceneState(
     val textButtons: List<NscripterTextButton> = emptyList(),
     val buttonWaitActive: Boolean = false,
     val textButtonWaitActive: Boolean = false,
-    val linkColor: String = "#00FFFF",
+    val textButtonsEnabled: Boolean = true,
+    val pressedTextButtonNumber: Int? = null,
+    val linkColor: String = "#FFFF00",
+    val linkHoverColor: String = "#00FFFF",
+    val rightClickEnabled: Boolean = true,
     val speaker: String? = null, val caption: String = "Ramen",
     val textWindow: NscripterTextWindow = NscripterTextWindow(),
     val textWindowVisible: Boolean = true, val windowBack: Boolean = false,
@@ -138,6 +142,11 @@ class NscripterVirtualMachine(
     private var rightClickGosubDestination: String? = null
     private var rightClickGosubCallStackDepth: Int? = null
     private var textGosubReturnWait: WaitState? = null
+    private var rightClickGosubReturnWait: WaitState? = null
+    private var pendingTextClearAfterLine = false
+    private var rightClickGosubReturnWait: WaitState? = null
+    private var nextTextButtonNumber = 1
+    private var skipMode = false
     private var pendingTextSteps: List<TextPrintStep>? = null
     private var pendingTextIndex = 0
     private var pendingWaitMillis = 0
@@ -410,16 +419,32 @@ class NscripterVirtualMachine(
                     )
                 }
                 "linkcolor" -> {
-                    requireArgs(instruction, args, 1)
-                    scene = scene.copy(linkColor = resolveString(args[0]))
+                    requireArgs(instruction, args, 2)
+                    scene = scene.copy(
+                        linkColor = resolveString(args[0]),
+                        linkHoverColor = resolveString(args[1])
+                    )
                 }
+                "textbtnstart" -> nextTextButtonNumber = value(args.firstOrNull() ?: "1").coerceAtLeast(0)
+                "textbtnoff" -> scene = scene.copy(textButtonsEnabled = false)
+                "gettextbtnstr" -> {
+                    requireArgs(instruction, args, 2)
+                    val variable = normalizeVariable(args[0])
+                    val number = value(args[1])
+                    val button = scene.textButtons.firstOrNull { it.number == number }
+                    stringVariables[variable] = button?.let {
+                        scene.dialogue.substring(it.start.coerceIn(0, scene.dialogue.length), it.end.coerceIn(it.start, scene.dialogue.length))
+                    }.orEmpty()
+                }
+                "erasetextbtn" -> scene = scene.copy(pressedTextButtonNumber = null)
+                "textexbtn" -> Unit
+                "roff" -> scene = scene.copy(rightClickEnabled = false)
                 "rgosub" -> {
                     val rawLabel = args.firstOrNull() ?: throw IOException("rgosub requires a label.")
                     val label = rawLabel.trim().removePrefix("*").lowercase(Locale.ROOT)
                     if (label !in program.labels) throw IOException("Unknown rgosub label '*$label'.")
                     rightClickGosubDestination = label
                 }
-                "roff" -> rightClickGosubDestination = null
                 "clickstr" -> {
                     requireArgs(instruction, args, 2)
                     clickWaitCharacters = resolveString(args[0])
@@ -504,8 +529,7 @@ class NscripterVirtualMachine(
                     textGosubReturnWait = null
                 }
                 "texec2" -> {
-                    scene = scene.copy(dialogue = "", textButtons = emptyList(),
-                        clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0)
+                    pendingTextClearAfterLine = true
                     textGosubReturnWait = null
                 }
                 "csel" -> {
@@ -526,11 +550,9 @@ class NscripterVirtualMachine(
                         else NscripterMenuItem(resolveString(pair[0]), nscripterUnquote(pair[1]).trim().lowercase())
                     })
                 }
-                "killmenu" -> {
-                    val index = args.firstOrNull()?.let(::value)
-                    if (index == null || index <= 0) scene = scene.copy(menu = emptyList())
-                    else scene = scene.copy(menu = scene.menu.filterIndexed { i, _ -> i != index - 1 })
-                }
+                // killmenu edits the legacy desktop menubar; Android has no
+                // NScripter menubar, and it must not delete rmenu context items.
+                "killmenu" -> Unit
                 "dwave", "dwaveloop" -> {
                     val channel = args.getOrNull(0)?.let(::value) ?: 0
                     val file = args.getOrNull(1)?.let(::resolveString)
@@ -608,6 +630,8 @@ class NscripterVirtualMachine(
                     }
                     if (rightClickGosubCallStackDepth == callStack.size) {
                         rightClickGosubCallStackDepth = null
+                        waitState = rightClickGosubReturnWait ?: WaitState.NONE
+                        rightClickGosubReturnWait = null
                     }
                 }
                 "wait" -> {
@@ -662,7 +686,8 @@ class NscripterVirtualMachine(
         }
         return when (waitState) {
             WaitState.TAP, WaitState.PAGE, WaitState.TAP_CONTINUE -> {
-                if (textGosubDestination != null && textGosubCallStackDepth == null) {
+                if (textGosubDestination != null && textGosubCallStackDepth == null &&
+                    rightClickGosubCallStackDepth == null) {
                     enterTextGosub(waitState)
                 } else {
                     val clearPage = waitState == WaitState.TAP || waitState == WaitState.PAGE
@@ -704,11 +729,13 @@ class NscripterVirtualMachine(
 
     fun hasTextGosub(): Boolean = textGosubDestination != null
     fun hasRightClickGosub(): Boolean = rightClickGosubDestination != null
+    fun isRightClickEnabled(): Boolean = scene.rightClickEnabled
 
     fun invokeTextGosub(): Boolean = enterTextGosub(waitState.takeIf { it != WaitState.NONE })
     fun invokeRightClickGosub(): Boolean = enterRightClickGosub()
 
     private fun enterTextGosub(triggerWait: WaitState? = null): Boolean {
+        if (!scene.rightClickEnabled) return false
         val destination = textGosubDestination ?: return false
         if (textGosubCallStackDepth != null) return false
         finishPendingCharactersForCallback()
@@ -722,9 +749,11 @@ class NscripterVirtualMachine(
     }
 
     private fun enterRightClickGosub(): Boolean {
+        if (!scene.rightClickEnabled) return false
         val destination = rightClickGosubDestination ?: return false
         if (rightClickGosubCallStackDepth != null) return false
         finishPendingCharactersForCallback()
+        rightClickGosubReturnWait = waitState
         waitState = WaitState.NONE
         rightClickGosubCallStackDepth = callStack.size
         callStack.addLast(pc)
@@ -779,9 +808,17 @@ class NscripterVirtualMachine(
                 val saved = saveStore.load(safeSlot) ?: return false
                 restoreSave(saved)
             }
-            "lookback", "skip", "auto" -> return true
+            "lookback", "auto" -> return true
+            "skip" -> {
+                skipMode = !skipMode
+                return true
+            }
             "windowerase" -> {
                 scene = scene.copy(textWindowVisible = false)
+            }
+            "resetdlg" -> {
+                scene = scene.copy(dialogue = "", textButtons = emptyList(),
+                    clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0)
             }
             "reset" -> {
                 pc = program.startInstruction
@@ -1234,16 +1271,22 @@ class NscripterVirtualMachine(
         var cursor = 0
         while (cursor < text.length) {
             if (text[cursor] == '<') {
-                val numberEnd = text.indexOf('>', cursor + 1)
-                val number = if (numberEnd > cursor + 1) text.substring(cursor + 1, numberEnd).toIntOrNull() else null
-                val textEnd = if (number != null) text.indexOf('>', numberEnd + 1) else -1
-                if (number != null && textEnd >= 0) {
-                    val label = text.substring(numberEnd + 1, textEnd)
-                    val start = output.length
-                    output.append(label)
-                    if (label.isNotEmpty()) buttons += NscripterTextButton(number, start, output.length)
-                    cursor = textEnd + 1
-                    continue
+                val close = text.indexOf('>', cursor + 1)
+                if (close > cursor + 1) {
+                    val body = text.substring(cursor + 1, close)
+                    val numberMatch = Regex("^(\\d+)(.*)$", setOf(RegexOption.DOT_MATCHES_ALL)).matchEntire(body)
+                    val explicitNumber = numberMatch?.groupValues?.get(1)?.toIntOrNull()
+                    val label = numberMatch?.groupValues?.get(2) ?: body
+                    if (label.isNotEmpty()) {
+                        val number = explicitNumber ?: nextTextButtonNumber
+                        if (explicitNumber == null) nextTextButtonNumber++
+                        else nextTextButtonNumber = maxOf(nextTextButtonNumber, explicitNumber + 1)
+                        val start = output.length
+                        output.append(label)
+                        buttons += NscripterTextButton(number, start, output.length)
+                        cursor = close + 1
+                        continue
+                    }
                 }
             }
             output.append(text[cursor])
