@@ -975,6 +975,26 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun ordinaryWaitCanBeResumedWithoutLosingItsDelay() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            wait 275
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.TimedWait)
+        assertEquals(275, (first as NscripterVmYield.TimedWait).milliseconds)
+        val resumed = vm.resume()
+        assertTrue(resumed is NscripterVmYield.TimedWait)
+        assertEquals(275, (resumed as NscripterVmYield.TimedWait).milliseconds)
+        vm.completeTimedWait()
+        assertTrue(vm.resume() is NscripterVmYield.Finished)
+    }
+
+    @Test
     fun automodeRmenuActionUsesConfiguredAutomaticAdvanceDelay() {
         val program = NscripterScriptProgram.parse(
             """
