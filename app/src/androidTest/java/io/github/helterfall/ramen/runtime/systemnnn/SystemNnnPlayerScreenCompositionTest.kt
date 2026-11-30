@@ -184,8 +184,21 @@ class SystemNnnPlayerScreenCompositionTest {
                 val color = pixels[x, y]
                 brightest = maxOf(brightest, (color.red + color.green + color.blue) / 3f)
             }
-            val record = "after=${prefix.last()} center=#%08X brightProbe=%.3f".format(
-                center.toArgb(), brightest
+            var globalBrightest = 0f
+            var globalBrightestX = -1
+            var globalBrightestY = -1
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                val color = pixels[x, y]
+                val value = (color.red + color.green + color.blue) / 3f
+                if (value > globalBrightest) {
+                    globalBrightest = value
+                    globalBrightestX = x
+                    globalBrightestY = y
+                }
+            }
+            val record = "after=${prefix.last()} center=#%08X brightProbe=%.3f globalBrightest=%.3f@%d,%d source=#%08X".format(
+                center.toArgb(), brightest, globalBrightest, globalBrightestX, globalBrightestY,
+                ev0601a.getPixel(225, 150)
             )
             measured += record
             android.util.Log.i("SystemNnnStep131Probe", record)
@@ -268,19 +281,22 @@ class SystemNnnPlayerScreenCompositionTest {
         composeRule.waitForIdle()
         assertTrue("First FLASH pulse should cover taopmes01", centerPixelRed() < 0.05f)
 
-        composeRule.mainClock.advanceTimeBy(20L)
+        // Compose's test clock advances in display-frame quanta. Drive exactly
+        // two callbacks so the 10 ms native FLASH timer reaches frame 2.
+        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
         composeRule.waitForIdle()
-        assertTrue("Text returns during the first off interval", centerPixelRed() > 0.95f)
+        assertTrue("Text returns at native FLASH frame 2 (first off interval)", centerPixelRed() > 0.95f)
 
-        composeRule.mainClock.advanceTimeBy(210L)
+        // Advance 21 more timer ticks: 2 -> 23, the next native on-pulse.
+        repeat(21) { composeRule.mainClock.advanceTimeByFrame() }
         composeRule.waitForIdle()
-        assertTrue("Second FLASH pulse should cover taopmes01", centerPixelRed() < 0.05f)
+        assertTrue("Second FLASH pulse should cover taopmes01 at frame 23", centerPixelRed() < 0.05f)
 
-        composeRule.mainClock.advanceTimeBy(20L)
+        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
         composeRule.waitForIdle()
-        assertTrue("Text returns during the second off interval", centerPixelRed() > 0.95f)
+        assertTrue("Text returns at native FLASH frame 25 (second off interval)", centerPixelRed() > 0.95f)
 
-        composeRule.mainClock.advanceTimeBy(150L)
+        repeat(15) { composeRule.mainClock.advanceTimeByFrame() }
         composeRule.waitForIdle()
         assertTrue(
             "FLASH must stop pulsing after CountMax; it must not leave a terminal black fill",
