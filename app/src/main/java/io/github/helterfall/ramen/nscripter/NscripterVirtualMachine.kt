@@ -447,6 +447,16 @@ class NscripterVirtualMachine(
                         linkHoverColor = resolveString(args[1])
                     )
                 }
+                "getcursorpos", "getcursorpos2" -> {
+                    requireArgs(instruction, args, 2)
+                    val positionText = if (instruction.command == "getcursorpos2") {
+                        val text = scene.dialogue.trimEnd('\\n', '\\r')
+                        if (text.isNotEmpty()) text.dropLast(1) else text
+                    } else scene.dialogue
+                    val (cursorX, cursorY) = textCursor(positionText)
+                    setInteger(normalizeVariable(args[0]), cursorX)
+                    setInteger(normalizeVariable(args[1]), cursorY)
+                }
                 "textbtnstart" -> nextTextButtonNumber = value(args.firstOrNull() ?: "1").coerceAtLeast(0)
                 "textbtnoff" -> disableTextButtonsForNextWait = true
                 "gettextbtnstr" -> {
