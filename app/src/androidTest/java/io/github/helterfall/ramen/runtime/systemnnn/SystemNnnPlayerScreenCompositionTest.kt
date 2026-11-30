@@ -593,7 +593,7 @@ class SystemNnnPlayerScreenCompositionTest {
 
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                Box(Modifier.size(800.dp, 600.dp).testTag("same-layer-fill-scene")) {
+                Box(Modifier.size(800.dp, 600.dp).background(Color.Magenta).testTag("same-layer-fill-scene")) {
                     SystemNnnNativeLayerStack(
                         orderedLayers = orderedLayers,
                         spritesByLayer = sprites,
