@@ -134,9 +134,10 @@ fun NscripterPlayerScreen(
                 .clickable(
                     interactionSource = screenInteractionSource,
                     indication = null,
+                    // Button definitions are not active hit targets until btnwait.
+                    // Do not let a predeclared btn list disable ordinary text taps.
                     enabled = (scene.buttonWaitActive || scene.textButtonWaitActive ||
-                        (scene.buttons.isEmpty() && scene.choices.isEmpty() &&
-                            (scene.isTyping || timedWaitMillis == null))) && !isEnded,
+                        (scene.choices.isEmpty() && (scene.isTyping || timedWaitMillis == null))) && !isEnded,
                     onClick = onTap
                 )
         ) {
@@ -193,57 +194,61 @@ fun NscripterPlayerScreen(
                 }
             }
 
-            displayScene.buttons.forEach { button ->
-                val sourceBitmap = remember(button.buttonImage, resources) {
-                    if (button.spriteNumber == null) {
-                        button.buttonImage?.let { resources?.loadBitmap(it) }
-                    } else null
-                }
-                val buttonBitmap = remember(sourceBitmap, button.sourceX, button.sourceY, button.width, button.height) {
-                    if (sourceBitmap == null) null else runCatching {
-                        val x = button.sourceX.coerceIn(0, (sourceBitmap.width - 1).coerceAtLeast(0))
-                        val y = button.sourceY.coerceIn(0, (sourceBitmap.height - 1).coerceAtLeast(0))
-                        val width = button.width.coerceAtLeast(1).coerceAtMost(sourceBitmap.width - x)
-                        val height = button.height.coerceAtLeast(1).coerceAtMost(sourceBitmap.height - y)
-                        Bitmap.createBitmap(sourceBitmap, x, y, width, height)
-                    }.getOrNull()
-                }
-                if (sourceBitmap != null) {
-                    DisposableEffect(sourceBitmap) { onDispose { sourceBitmap.recycleIfNeeded() } }
-                }
-                if (buttonBitmap != null && buttonBitmap !== sourceBitmap) {
-                    DisposableEffect(buttonBitmap) { onDispose { buttonBitmap.recycleIfNeeded() } }
-                }
-                val sprite = button.spriteNumber?.let { number ->
-                    displayScene.sprites.firstOrNull { it.number == number }
-                }
-                val width = if (button.width > 0) button.width else sprite?.let { screenWidth / 4 } ?: buttonBitmap?.width ?: 1
-                val height = if (button.height > 0) button.height else sprite?.let { screenHeight / 8 } ?: buttonBitmap?.height ?: 1
-                Box(
-                    modifier = Modifier
-                        .offset(
-                            x = maxWidth * (button.x.toFloat() / screenWidth.coerceAtLeast(1)),
-                            y = maxHeight * (button.y.toFloat() / screenHeight.coerceAtLeast(1))
-                        )
-                        .size(
-                            width = maxWidth * (width.toFloat() / screenWidth.coerceAtLeast(1)),
-                            height = maxHeight * (height.toFloat() / screenHeight.coerceAtLeast(1))
-                        )
-                        .clickable { onButton(button.buttonNumber) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (buttonBitmap != null) {
-                        Image(
-                            bitmap = buttonBitmap.asImageBitmap(),
-                            contentDescription = "NScripter button " + button.buttonNumber,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.FillBounds
-                        )
+            if (displayScene.buttonWaitActive) {
+                displayScene.buttons.forEach { button ->
+                    val sourceBitmap = remember(button.buttonImage, resources) {
+                        if (button.spriteNumber == null) {
+                            button.buttonImage?.let { resources?.loadBitmap(it) }
+                        } else null
                     }
-                    if (button.label.isNotBlank()) {
-                        Text(button.label, color = Color.White, fontWeight = FontWeight.Bold)
+                    val buttonBitmap = remember(sourceBitmap, button.sourceX, button.sourceY, button.width, button.height) {
+                        if (sourceBitmap == null) null else runCatching {
+                            val x = button.sourceX.coerceIn(0, (sourceBitmap.width - 1).coerceAtLeast(0))
+                            val y = button.sourceY.coerceIn(0, (sourceBitmap.height - 1).coerceAtLeast(0))
+                            val width = button.width.coerceAtLeast(1).coerceAtMost(sourceBitmap.width - x)
+                            val height = button.height.coerceAtLeast(1).coerceAtMost(sourceBitmap.height - y)
+                            Bitmap.createBitmap(sourceBitmap, x, y, width, height)
+                        }.getOrNull()
                     }
-                }
+                    if (sourceBitmap != null) {
+                        DisposableEffect(sourceBitmap) { onDispose { sourceBitmap.recycleIfNeeded() } }
+                    }
+                    if (buttonBitmap != null && buttonBitmap !== sourceBitmap) {
+                        DisposableEffect(buttonBitmap) { onDispose { buttonBitmap.recycleIfNeeded() } }
+                    }
+                    val sprite = button.spriteNumber?.let { number ->
+                        displayScene.sprites.firstOrNull { it.number == number }
+                    }
+                    val width = if (button.width > 0) button.width else sprite?.let { screenWidth / 4 } ?: buttonBitmap?.width ?: 1
+                    val height = if (button.height > 0) button.height else sprite?.let { screenHeight / 8 } ?: buttonBitmap?.height ?: 1
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = maxWidth * (button.x.toFloat() / screenWidth.coerceAtLeast(1)),
+                                y = maxHeight * (button.y.toFloat() / screenHeight.coerceAtLeast(1))
+                            )
+                            .size(
+                                width = maxWidth * (width.toFloat() / screenWidth.coerceAtLeast(1)),
+                                height = maxHeight * (height.toFloat() / screenHeight.coerceAtLeast(1))
+                            )
+                            .clickable { onButton(button.buttonNumber) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (buttonBitmap != null) {
+                            Image(
+                                bitmap = buttonBitmap.asImageBitmap(),
+                                contentDescription = "NScripter button " + button.buttonNumber,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.FillBounds
+                            )
+                        }
+                        if (button.label.isNotBlank()) {
+                            Text(button.label, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+    
+            }
+
             }
 
         if (displayScene.textWindowVisible && (displayScene.dialogue.isNotEmpty() || displayScene.choices.isNotEmpty())) {
