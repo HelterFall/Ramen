@@ -297,16 +297,21 @@ class NscripterVirtualMachine(
                     resolveEffectFrame(effectId)?.let { return it }
                 }
                 "windowback" -> scene = scene.copy(windowBack = true)
-                "btndef", "bclear" -> {
-                    val definition = args.firstOrNull()?.let(::resolveString)
-                    val clear = definition.isNullOrBlank() ||
-                        definition.equals("clear", true) || definition.equals("bclear", true)
+                "btndef" -> {
+                    val rawDefinition = args.firstOrNull()
+                    val keepExistingDefinition = rawDefinition == null ||
+                        nscripterUnquote(rawDefinition).equals("clear", true)
+                    val definition = rawDefinition?.let(::resolveString)
                     scene = scene.copy(
-                        buttonDefinition = definition?.takeUnless { clear },
-                        // ONScripter resets every prior btn/bsp definition whenever
-                        // btndef is changed or cleared.
+                        // ONScripter's btndef clear/bclear forms leave the
+                        // loaded image untouched; a filename replaces it.
+                        buttonDefinition = if (keepExistingDefinition) scene.buttonDefinition else definition,
                         buttons = emptyList()
                     )
+                }
+                "bclear" -> {
+                    // Clear registered button hit regions, not the btndef image.
+                    scene = scene.copy(buttons = emptyList())
                 }
                 "erasetextwindow" -> scene = scene.copy(
                     eraseTextWindowDuringEffect = args.firstOrNull()?.let(::value)?.let { it != 0 } ?: true
