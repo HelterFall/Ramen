@@ -1109,6 +1109,32 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun rightClickDuringBtnwaitReturnsMinusOneAndKeepsButtonDefinitions() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            btndef "menu.png"
+            btn 1, 10, 20, 30, 40, 0, 0
+            btnwait %result
+            if %result == -1 goto *right_click
+            wrong-result
+            end
+            *right_click
+            right-click-result
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.ButtonWait)
+        assertTrue(vm.acceptRightClickButtonInput())
+        val result = vm.resume()
+        assertTrue(result is NscripterVmYield.Dialogue)
+        assertEquals("right-click-result", (result as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals(1, vm.snapshot().buttons.size)
+        assertFalse(vm.snapshot().buttonWaitActive)
+    }
+
+    @Test
     fun bclearRemovesButtonDefinitionsButKeepsTheBtndefImage() {
         val program = NscripterScriptProgram.parse(
             """
