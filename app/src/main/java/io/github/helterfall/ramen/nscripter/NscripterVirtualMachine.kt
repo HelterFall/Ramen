@@ -14,7 +14,16 @@ data class NscripterSpriteState(
 data class NscripterHotspot(
     val buttonNumber: Int, val x: Int, val y: Int, val width: Int, val height: Int,
     val spriteNumber: Int? = null,
-    val label: String = ""
+    val label: String = "",
+    val buttonImage: String? = null,
+    val sourceX: Int = 0,
+    val sourceY: Int = 0
+) : Serializable
+
+data class NscripterTextButton(
+    val number: Int,
+    val start: Int,
+    val end: Int
 ) : Serializable
 
 data class NscripterChoice(val label: String, val destination: String) : Serializable
@@ -46,6 +55,9 @@ data class NscripterSceneState(
     val buttons: List<NscripterHotspot> = emptyList(),
     val choices: List<NscripterChoice> = emptyList(),
     val menu: List<NscripterMenuItem> = emptyList(), val dialogue: String = "",
+    val textButtons: List<NscripterTextButton> = emptyList(),
+    val textButtonWaitActive: Boolean = false,
+    val linkColor: String = "#00FFFF",
     val speaker: String? = null, val caption: String = "Ramen",
     val textWindow: NscripterTextWindow = NscripterTextWindow(),
     val textWindowVisible: Boolean = true, val windowBack: Boolean = false,
@@ -122,6 +134,9 @@ class NscripterVirtualMachine(
     private val effectDefinitions = HashMap<Int, NscripterEffectDefinition>()
     private var textGosubDestination: String? = null
     private var textGosubCallStackDepth: Int? = null
+    private var rightClickGosubDestination: String? = null
+    private var rightClickGosubCallStackDepth: Int? = null
+    private var textGosubReturnWait: WaitState? = null
     private var pendingTextSteps: List<TextPrintStep>? = null
     private var pendingTextIndex = 0
     private var pendingWaitMillis = 0
@@ -168,9 +183,10 @@ class NscripterVirtualMachine(
                     val suppressedClickChar = visibleText.length >= 2 &&
                         visibleText.last() in clickWaitCharacters &&
                         visibleText[visibleText.lastIndex - 1] == '_'
-                    val displayText = if (suppressedClickChar) {
+                    val displayTextWithButtons = if (suppressedClickChar) {
                         visibleText.removeRange(visibleText.lastIndex - 1, visibleText.lastIndex)
                     } else visibleText
+                    val (displayText, inlineButtons) = parseInlineTextButtons(displayTextWithButtons)
                     val clickCharacter = displayText.lastOrNull()?.let { it in clickWaitCharacters } == true &&
                         !suppressedClickChar
                     val nextIsText = program.instructions.getOrNull(pc)?.command == "text"
@@ -180,9 +196,9 @@ class NscripterVirtualMachine(
                     val appendNewline = !suppressNewline &&
                         (nextIsText || pageWait || clickWait || clickCharacter)
                     pendingCursorDialogue = scene.dialogue + displayText
-                    pendingTextSteps = createTextPrintSteps(
-                        displayText + if (appendNewline) "\n" else ""
-                    )
+                    val appendedText = displayText + if (appendNewline) "\n" else ""
+                    val buttonOffset = scene.dialogue.length
+                    pendingTextSteps = createTextPrintSteps(appendedText)
                     pendingTextIndex = 0
                     pendingTextFinishWait = when {
                         pageWait || pageByClickCharacter -> WaitState.PAGE
@@ -196,6 +212,9 @@ class NscripterVirtualMachine(
                     scene = scene.copy(
                         speaker = instruction.speaker ?: scene.speaker,
                         choices = emptyList(),
+                        textButtons = scene.textButtons + inlineButtons.map {
+                            it.copy(start = it.start + buttonOffset, end = it.end + buttonOffset)
+                        },
                         clickIndicatorVisible = false,
                         isTyping = pendingTextSteps!!.isNotEmpty()
                     )
@@ -229,7 +248,8 @@ class NscripterVirtualMachine(
                     })
                 }
                 "textclear" -> scene = scene.copy(
-                    dialogue = "", speaker = null, clickIndicatorVisible = false,
+                    dialogue = "", speaker = null, textButtons = emptyList(),
+                    textButtonWaitActive = false, clickIndicatorVisible = false,
                     isTyping = false, clickIndicatorX = 0, clickIndicatorY = 0
                 )
                 "repaint" -> return NscripterVmYield.Frame(scene)
@@ -238,9 +258,13 @@ class NscripterVirtualMachine(
                     resolveEffectFrame(effectId)?.let { return it }
                 }
                 "windowback" -> scene = scene.copy(windowBack = true)
-                "btndef" -> scene = scene.copy(
-                    buttonDefinition = args.firstOrNull()?.let(::resolveString)
-                )
+                "btndef" -> {
+                    val definition = args.firstOrNull()?.let(::resolveString)
+                    scene = scene.copy(
+                        buttonDefinition = definition?.takeUnless { it.equals("clear", true) || it.equals("bclear", true) },
+                        buttons = if (definition.equals("clear", true) || definition.equals("bclear", true)) emptyList() else scene.buttons
+                    )
+                }
                 "erasetextwindow" -> scene = scene.copy(
                     eraseTextWindowDuringEffect = args.firstOrNull()?.let(::value)?.let { it != 0 } ?: true
                 )
@@ -381,6 +405,17 @@ class NscripterVirtualMachine(
                         selectMouseOffColor = resolveString(args[1])
                     )
                 }
+                "linkcolor" -> {
+                    requireArgs(instruction, args, 1)
+                    scene = scene.copy(linkColor = resolveString(args[0]))
+                }
+                "rgosub" -> {
+                    val rawLabel = args.firstOrNull() ?: throw IOException("rgosub requires a label.")
+                    val label = rawLabel.trim().removePrefix("*").lowercase(Locale.ROOT)
+                    if (label !in program.labels) throw IOException("Unknown rgosub label '*$label'.")
+                    rightClickGosubDestination = label
+                }
+                "roff" -> rightClickGosubDestination = null
                 "clickstr" -> {
                     requireArgs(instruction, args, 2)
                     clickWaitCharacters = resolveString(args[0])
@@ -389,9 +424,19 @@ class NscripterVirtualMachine(
                 "btn" -> {
                     requireArgs(instruction, args, 2)
                     val id = value(args[0])
-                    val labelOrX = args[1]
-                    val isLegacyGeometry = labelOrX.trim().toIntOrNull() != null
-                    val button = if (isLegacyGeometry) {
+                    val button = if (args.size >= 7) {
+                        // ONScripter: btn number, x, y, width, height, sourceX, sourceY
+                        NscripterHotspot(
+                            buttonNumber = id,
+                            x = value(args[1]),
+                            y = value(args[2]),
+                            width = value(args[3]).coerceAtLeast(1),
+                            height = value(args[4]).coerceAtLeast(1),
+                            buttonImage = scene.buttonDefinition,
+                            sourceX = value(args[5]),
+                            sourceY = value(args[6])
+                        )
+                    } else if (args[1].trim().toIntOrNull() != null) {
                         NscripterHotspot(
                             id, value(args[1]), value(args.getOrNull(2) ?: "0"),
                             value(args.getOrNull(3) ?: "140").coerceAtLeast(1),
@@ -402,7 +447,7 @@ class NscripterVirtualMachine(
                             id, value(args.getOrNull(2) ?: "0"), value(args.getOrNull(3) ?: "0"),
                             value(args.getOrNull(4) ?: "180").coerceAtLeast(1),
                             value(args.getOrNull(5) ?: "44").coerceAtLeast(1),
-                            label = resolveString(labelOrX)
+                            label = resolveString(args[1])
                         )
                     }
                     scene = scene.copy(buttons = scene.buttons.filterNot { it.buttonNumber == id } + button)
@@ -435,7 +480,28 @@ class NscripterVirtualMachine(
                 "textbtnwait" -> {
                     buttonResultVariable = args.firstOrNull()
                     waitState = WaitState.TEXT_BUTTON
+                    scene = scene.copy(textButtonWaitActive = true)
                     return NscripterVmYield.ButtonWait(scene, true)
+                }
+                "texec" -> {
+                    when (textGosubReturnWait) {
+                        WaitState.PAGE -> scene = scene.copy(
+                            dialogue = "", textButtons = emptyList(),
+                            clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0
+                        )
+                        WaitState.TAP -> scene = scene.copy(
+                            dialogue = scene.dialogue + "\n",
+                            textButtons = emptyList(),
+                            clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0
+                        )
+                        else -> Unit
+                    }
+                    textGosubReturnWait = null
+                }
+                "texec2" -> {
+                    scene = scene.copy(dialogue = "", textButtons = emptyList(),
+                        clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0)
+                    textGosubReturnWait = null
                 }
                 "csel" -> {
                     val pairs = args.chunked(2)
@@ -445,15 +511,20 @@ class NscripterVirtualMachine(
                         )
                     }
                     if (choices.isEmpty()) throw IOException("csel requires choice/label pairs.")
-                    scene = scene.copy(choices = choices)
+                    scene = scene.copy(choices = choices, textButtonWaitActive = false)
                     waitState = WaitState.CHOICE
                     return NscripterVmYield.ChoiceWait(scene)
                 }
                 "rmenu" -> {
                     scene = scene.copy(menu = args.chunked(2).mapNotNull { pair ->
                         if (pair.size != 2) null
-                        else NscripterMenuItem(resolveString(pair[0]), pair[1].trim().lowercase())
+                        else NscripterMenuItem(resolveString(pair[0]), nscripterUnquote(pair[1]).trim().lowercase())
                     })
+                }
+                "killmenu" -> {
+                    val index = args.firstOrNull()?.let(::value)
+                    if (index == null || index <= 0) scene = scene.copy(menu = emptyList())
+                    else scene = scene.copy(menu = scene.menu.filterIndexed { i, _ -> i != index - 1 })
                 }
                 "dwave", "dwaveloop" -> {
                     val channel = args.getOrNull(0)?.let(::value) ?: 0
@@ -478,6 +549,7 @@ class NscripterVirtualMachine(
                 "click" -> {
                     scene = scene.copy(
                         dialogue = "", speaker = null, choices = emptyList(),
+                        textButtons = emptyList(), textButtonWaitActive = false,
                         clickIndicatorVisible = false, isTyping = false
                     )
                     waitState = WaitState.TAP
@@ -527,6 +599,10 @@ class NscripterVirtualMachine(
                     pc = callStack.removeLast()
                     if (textGosubCallStackDepth == callStack.size) {
                         textGosubCallStackDepth = null
+                        textGosubReturnWait = null
+                    }
+                    if (rightClickGosubCallStackDepth == callStack.size) {
+                        rightClickGosubCallStackDepth = null
                     }
                 }
                 "wait" -> {
@@ -582,17 +658,28 @@ class NscripterVirtualMachine(
         return when (waitState) {
             WaitState.TAP, WaitState.PAGE, WaitState.TAP_CONTINUE -> {
                 if (textGosubDestination != null && textGosubCallStackDepth == null) {
-                    enterTextGosub()
+                    enterTextGosub(waitState)
                 } else {
                     val clearPage = waitState == WaitState.TAP || waitState == WaitState.PAGE
                     waitState = WaitState.NONE
                     scene = scene.copy(
                         dialogue = if (clearPage) "" else scene.dialogue,
+                        textButtons = if (clearPage) emptyList() else scene.textButtons,
                         clickIndicatorVisible = false,
                         clickIndicatorX = 0, clickIndicatorY = 0, isTyping = false
                     )
                     true
                 }
+            }
+            // ONScripter returns button number 0 when the user taps outside
+            // every registered image/text button. This is especially important
+            // for textbtnwait: an ordinary tap is still a valid input event.
+            WaitState.BUTTON, WaitState.TEXT_BUTTON -> {
+                buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
+                buttonResultVariable = null
+                waitState = WaitState.NONE
+                scene = scene.copy(buttons = emptyList(), textButtonWaitActive = false)
+                true
             }
             WaitState.TIMER -> {
                 waitState = WaitState.NONE
@@ -611,27 +698,53 @@ class NscripterVirtualMachine(
     }
 
     fun hasTextGosub(): Boolean = textGosubDestination != null
+    fun hasRightClickGosub(): Boolean = rightClickGosubDestination != null
 
-    fun invokeTextGosub(): Boolean = enterTextGosub()
+    fun invokeTextGosub(): Boolean = enterTextGosub(waitState.takeIf { it != WaitState.NONE })
+    fun invokeRightClickGosub(): Boolean = enterRightClickGosub()
 
-    private fun enterTextGosub(): Boolean {
+    private fun enterTextGosub(triggerWait: WaitState? = null): Boolean {
         val destination = textGosubDestination ?: return false
         if (textGosubCallStackDepth != null) return false
-        if (pendingTextSteps != null) {
-            val steps = pendingTextSteps.orEmpty()
-            while (pendingTextIndex < steps.size) {
-                steps[pendingTextIndex++].text?.let { text ->
-                    scene = scene.copy(dialogue = scene.dialogue + text)
-                }
-            }
-            pendingTextSteps = null
-            scene = scene.copy(isTyping = false, clickIndicatorVisible = false)
-        }
+        finishPendingCharactersForCallback()
         waitState = WaitState.NONE
+        textButtonWaitVariableReset()
+        textGosubReturnWait = triggerWait
         textGosubCallStackDepth = callStack.size
         callStack.addLast(pc)
         jump(destination)
         return true
+    }
+
+    private fun enterRightClickGosub(): Boolean {
+        val destination = rightClickGosubDestination ?: return false
+        if (rightClickGosubCallStackDepth != null) return false
+        finishPendingCharactersForCallback()
+        waitState = WaitState.NONE
+        rightClickGosubCallStackDepth = callStack.size
+        callStack.addLast(pc)
+        jump(destination)
+        return true
+    }
+
+    private fun finishPendingCharactersForCallback() {
+        if (pendingTextSteps == null) return
+        val steps = pendingTextSteps.orEmpty()
+        while (pendingTextIndex < steps.size) {
+            steps[pendingTextIndex++].text?.let { text ->
+                scene = scene.copy(dialogue = scene.dialogue + text)
+            }
+        }
+        pendingTextSteps = null
+        scene = scene.copy(isTyping = false, clickIndicatorVisible = false)
+    }
+
+    private fun textButtonWaitVariableReset() {
+        if (waitState == WaitState.TEXT_BUTTON) {
+            buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
+            buttonResultVariable = null
+        }
+        scene = scene.copy(textButtonWaitActive = false)
     }
 
     fun acceptButton(number: Int) {
@@ -639,7 +752,7 @@ class NscripterVirtualMachine(
         buttonResultVariable?.let { setInteger(normalizeVariable(it), number) }
         buttonResultVariable = null
         waitState = WaitState.NONE
-        scene = scene.copy(buttons = emptyList())
+        scene = scene.copy(buttons = emptyList(), textButtonWaitActive = false)
     }
 
     fun acceptChoice(index: Int) {
@@ -662,6 +775,25 @@ class NscripterVirtualMachine(
                 restoreSave(saved)
             }
             "lookback", "skip", "auto" -> return true
+            "windowerase" -> {
+                scene = scene.copy(textWindowVisible = false)
+            }
+            "reset" -> {
+                pc = program.startInstruction
+                loops.clear()
+                callStack.clear()
+                textGosubCallStackDepth = null
+                rightClickGosubCallStackDepth = null
+                waitState = WaitState.NONE
+                scene = NscripterSceneState(textWindow = NscripterTextWindow(
+                    width = program.screenWidth, height = program.screenHeight
+                ))
+            }
+            "end" -> {
+                pc = program.instructions.size
+                waitState = WaitState.NONE
+                return true
+            }
             else -> return false
         }
         waitState = WaitState.NONE
@@ -676,6 +808,8 @@ class NscripterVirtualMachine(
 
     fun snapshot(): NscripterSceneState = scene
     fun saveSlots(): Int = saveCapacity
+    fun hasRightClickMenu(): Boolean = scene.menu.isNotEmpty()
+    fun isWaitingForTextButton(): Boolean = waitState == WaitState.TEXT_BUTTON
 
     private fun executeIf(instruction: NscripterInstruction): NscripterVmYield? {
         val (condition, actionText) = splitIfConditionAndActions(instruction.arguments)
@@ -1087,6 +1221,30 @@ class NscripterVirtualMachine(
         val x = window.textX + column * (window.fontSizeX.coerceAtLeast(1) + window.pitchX)
         val y = window.textY + row * (window.fontSizeY.coerceAtLeast(1) + window.pitchY)
         return x.coerceAtLeast(0) to y.coerceAtLeast(0)
+    }
+
+    private fun parseInlineTextButtons(text: String): Pair<String, List<NscripterTextButton>> {
+        val output = StringBuilder()
+        val buttons = ArrayList<NscripterTextButton>()
+        var cursor = 0
+        while (cursor < text.length) {
+            if (text[cursor] == '<') {
+                val numberEnd = text.indexOf('>', cursor + 1)
+                val number = if (numberEnd > cursor + 1) text.substring(cursor + 1, numberEnd).toIntOrNull() else null
+                val textEnd = if (number != null) text.indexOf('>', numberEnd + 1) else -1
+                if (number != null && textEnd >= 0) {
+                    val label = text.substring(numberEnd + 1, textEnd)
+                    val start = output.length
+                    output.append(label)
+                    if (label.isNotEmpty()) buttons += NscripterTextButton(number, start, output.length)
+                    cursor = textEnd + 1
+                    continue
+                }
+            }
+            output.append(text[cursor])
+            cursor++
+        }
+        return output.toString() to buttons
     }
 
     private fun createTextPrintSteps(text: String): List<TextPrintStep> {
