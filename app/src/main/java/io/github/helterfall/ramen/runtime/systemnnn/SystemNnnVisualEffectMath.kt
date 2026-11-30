@@ -1110,10 +1110,10 @@ internal object SystemNnnVisualEffectMath {
         )
 
     /**
-     * Applies STRETCHBLT using the native destination offset from logical-screen
-     * center. The rectangle supplies the destination extent; its x/y are offsets,
-     * not absolute coordinates. This preserves native anchoring for bitmaps that
-     * are wider or taller than the logical game viewport.
+     * Applies STRETCHBLT using native destination offsets from logical-screen
+     * center. baseRect supplies the destination extent; destinationOffsetX/Y
+     * are the original lp->dst.left/top operands, not absolute screen positions.
+     * This preserves native anchoring for bitmaps wider or taller than the viewport.
      */
     fun stretchBltPlacement(
         baseRect: SystemNnnNativeRect,
