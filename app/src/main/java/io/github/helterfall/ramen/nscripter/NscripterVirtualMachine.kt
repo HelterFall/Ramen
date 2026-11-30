@@ -933,7 +933,13 @@ class NscripterVirtualMachine(
             "lookback" -> return true
             "auto", "automode" -> {
                 autoMode = !autoMode
-                waitState = WaitState.NONE
+                if (autoMode && waitState in setOf(WaitState.TAP, WaitState.TAP_CONTINUE, WaitState.PAGE)) {
+                    pendingWaitMillis = autoModeTimeMillis
+                    waitState = WaitState.TIMER
+                } else if (!autoMode) {
+                    waitState = WaitState.NONE
+                    pendingWaitMillis = 0
+                }
                 return true
             }
             "rmenu" -> return true
