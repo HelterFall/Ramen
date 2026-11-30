@@ -1109,6 +1109,26 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun bclearRemovesButtonDefinitionsButKeepsTheBtndefImage() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            btndef "menu.png"
+            btn 1, 10, 20, 30, 40, 0, 0
+            bclear
+            btn 2, 15, 25, 35, 45, 0, 45
+            btnwait %selected
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        assertEquals("menu.png", wait.scene.buttonDefinition)
+        assertEquals(listOf(2), wait.scene.buttons.map { it.buttonNumber })
+    }
+
+    @Test
     fun spriteButtonsBecomeVisibleOnlyWhenButtonWaitStarts() {
         val program = NscripterScriptProgram.parse(
             """
