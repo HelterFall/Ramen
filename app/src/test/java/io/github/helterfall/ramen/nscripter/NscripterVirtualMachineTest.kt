@@ -1109,6 +1109,25 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun spriteButtonsBecomeVisibleOnlyWhenButtonWaitStarts() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsph 2, "hidden-button.png", 40, 60
+            spbtn 2, 7
+            btnwait %selected
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        assertTrue(wait.scene.sprites.single { it.number == 2 }.visible)
+        assertEquals(7, wait.scene.buttons.single().buttonNumber)
+        assertEquals(2, wait.scene.buttons.single().spriteNumber)
+    }
+
+    @Test
     fun btnwaitDeletesSelectedButtonsButBtnwait2KeepsThem() {
         fun run(command: String): NscripterSceneState {
             val program = NscripterScriptProgram.parse(
