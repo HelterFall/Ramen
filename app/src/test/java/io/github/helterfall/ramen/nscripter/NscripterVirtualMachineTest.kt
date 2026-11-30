@@ -933,6 +933,50 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun automodeRmenuActionUsesConfiguredAutomaticAdvanceDelay() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            automode_time 250
+            rmenu "Auto", automode
+            game
+            *start
+            Hello@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        assertTrue(vm.performMenuAction("automode"))
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.TimedWait)
+        assertEquals(250, (wait as NscripterVmYield.TimedWait).milliseconds)
+        vm.completeTimedWait()
+        assertTrue(vm.resume() is NscripterVmYield.Finished)
+    }
+
+    @Test
+    fun windoweraseHidesTextWindowUntilNextTapThenRestoresIt() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            Hello@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        assertTrue(vm.snapshot().textWindowVisible)
+        assertTrue(vm.performMenuAction("windowerase"))
+        val erased = vm.resume()
+        assertTrue(erased is NscripterVmYield.Dialogue)
+        assertFalse(erased.scene.textWindowVisible)
+        assertTrue(vm.acceptTap())
+        assertTrue(vm.snapshot().textWindowVisible)
+        assertTrue(vm.resume() is NscripterVmYield.Finished)
+    }
+
+    @Test
     fun predeclaredImageButtonsDoNotBlockNormalDialogueTap() {
         val program = NscripterScriptProgram.parse(
             """
