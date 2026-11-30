@@ -276,8 +276,8 @@ fun SystemNnnPlayerScreen(
         collectSystemNnnScreenEffectPrefixFrames(
             layer = screenEffectPrefixCaptureLayer,
             frames = snapshotFlow { screenEffectFrame },
-            targetWidth = referenceWidth.roundToInt().coerceAtLeast(1),
-            targetHeight = referenceHeight.roundToInt().coerceAtLeast(1)
+            targetWidth = state.logicalWidth.coerceAtLeast(1),
+            targetHeight = state.logicalHeight.coerceAtLeast(1)
         ) { requestedFrame, captured, failure ->
             failure?.let {
                 SystemNnnDiagnosticLog.active?.recordException(
