@@ -47,7 +47,7 @@ class NscripterPlayerActivity : ComponentActivity() {
                     timedWaitMillis = timedWait,
                     timerToken = timedWaitToken,
                     transitionDurationMillis = transitionDuration,
-                    canOpenSystemMenu = vm?.isRightClickEnabled() == true,
+                    canOpenSystemMenu = vm?.canHandleRightClick() == true,
                     onRequestSystemMenu = { requestSystemMenu(fromRightClick = true) },
                     isLoading = loading,
                     isEnded = ended,
