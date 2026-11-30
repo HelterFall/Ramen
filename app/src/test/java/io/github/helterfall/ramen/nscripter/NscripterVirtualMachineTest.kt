@@ -888,6 +888,79 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun textButtonsWorkDuringBtnwaitAndTextbtnoffOnlyDisablesNextBtnwait() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            <1Save> <2Load>
+            btnwait %button
+            if %button == 2 goto *selected
+            not-selected
+            end
+            *selected
+            selected
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        assertTrue(wait.scene.buttonWaitActive)
+        assertTrue(wait.scene.textButtonsEnabled)
+        assertEquals(listOf(1, 2), wait.scene.textButtons.map { it.number })
+
+        vm.acceptButton(2)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("selected", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+
+        val disabledProgram = NscripterScriptProgram.parse(
+            """
+            *start
+            <1Save>
+            textbtnoff
+            btnwait %button
+            end
+            """.trimIndent()
+        )
+        val disabledVm = NscripterVirtualMachine(disabledProgram, MemorySaveStore())
+        val disabledWait = disabledVm.resume()
+        assertTrue(disabledWait is NscripterVmYield.ButtonWait)
+        assertFalse(disabledWait.scene.textButtonsEnabled)
+        assertTrue(disabledVm.acceptTap())
+        disabledVm.resume()
+        assertTrue(disabledVm.snapshot().textButtonsEnabled)
+    }
+
+    @Test
+    fun getcursorposReturnsTheNextCharacterInsertionCoordinates() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            setwindow 12, 18, 20, 4, 12, 16, 0, 2, 0, 0, 0, transparent, 0, 0, 300, 200
+            Hello@
+            getcursorpos %x, %y
+            if %x == 12 goto *check_y
+            wrong-x
+            end
+            *check_y
+            if %y == 36 goto *correct
+            wrong-y
+            end
+            *correct
+            cursor-correct
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        assertTrue(vm.acceptTap())
+        val result = vm.resume()
+        assertTrue(result is NscripterVmYield.Dialogue)
+        assertEquals("cursor-correct", (result as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
     fun rmenuIsParsedSeparatelyFromTextGosubAndRgosubRunsOnSystemMenuGesture() {
         val program = NscripterScriptProgram.parse(
             """
