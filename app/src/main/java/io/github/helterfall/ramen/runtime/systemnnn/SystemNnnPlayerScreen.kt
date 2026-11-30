@@ -344,9 +344,8 @@ fun SystemNnnPlayerScreen(
             .associateBy { it.layerIndex }
         val renderedSprites = rendererSpritesByLayer.values.sortedBy { it.layerIndex }
         val rendererStandaloneLayerEffects = state.layerEffects.filter { effect ->
-            SystemNnnVisualEffectMath.shouldRenderStandaloneLayerEffect(
-                effect.effectId, rendererSpritesByLayer[effect.layerIndex]?.nativeEffectId
-            )
+            SystemNnnVisualEffectMath.hasStandaloneLayerPainter(effect.effectId) &&
+                rendererSpritesByLayer[effect.layerIndex]?.nativeEffectId != effect.effectId
         }
         val rendererLayerOrder = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
             bitmapLayerIndices = rendererSpritesByLayer.keys,
@@ -847,9 +846,8 @@ fun SystemNnnPlayerScreen(
                     val spritesByLayer = (state.bufferedSprites + state.sprites)
                         .associateBy { it.layerIndex }
                     val standaloneLayerEffects = state.layerEffects.filter { effect ->
-                        SystemNnnVisualEffectMath.shouldRenderStandaloneLayerEffect(
-                            effect.effectId, spritesByLayer[effect.layerIndex]?.nativeEffectId
-                        )
+                        SystemNnnVisualEffectMath.hasStandaloneLayerPainter(effect.effectId) &&
+                            spritesByLayer[effect.layerIndex]?.nativeEffectId != effect.effectId
                     }
                     val renderLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
                         bitmapLayerIndices = spritesByLayer.keys,

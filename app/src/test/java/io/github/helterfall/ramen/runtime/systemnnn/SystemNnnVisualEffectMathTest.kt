@@ -59,27 +59,6 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun sameLayerFillRunsItsNativePrintButDoesNotBlitTheSourcePicture() {
-        assertTrue(SystemNnnVisualEffectMath.shouldRenderStandaloneLayerEffect(54, 54))
-        assertFalse(SystemNnnVisualEffectMath.shouldDrawPlainLayerBitmap(54, emptyList()))
-        val defaultFillColor = SystemNnnVisualEffectMath.nativeScreenColor(emptyList())
-        assertEquals(0, defaultFillColor.red)
-        assertEquals(0, defaultFillColor.green)
-        assertEquals(0, defaultFillColor.blue)
-
-        // These effects also need their independent Print() pass alongside a bitmap.
-        for (effectId in listOf(10, 11, 55)) {
-            assertTrue(SystemNnnVisualEffectMath.shouldRenderStandaloneLayerEffect(effectId, effectId))
-        }
-        // These effects already own their bitmap drawing path and must not be duplicated.
-        for (effectId in listOf(17, 29, 82, 100, 50)) {
-            assertFalse(SystemNnnVisualEffectMath.shouldRenderStandaloneLayerEffect(effectId, effectId))
-        }
-        assertTrue(SystemNnnVisualEffectMath.shouldDrawPlainLayerBitmap(10, emptyList()))
-        assertTrue(SystemNnnVisualEffectMath.shouldDrawPlainLayerBitmap(55, emptyList()))
-    }
-
-    @Test
     fun nativeKeUsesTheRuntimeCountMaximumInsteadOfScriptParameterZero() {
         val introParameters = listOf(1, 32, 32, 16, 0, 10, 5, 1, 12, 81, 4, 120)
 
@@ -255,7 +234,7 @@ class SystemNnnVisualEffectMathTest {
         assertTrue(SystemNnnVisualEffectMath.shouldDrawPlainLayerBitmap(100, listOf(20, 20, 0, 25, 25, 1)))
 
         val fallbackEffects = listOf(
-            8, 9, 19, 40, 61, 90,
+            8, 9, 19, 40, 54, 61, 90,
             93, 94, 95, 107, 110, 113, 124, 125, 126, 127, 131, 132
         )
         for (effectId in fallbackEffects) {
