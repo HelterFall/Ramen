@@ -9,12 +9,24 @@ data class Hsp3ScannedOpcode(val tokenType: Int, val opcodeId: Long, val count: 
 data class Hsp3ScannedUnsupportedCommand(
     val tokenType: Int, val opcodeId: Int, val codeOffset: Int, val detail: String
 )
+data class Hsp3AxRuntimeAnalysis(
+    val performed: Boolean = false,
+    val completed: Boolean = false,
+    val instructionsExecuted: Long = 0L,
+    val instructionLimit: Int = 0,
+    val status: String = "NOT_RUN",
+    val stopReason: String? = null,
+    val diagnostics: List<Hsp3VmRuntimeDiagnostic> = emptyList(),
+    val notes: List<String> = emptyList()
+)
+
 data class Hsp3AxScanReport(
     val format: String,
     val hspVersion: Long,
     val opcodeCount: Int,
     val opcodes: List<Hsp3ScannedOpcode>,
-    val unsupportedCommands: List<Hsp3ScannedUnsupportedCommand>
+    val unsupportedCommands: List<Hsp3ScannedUnsupportedCommand>,
+    val runtimeAnalysis: Hsp3AxRuntimeAnalysis = Hsp3AxRuntimeAnalysis()
 ) {
     fun toJson(): String = buildString {
         append("{\n  \"format\": ").append(jsonString(format))
@@ -37,7 +49,38 @@ data class Hsp3AxScanReport(
             append(", \"detail\": ").append(jsonString(command.detail)).append('}')
         }
         if (unsupportedCommands.isNotEmpty()) append("\n  ")
-        append("]\n}\n")
+        append("],\n  \"runtimeAnalysis\": {")
+        append("\n    \"mode\": \"bounded_vm_diagnostic\",")
+        append("\n    \"scope\": \"reachable_control_flow_paths_only\",")
+        append("\n    \"sideEffects\": \"file_writes_audio_and_native_dll_hpi_suppressed\",")
+        append("\n    \"performed\": ").append(runtimeAnalysis.performed)
+        append(",\n    \"completed\": ").append(runtimeAnalysis.completed)
+        append(",\n    \"status\": ").append(jsonString(runtimeAnalysis.status))
+        append(",\n    \"instructionsExecuted\": ").append(runtimeAnalysis.instructionsExecuted)
+        append(",\n    \"instructionLimit\": ").append(runtimeAnalysis.instructionLimit)
+        append(",\n    \"stopReason\": ")
+            .append(runtimeAnalysis.stopReason?.let(::jsonString) ?: "null")
+        append(",\n    \"diagnostics\": [")
+        runtimeAnalysis.diagnostics.forEachIndexed { index, diagnostic ->
+            if (index > 0) append(',')
+            append("\n      {\"pc\": ").append(diagnostic.programCounter)
+            append(", \"codeOffset\": ").append(diagnostic.codeOffset)
+            append(", \"instruction\": ").append(jsonString(diagnostic.instruction))
+            append(", \"commandType\": ").append(diagnostic.commandType?.toString() ?: "null")
+            append(", \"commandId\": ").append(diagnostic.commandId?.toString() ?: "null")
+            append(", \"exception\": ").append(jsonString(diagnostic.exceptionType))
+            append(", \"message\": ").append(jsonString(diagnostic.message))
+            append(", \"hostLocation\": ").append(jsonString(diagnostic.hostLocation))
+            append(", \"occurrences\": ").append(diagnostic.occurrences).append('}')
+        }
+        if (runtimeAnalysis.diagnostics.isNotEmpty()) append("\n    ")
+        append("],\n    \"notes\": [")
+        runtimeAnalysis.notes.forEachIndexed { index, note ->
+            if (index > 0) append(',')
+            append("\n      ").append(jsonString(note))
+        }
+        if (runtimeAnalysis.notes.isNotEmpty()) append("\n    ")
+        append("]\n  }\n}\n")
     }
 
     @Throws(IOException::class)
@@ -73,7 +116,10 @@ object Hsp3AxStaticScanner {
 
     /** Static-only opcode inventory. No VM code executes and no assets are opened. */
     @Throws(IOException::class)
-    fun scan(program: Hsp3Program): Hsp3AxScanReport {
+    fun scan(
+        program: Hsp3Program,
+        runtimeAnalysis: Hsp3AxRuntimeAnalysis = Hsp3AxRuntimeAnalysis()
+    ): Hsp3AxScanReport {
         val tokens = try { program.tokens().toList() }
         catch (error: Exception) {
             throw IOException("HSP SCAN could not read the CS token stream: ${error.message}", error)
@@ -109,6 +155,9 @@ object Hsp3AxStaticScanner {
         val opcodes = counts.entries.map { (key, count) ->
             Hsp3ScannedOpcode(key.first, key.second, count)
         }.sortedWith(compareBy({ it.tokenType }, { it.opcodeId }))
-        return Hsp3AxScanReport("ramen-hsp3-scan-v1", program.header.version, heads.size, opcodes, unsupported)
+        return Hsp3AxScanReport(
+            "ramen-hsp3-scan-v1", program.header.version, heads.size, opcodes, unsupported,
+            runtimeAnalysis
+        )
     }
 }

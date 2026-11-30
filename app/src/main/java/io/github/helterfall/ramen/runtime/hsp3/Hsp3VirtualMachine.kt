@@ -236,6 +236,18 @@ enum class Hsp3VmStatus {
     FAILED
 }
 
+data class Hsp3VmRuntimeDiagnostic(
+    val programCounter: Int,
+    val codeOffset: Int,
+    val instruction: String,
+    val commandType: Int?,
+    val commandId: Int?,
+    val exceptionType: String,
+    val message: String,
+    val hostLocation: String,
+    val occurrences: Int = 1
+)
+
 data class Hsp3VmSnapshot(
     val programCounter: Int,
     val executedInstructions: Long,
@@ -245,7 +257,8 @@ data class Hsp3VmSnapshot(
     val values: Map<Int, Hsp3RuntimeValue> = emptyMap(),
     val yieldDelayMillis: Long = 0L,
     val arrayValues: Map<Pair<Int, List<Int>>, Hsp3RuntimeValue> = emptyMap(),
-    val diagnostics: List<String> = emptyList()
+    val diagnostics: List<String> = emptyList(),
+    val runtimeDiagnostics: List<Hsp3VmRuntimeDiagnostic> = emptyList()
 )
 
 /**
@@ -263,7 +276,9 @@ class Hsp3VirtualMachine(
     private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     private val externalLibraries: io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest =
         io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest.EMPTY,
-    private val externalCallShim: Hsp3ExternalCallShim = Hsp3ExternalCallShim()
+    private val externalCallShim: Hsp3ExternalCallShim = Hsp3ExternalCallShim(),
+    /** Diagnostic-only execution records command failures and advances past the failed instruction. */
+    private val collectRuntimeDiagnostics: Boolean = false
 ) {
     private data class RepeatFrame(
         val bodyStart: Int,
@@ -302,6 +317,7 @@ class Hsp3VirtualMachine(
     private var referenceDouble = 0.0
     private var randomGenerator = java.util.Random()
     private val vmDiagnostics = mutableListOf<String>()
+    private val runtimeDiagnosticRecords = linkedMapOf<String, Hsp3VmRuntimeDiagnostic>()
     private val handledExternalCallKeys = mutableSetOf<String>()
     private data class ModuleFrame(
         val functionIndex: Int,
@@ -367,7 +383,8 @@ class Hsp3VirtualMachine(
                 remainingBudget -= 1
                 executedInstructions += 1
 
-                when (instruction) {
+                try {
+                    when (instruction) {
                     is Hsp3Instruction.Screen -> {
                         graphics.screen(instruction.id, instruction.width, instruction.height)
                         programCounter += 1
@@ -785,19 +802,22 @@ class Hsp3VirtualMachine(
                         }
                         val remaining = if (deadline > now) deadline - now else 0L
                         programCounter += 1
-                        if (remaining > 0L) {
+                        if (remaining > 0L && !collectRuntimeDiagnostics) {
                             pendingAwaitDeadlineMillis = deadline
                             status = Hsp3VmStatus.YIELDED
                             yieldDelayMillis = remaining
                             return snapshot(includeState)
                         }
+                        if (collectRuntimeDiagnostics) pendingAwaitDeadlineMillis = null
                         lastAwaitTickMillis = now
                     }
                     Hsp3Instruction.Wait -> {
                         programCounter += 1
-                        status = Hsp3VmStatus.YIELDED
-                        yieldDelayMillis = DEFAULT_WAIT_MS
-                        return snapshot(includeState)
+                        if (!collectRuntimeDiagnostics) {
+                            status = Hsp3VmStatus.YIELDED
+                            yieldDelayMillis = DEFAULT_WAIT_MS
+                            return snapshot(includeState)
+                        }
                     }
                     is Hsp3Instruction.WaitFor -> {
                         val requestedDelay = instruction.delayExpression
@@ -805,12 +825,12 @@ class Hsp3VirtualMachine(
                             ?: instruction.delayMillis
                         val delay = requestedDelay.coerceIn(0L, MAX_WAIT_MS)
                         programCounter += 1
-                        if (delay > 0L) {
+                        if (delay > 0L && !collectRuntimeDiagnostics) {
                             status = Hsp3VmStatus.YIELDED
                             yieldDelayMillis = delay
                             return snapshot(includeState)
                         }
-                        // OpenHSP code_exec_wait() continues immediately when waitcount <= 0.
+                        // Diagnostic scans ignore time delays and inspect the next reachable instruction.
                     }
                     Hsp3Instruction.End -> {
                         status = Hsp3VmStatus.ENDED
@@ -824,6 +844,16 @@ class Hsp3VirtualMachine(
                         vmDiagnostics += "$message (skipped; no Android host handler)."
                         programCounter += 1
                     }
+                    }
+                } catch (error: Exception) {
+                    if (!collectRuntimeDiagnostics) throw error
+                    recordRuntimeDiagnostic(currentInstructionIndex, instruction, error)
+                    // The scan is best-effort: keep the VM state accumulated so far,
+                    // skip this failed instruction and continue discovering later failures.
+                    programCounter = currentInstructionIndex + 1
+                    status = Hsp3VmStatus.READY
+                    yieldDelayMillis = 0L
+                    pendingAwaitDeadlineMillis = null
                 }
             }
             if (remainingBudget == 0 && programCounter in instructions.indices) {
@@ -862,8 +892,54 @@ class Hsp3VirtualMachine(
             errorMessage = error.javaClass.simpleName + ": " + reason +
                 "; PC=" + currentInstructionIndex + "; " + sourceLocation +
                 "; " + commandContext + "; " + hostLocation
+            recordRuntimeDiagnostic(currentInstructionIndex, currentInstruction, error)
             vmDiagnostics += "Runtime stopped: " + errorMessage
             return snapshot(includeState)
+        }
+    }
+
+    private fun recordRuntimeDiagnostic(
+        programCounter: Int,
+        instruction: Hsp3Instruction?,
+        error: Exception
+    ) {
+        val commandType = when (instruction) {
+            is Hsp3Instruction.NativeCommand -> instruction.commandType
+            is Hsp3Instruction.Unsupported -> instruction.commandType
+            else -> null
+        }
+        val commandId = when (instruction) {
+            is Hsp3Instruction.NativeCommand -> instruction.commandId
+            is Hsp3Instruction.Unsupported -> instruction.commandId
+            else -> null
+        }
+        val instructionName = when (instruction) {
+            null -> "unknown"
+            is Hsp3Instruction.NativeCommand -> "native"
+            is Hsp3Instruction.Unsupported -> "unsupported"
+            else -> instruction.javaClass.simpleName
+        }
+        val runtimeFrame = error.stackTrace.firstOrNull {
+            it.className.startsWith("io.github.helterfall.ramen.")
+        }
+        val hostLocation = runtimeFrame?.let {
+            it.className.substringAfterLast('.') + "." + it.methodName +
+                "(" + it.fileName + ":" + it.lineNumber + ")"
+        } ?: "host location unavailable"
+        val message = error.message ?: error.javaClass.simpleName
+        val codeOffset = instruction?.sourceCodeOffset ?: -1
+        val key = listOf(
+            programCounter.toString(), codeOffset.toString(), commandType.toString(),
+            commandId.toString(), error.javaClass.name, message, hostLocation
+        ).joinToString("|")
+        val previous = runtimeDiagnosticRecords[key]
+        runtimeDiagnosticRecords[key] = if (previous == null) {
+            Hsp3VmRuntimeDiagnostic(
+                programCounter, codeOffset, instructionName, commandType, commandId,
+                error.javaClass.simpleName, message, hostLocation
+            )
+        } else {
+            previous.copy(occurrences = previous.occurrences + 1)
         }
     }
 
@@ -883,7 +959,8 @@ class Hsp3VirtualMachine(
                 values = emptyMap(),
                 yieldDelayMillis = yieldDelayMillis,
                 arrayValues = emptyMap(),
-                diagnostics = emptyList()
+                diagnostics = if (collectRuntimeDiagnostics) vmDiagnostics.toList() else emptyList(),
+                runtimeDiagnostics = runtimeDiagnosticRecords.values.toList()
             )
         }
 
@@ -897,7 +974,8 @@ class Hsp3VirtualMachine(
             values = variables.toMap(),
             yieldDelayMillis = yieldDelayMillis,
             arrayValues = arrayValues.toMap(),
-            diagnostics = vmDiagnostics.toList()
+            diagnostics = vmDiagnostics.toList(),
+            runtimeDiagnostics = runtimeDiagnosticRecords.values.toList()
         )
     }
 
@@ -1218,6 +1296,13 @@ class Hsp3VirtualMachine(
             operation()
         } catch (error: Exception) {
             vmDiagnostics += "Optional HSP host operation $label failed: ${error.message ?: error.javaClass.simpleName}"
+            if (collectRuntimeDiagnostics) {
+                recordRuntimeDiagnostic(
+                    programCounter,
+                    activeInstructions.getOrNull(programCounter),
+                    error
+                )
+            }
         }
     }
 

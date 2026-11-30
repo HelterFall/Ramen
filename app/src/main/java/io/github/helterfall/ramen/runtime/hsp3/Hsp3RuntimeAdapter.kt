@@ -479,6 +479,85 @@ class Hsp3RuntimeAdapter(
     // External imports are parsed as metadata and handled by Hsp3ExternalCallShim.
     // Native DLL/HPI code is never loaded on Android.
 
+    /**
+     * Bounded diagnostic execution for SCAN. Asset reads are allowed; file
+     * mutations, audio output, native imports and bitmap allocations are suppressed.
+     */
+    @Throws(IOException::class)
+    fun diagnoseRuntime(
+        prepared: Hsp3PreparedGame,
+        assetRoot: File? = null,
+        instructionLimit: Int = DEFAULT_DIAGNOSTIC_INSTRUCTION_LIMIT
+    ): Hsp3AxRuntimeAnalysis {
+        require(instructionLimit > 0)
+        val assets = DpmxAssetRepository(
+            prepared.executable, prepared.container, keyResolver, assetRoot
+        )
+        val graphics = Hsp3DiagnosticGraphics(assets::open)
+        try {
+            val instructions = Hsp3BytecodeDecoder().decode(prepared.program)
+            val vm = Hsp3VirtualMachine(
+                graphics = graphics,
+                fileStorage = Hsp3DiagnosticReadOnlyStorage(assets),
+                audio = Hsp3UnavailableAudioPlayer,
+                externalLibraries = prepared.program.externalLibraries,
+                collectRuntimeDiagnostics = true
+            )
+            val snapshot = vm.runSlice(
+                instructions,
+                instructionBudget = instructionLimit,
+                includeState = false
+            )
+            val completed = snapshot.status == Hsp3VmStatus.ENDED
+            val budgetExhausted = snapshot.status == Hsp3VmStatus.YIELDED &&
+                snapshot.executedInstructions >= instructionLimit
+            val stopReason = when {
+                completed -> null
+                snapshot.status == Hsp3VmStatus.FAILED -> snapshot.errorMessage
+                budgetExhausted -> "Instruction limit reached; later branches may not have been inspected."
+                else -> "Diagnostic execution stopped with VM status " + snapshot.status + "."
+            }
+            return Hsp3AxRuntimeAnalysis(
+                performed = true,
+                completed = completed,
+                instructionsExecuted = snapshot.executedInstructions,
+                instructionLimit = instructionLimit,
+                status = snapshot.status.name,
+                stopReason = stopReason,
+                diagnostics = snapshot.runtimeDiagnostics,
+                notes = snapshot.diagnostics
+            )
+        } catch (error: Exception) {
+            return Hsp3AxRuntimeAnalysis(
+                performed = true,
+                completed = false,
+                instructionLimit = instructionLimit,
+                status = "FAILED",
+                stopReason = error.message ?: error.javaClass.simpleName,
+                diagnostics = listOf(
+                    Hsp3VmRuntimeDiagnostic(
+                        programCounter = -1,
+                        codeOffset = -1,
+                        instruction = "diagnosticSetup",
+                        commandType = null,
+                        commandId = null,
+                        exceptionType = error.javaClass.simpleName,
+                        message = error.message ?: error.javaClass.simpleName,
+                        hostLocation = error.stackTrace.firstOrNull {
+                            it.className.startsWith("io.github.helterfall.ramen.")
+                        }?.let {
+                            it.className.substringAfterLast('.') + "." + it.methodName +
+                                "(" + it.fileName + ":" + it.lineNumber + ")"
+                        } ?: "host location unavailable"
+                    )
+                )
+            )
+        } finally {
+            graphics.close()
+            assets.close()
+        }
+    }
+
     @Throws(IOException::class)
     fun createSession(
         executable: File,
@@ -524,6 +603,7 @@ class Hsp3RuntimeAdapter(
         const val ENGINE_LABEL = "Hot Soup Processor 3.1 (DPMX)"
         const val START_SCRIPT_NAME = "start.ax"
         private const val DEFAULT_MAX_SCRIPT_SIZE_BYTES = 16L * 1024L * 1024L
+        private const val DEFAULT_DIAGNOSTIC_INSTRUCTION_LIMIT = 250_000
     }
 }
 

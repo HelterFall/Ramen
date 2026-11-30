@@ -44,6 +44,52 @@ class Hsp3AxStaticScannerTest {
         }
     }
 
+    @Test
+    fun runtimeDiagnosticsAreIncludedInExistingScanJson() {
+        val directory = Files.createTempDirectory("ramen-hsp-scan-runtime").toFile()
+        try {
+            val ax = File(directory, "start.ax")
+            ax.writeBytes(createAx())
+            val runtime = Hsp3AxRuntimeAnalysis(
+                performed = true,
+                completed = true,
+                instructionsExecuted = 913L,
+                instructionLimit = 250_000,
+                status = "ENDED",
+                notes = listOf("Unsupported HSP system variable ID 88; defaulted to 0."),
+                diagnostics = listOf(
+                    Hsp3VmRuntimeDiagnostic(
+                        programCounter = 91,
+                        codeOffset = 0x5E8,
+                        instruction = "native",
+                        commandType = Hsp3CommandIds.TYPE_EXTCMD,
+                        commandId = Hsp3CommandIds.SCREEN,
+                        exceptionType = "IllegalArgumentException",
+                        message = "HSP screen requested 9000x120; axis limit is 8192.",
+                        hostLocation = "Hsp3DiagnosticGraphics.createSurface(Hsp3RuntimeDiagnostics.kt:42)"
+                    )
+                )
+            )
+            val json = Hsp3AxStaticScanner.scan(
+                Hsp3BytecodeLoader().load(ax),
+                runtime
+            ).toJson()
+
+            assertTrue(json.contains("\"runtimeAnalysis\""))
+            assertTrue(json.contains("\"mode\": \"bounded_vm_diagnostic\""))
+            assertTrue(json.contains("\"sideEffects\":"))
+            assertTrue(json.contains("\"notes\""))
+            assertTrue(json.contains("system variable ID 88"))
+            assertTrue(json.contains("\"instructionsExecuted\": 913"))
+            assertTrue(json.contains("\"pc\": 91"))
+            assertTrue(json.contains("\"codeOffset\": 1512"))
+            assertTrue(json.contains("\"commandId\": 42"))
+            assertTrue(json.contains("Hsp3DiagnosticGraphics.createSurface"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun createAx(): ByteArray {
         val bytes = ByteArray(0x78)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes)

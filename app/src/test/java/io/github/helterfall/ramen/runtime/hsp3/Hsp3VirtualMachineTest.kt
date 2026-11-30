@@ -1179,6 +1179,54 @@ class Hsp3VirtualMachineTest {
         assertTrue(graphics.calls.any { it.startsWith("gcopy:3:") })
         assertTrue(graphics.calls.any { it.startsWith("celput:3:") })
     }
+    @Test
+    fun diagnosticVmCollectsMultipleRuntimeFailuresAndKeepsScanning() {
+        val graphics = Hsp3DiagnosticGraphics { null }
+        try {
+            fun integer(value: Int) = Hsp3Expression(
+                Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+            )
+            val first = Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.SCREEN,
+                listOf(integer(0), integer(9000), integer(120))
+            ).also { it.sourceCodeOffset = 0x5E8 }
+            val second = Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.BUFFER,
+                listOf(integer(2), integer(8192), integer(8192))
+            ).also { it.sourceCodeOffset = 0x620 }
+            val snapshot = Hsp3VirtualMachine(
+                graphics = graphics,
+                collectRuntimeDiagnostics = true
+            ).runSlice(
+                listOf(
+                    first,
+                    second,
+                    Hsp3Instruction.SetInt(77, 1234),
+                    Hsp3Instruction.End
+                )
+            )
+
+            assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+            assertEquals(1234, snapshot.variables[77])
+            assertEquals(2, snapshot.runtimeDiagnostics.size)
+            assertEquals(0x5E8, snapshot.runtimeDiagnostics[0].codeOffset)
+            assertEquals(0x620, snapshot.runtimeDiagnostics[1].codeOffset)
+            assertEquals(Hsp3CommandIds.TYPE_EXTCMD, snapshot.runtimeDiagnostics[0].commandType)
+            assertEquals(Hsp3CommandIds.SCREEN, snapshot.runtimeDiagnostics[0].commandId)
+            assertEquals(Hsp3CommandIds.BUFFER, snapshot.runtimeDiagnostics[1].commandId)
+            assertTrue(snapshot.runtimeDiagnostics.all {
+                it.exceptionType == "IllegalArgumentException" &&
+                    it.hostLocation.contains("Hsp3DiagnosticGraphics.createSurface")
+            })
+            assertTrue(snapshot.runtimeDiagnostics[0].message.contains("9000x120"))
+            assertTrue(snapshot.runtimeDiagnostics[1].message.contains("pixels total"))
+        } finally {
+            graphics.close()
+        }
+    }
+
     private class RecordingGraphics : Hsp3Graphics {
         val calls = mutableListOf<String>()
 

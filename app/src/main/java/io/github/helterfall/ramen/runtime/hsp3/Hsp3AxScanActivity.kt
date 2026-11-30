@@ -82,8 +82,9 @@ class Hsp3AxScanActivity : ComponentActivity() {
         executor.execute {
             try {
                 val gameDirectory = resolvePrivateGameDirectory(game)
-                val prepared = prepareGame(gameDirectory)
-                val report = Hsp3AxStaticScanner.scan(prepared.program)
+                val (adapter, prepared) = prepareGame(gameDirectory)
+                val runtimeAnalysis = adapter.diagnoseRuntime(prepared, gameDirectory)
+                val report = Hsp3AxStaticScanner.scan(prepared.program, runtimeAnalysis)
                 val output = File(cacheDir, "hsp3-scan/${game.id}-start.ax.json")
                 report.writeJson(output)
                 val json = output.readText(Charsets.UTF_8)
@@ -91,7 +92,7 @@ class Hsp3AxScanActivity : ComponentActivity() {
                     if (!isFinishing && !isDestroyed) {
                         scanState.value = Hsp3AxScanUiState(
                             loading = false,
-                            message = "SCAN завершён для ${prepared.executable.name}",
+                            message = "SCAN завершён для ${prepared.executable.name}; runtime issues: ${report.runtimeAnalysis.diagnostics.size}",
                             json = json,
                             fileName = output.name,
                             opcodeCount = report.opcodeCount,
@@ -130,7 +131,7 @@ class Hsp3AxScanActivity : ComponentActivity() {
         return gameDirectory
     }
 
-    private fun prepareGame(gameDirectory: File): Hsp3PreparedGame {
+    private fun prepareGame(gameDirectory: File): Pair<Hsp3RuntimeAdapter, Hsp3PreparedGame> {
         val executables = gameDirectory.walkTopDown()
             .maxDepth(MAX_GAME_SCAN_DEPTH)
             .filter { it.isFile && it.extension.equals("exe", ignoreCase = true) }
@@ -148,8 +149,9 @@ class Hsp3AxScanActivity : ComponentActivity() {
         var lastError: Exception? = null
         for (executable in executables) {
             try {
-                // prepare() decrypts and validates start.ax without constructing or running a VM.
-                return Hsp3RuntimeAdapter().prepareForStaticScan(executable)
+                // Keep the adapter instance so runtime analysis reuses its resolved DPMX key context.
+                val adapter = Hsp3RuntimeAdapter()
+                return adapter to adapter.prepareForStaticScan(executable)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -206,7 +208,7 @@ private fun Hsp3AxScanScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "HSP3 STATIC SCAN",
+                        "HSP3 SCAN + RUNTIME DIAGNOSTICS",
                         color = Color(0xFFF2B766),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -236,7 +238,7 @@ private fun Hsp3AxScanScreen(
                         CircularProgressIndicator(color = Color(0xFFF2B766))
                         Spacer(Modifier.size(12.dp))
                         Text(
-                            "Расшифровка и разбор .ax. Код игры не выполняется.",
+                            "Статический разбор + ограниченный VM diagnostic pass. Файловая запись, аудио и native DLL/HPI отключены.",
                             color = Color(0xFFA8ADB7),
                             fontSize = 12.sp
                         )
@@ -244,7 +246,7 @@ private fun Hsp3AxScanScreen(
                 }
             } else if (state.json != null) {
                 Text(
-                    "Опкодов: ${state.opcodeCount} · неподдержанных/ошибочных команд: ${state.unsupportedCount}",
+                    "Опкодов: ${state.opcodeCount} · неподдержанных команд: ${state.unsupportedCount}",
                     color = Color(0xFFA8ADB7),
                     fontSize = 12.sp
                 )
