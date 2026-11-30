@@ -933,6 +933,49 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun predeclaredImageButtonsDoNotBlockNormalDialogueTap() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsp 4, "menu-button.png", 40, 50
+            bsp 4
+            Hello@
+            after-text
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.Dialogue)
+        assertEquals("Hello\\n", (first as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals(4, first.scene.buttons.single().buttonNumber)
+        // Definitions exist before btnwait, but an ordinary text click must still advance.
+        assertTrue(vm.acceptTap())
+        val next = vm.resume()
+        assertTrue(next is NscripterVmYield.Dialogue)
+        assertEquals("after-text", (next as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun btndefChangeClearsPriorButtonDefinitions() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            btndef "first.png"
+            btn 1, 10, 20, 30, 40, 0, 0
+            btndef "second.png"
+            btnwait %button
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        assertEquals("second.png", wait.scene.buttonDefinition)
+        assertTrue(wait.scene.buttons.isEmpty())
+    }
+
+    @Test
     fun getcursorposReturnsTheNextCharacterInsertionCoordinates() {
         val program = NscripterScriptProgram.parse(
             """
