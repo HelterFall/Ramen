@@ -865,6 +865,22 @@ class NscripterVirtualMachine(
     fun hasTextGosub(): Boolean = textGosubDestination != null
     fun hasRightClickGosub(): Boolean = rightClickGosubDestination != null
     fun isRightClickEnabled(): Boolean = scene.rightClickEnabled
+    fun isWaitingForButtonInput(): Boolean =
+        waitState == WaitState.BUTTON || waitState == WaitState.TEXT_BUTTON
+
+    /**
+     * ONScripter reports a right-click as -1 while btnwait/textbtnwait is
+     * active. The context menu is only entered from a text click-wait.
+     */
+    fun acceptRightClickButtonInput(): Boolean {
+        if (!isWaitingForButtonInput()) return false
+        buttonResultVariable?.let { setInteger(normalizeVariable(it), -1) }
+        buttonResultVariable = null
+        waitState = WaitState.NONE
+        deleteButtonsAfterWait = false
+        scene = scene.copy(buttonWaitActive = false, textButtonWaitActive = false)
+        return true
+    }
 
     fun invokeTextGosub(): Boolean = enterTextGosub(waitState.takeIf { it != WaitState.NONE })
     fun invokeRightClickGosub(): Boolean = enterRightClickGosub()
