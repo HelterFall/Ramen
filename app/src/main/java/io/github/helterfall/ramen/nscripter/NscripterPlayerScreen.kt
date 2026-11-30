@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -50,13 +55,14 @@ fun NscripterPlayerScreen(
     timedWaitMillis: Int?,
     timerToken: Int,
     transitionDurationMillis: Int,
-    canInvokeTextGosub: Boolean,
-    onInvokeTextGosub: () -> Unit,
+    canOpenSystemMenu: Boolean,
+    onRequestSystemMenu: () -> Unit,
     isLoading: Boolean,
     isEnded: Boolean,
     errorMessage: String?,
     onTap: () -> Unit,
     onButton: (Int) -> Unit,
+    onTextButton: (Int) -> Unit,
     onWheel: (Int) -> Unit,
     onChoice: (Int) -> Unit,
     onMenu: (String) -> Unit,
@@ -87,8 +93,8 @@ fun NscripterPlayerScreen(
                     matchHeightConstraintsFirst = true
                 )
                 .background(Color.Black)
-                .pointerInput(canInvokeTextGosub, onInvokeTextGosub) {
-                    if (canInvokeTextGosub) {
+                .pointerInput(canOpenSystemMenu, onRequestSystemMenu) {
+                    if (canOpenSystemMenu) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             var invoked = false
@@ -97,7 +103,7 @@ fun NscripterPlayerScreen(
                                 if (!invoked && event.changes.count { it.pressed } >= 2) {
                                     invoked = true
                                     event.changes.forEach { it.consume() }
-                                    onInvokeTextGosub()
+                                    onRequestSystemMenu()
                                 }
                             } while (event.changes.any { it.pressed })
                         }
@@ -115,8 +121,8 @@ fun NscripterPlayerScreen(
                             event.buttonState and MotionEvent.BUTTON_SECONDARY != 0
                         val rightClick = event.action == MotionEvent.ACTION_BUTTON_PRESS &&
                             event.actionButton == MotionEvent.BUTTON_SECONDARY && secondaryButton
-                        if (canInvokeTextGosub && rightClick) {
-                            onInvokeTextGosub()
+                        if (canOpenSystemMenu && rightClick) {
+                            onRequestSystemMenu()
                             true
                         } else {
                             false
@@ -126,8 +132,9 @@ fun NscripterPlayerScreen(
                 .clickable(
                     interactionSource = screenInteractionSource,
                     indication = null,
-                    enabled = scene.buttons.isEmpty() && scene.choices.isEmpty() &&
-                        (scene.isTyping || timedWaitMillis == null) && !isEnded,
+                    enabled = (scene.buttonWaitActive || scene.textButtonWaitActive ||
+                        (scene.buttons.isEmpty() && scene.choices.isEmpty() &&
+                            (scene.isTyping || timedWaitMillis == null))) && !isEnded,
                     onClick = onTap
                 )
         ) {
@@ -185,19 +192,31 @@ fun NscripterPlayerScreen(
             }
 
             displayScene.buttons.forEach { button ->
+                val sourceBitmap = remember(button.buttonImage, resources) {
+                    if (button.spriteNumber == null) {
+                        button.buttonImage?.let { resources?.loadBitmap(it) }
+                    } else null
+                }
+                val buttonBitmap = remember(sourceBitmap, button.sourceX, button.sourceY, button.width, button.height) {
+                    if (sourceBitmap == null) null else runCatching {
+                        val x = button.sourceX.coerceIn(0, (sourceBitmap.width - 1).coerceAtLeast(0))
+                        val y = button.sourceY.coerceIn(0, (sourceBitmap.height - 1).coerceAtLeast(0))
+                        val width = button.width.coerceAtLeast(1).coerceAtMost(sourceBitmap.width - x)
+                        val height = button.height.coerceAtLeast(1).coerceAtMost(sourceBitmap.height - y)
+                        Bitmap.createBitmap(sourceBitmap, x, y, width, height)
+                    }.getOrNull()
+                }
+                if (sourceBitmap != null) {
+                    DisposableEffect(sourceBitmap) { onDispose { sourceBitmap.recycleIfNeeded() } }
+                }
+                if (buttonBitmap != null && buttonBitmap !== sourceBitmap) {
+                    DisposableEffect(buttonBitmap) { onDispose { buttonBitmap.recycleIfNeeded() } }
+                }
                 val sprite = button.spriteNumber?.let { number ->
                     displayScene.sprites.firstOrNull { it.number == number }
                 }
-                val bitmap = sprite?.let {
-                    remember(it, resources) {
-                        resources?.loadBitmap(it.image, it.transparency, it.maskFile, it.colorKey)
-                    }
-                }
-                if (bitmap != null) {
-                    DisposableEffect(bitmap) { onDispose { bitmap.recycleIfNeeded() } }
-                }
-                val width = if (button.width > 0) button.width else bitmap?.width ?: 1
-                val height = if (button.height > 0) button.height else bitmap?.height ?: 1
+                val width = if (button.width > 0) button.width else sprite?.let { screenWidth / 4 } ?: buttonBitmap?.width ?: 1
+                val height = if (button.height > 0) button.height else sprite?.let { screenHeight / 8 } ?: buttonBitmap?.height ?: 1
                 Box(
                     modifier = Modifier
                         .offset(
@@ -211,6 +230,14 @@ fun NscripterPlayerScreen(
                         .clickable { onButton(button.buttonNumber) },
                     contentAlignment = Alignment.Center
                 ) {
+                    if (buttonBitmap != null) {
+                        Image(
+                            bitmap = buttonBitmap.asImageBitmap(),
+                            contentDescription = "NScripter button " + button.buttonNumber,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.FillBounds
+                        )
+                    }
                     if (button.label.isNotBlank()) {
                         Text(button.label, color = Color.White, fontWeight = FontWeight.Bold)
                     }
@@ -314,13 +341,57 @@ fun NscripterPlayerScreen(
                         Text(it, color = Color.White, style = textStyle)
                     }
                     if (displayScene.dialogue.isNotEmpty()) {
-                        Text(
+                        val annotatedDialogue = remember(
                             displayScene.dialogue,
-                            color = Color.White,
-                            style = textStyle,
-                            maxLines = window.lines.coerceAtLeast(1),
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Clip
-                        )
+                            displayScene.textButtons,
+                            displayScene.linkColor
+                        ) {
+                            buildAnnotatedString {
+                                append(displayScene.dialogue)
+                                displayScene.textButtons.forEach { button ->
+                                    val start = button.start.coerceIn(0, length)
+                                    val end = button.end.coerceIn(start, length)
+                                    if (end > start) {
+                                        addStyle(
+                                            SpanStyle(
+                                                color = parseTextColor(displayScene.linkColor),
+                                                textDecoration = TextDecoration.Underline
+                                            ),
+                                            start,
+                                            end
+                                        )
+                                        addStringAnnotation(
+                                            tag = "nscripter-text-button",
+                                            annotation = button.number.toString(),
+                                            start = start,
+                                            end = end
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (displayScene.textButtonWaitActive && displayScene.textButtons.isNotEmpty()) {
+                            ClickableText(
+                                text = annotatedDialogue,
+                                style = textStyle.copy(color = Color.White),
+                                maxLines = window.lines.coerceAtLeast(1),
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+                                onClick = { offset ->
+                                    val buttonNumber = annotatedDialogue
+                                        .getStringAnnotations("nscripter-text-button", offset, offset)
+                                        .firstOrNull()?.item?.toIntOrNull() ?: 0
+                                    onTextButton(buttonNumber)
+                                }
+                            )
+                        } else {
+                            Text(
+                                annotatedDialogue,
+                                color = Color.White,
+                                style = textStyle,
+                                maxLines = window.lines.coerceAtLeast(1),
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Clip
+                            )
+                        }
                     }
                     displayScene.choices.forEachIndexed { index, choice ->
                         val interaction = remember(index) { MutableInteractionSource() }
@@ -358,19 +429,30 @@ fun NscripterPlayerScreen(
             val menuStyle = displayScene.menuWindowStyle
             Column(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .background(parseWindowColor(menuStyle.color))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(menuStyle.pitchY.coerceAtLeast(0).dp)
+                    .align(Alignment.Center)
+                    .fillMaxWidth(0.82f)
+                    .background(parseMenuWindowColor(menuStyle.color))
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(menuStyle.pitchY.coerceAtLeast(4).dp)
             ) {
                 displayScene.menu.forEach { item ->
                     Text(
                         item.label,
                         color = Color.White,
-                        fontSize = menuStyle.fontSizeY.coerceAtLeast(1).sp,
+                        fontSize = (menuStyle.fontSizeY.coerceAtLeast(1) * 1.15f).sp,
                         fontWeight = if (menuStyle.bold) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.clickable { onMenu(item.action) }.padding(8.dp)
+                        style = androidx.compose.ui.text.TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            shadow = if (menuStyle.shadow) androidx.compose.ui.graphics.Shadow(
+                                color = Color.Black,
+                                offset = androidx.compose.ui.geometry.Offset(1f, 1f),
+                                blurRadius = 1.5f
+                            ) else null
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onMenu(item.action) }
+                            .padding(vertical = 6.dp, horizontal = 8.dp)
                     )
                 }
             }
@@ -396,6 +478,12 @@ private fun parseWindowColor(value: String): Color {
 // the backdrop surface instead of painting a translucent rectangle.
 private fun parseTextWindowBackgroundColor(value: String): Color =
     if (value.startsWith("#")) Color.Transparent else parseWindowColor(value)
+
+private fun parseMenuWindowColor(value: String): Color {
+    val parsed = runCatching { android.graphics.Color.parseColor(value) }.getOrNull()
+        ?: return Color(0xF0101010)
+    return Color(parsed).copy(alpha = 0.94f)
+}
 
 private fun parseTextColor(value: String): Color =
     runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(Color.White)
