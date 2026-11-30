@@ -504,7 +504,7 @@ class SystemNnnPlayerScreenCompositionTest {
 
 
     @Test
-    fun fillOnLayerTwoCoversLowerNativeBitmapLayers() {
+    fun layerTwoFillClearsTheFramebufferBeforeSubsequentImageLayerReplay() {
         val redBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.RED)
             setHasAlpha(false)
@@ -519,17 +519,19 @@ class SystemNnnPlayerScreenCompositionTest {
                 bitmap = redBitmap,
                 layerIndex = 0,
                 nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
-                nativeEffectId = 0
+                nativeEffectId = 0,
+                nativeEffectCommandOffset = 200L
             ),
             1 to SystemNnnSpriteBitmap(
                 resourceId = "lower-layer-one",
                 bitmap = greenBitmap,
                 layerIndex = 1,
                 nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
-                nativeEffectId = 0
+                nativeEffectId = 0,
+                nativeEffectCommandOffset = 200L
             )
         )
-        val effects = listOf(SystemNnnActiveLayerEffect(2, 54, emptyList()))
+        val effects = listOf(SystemNnnActiveLayerEffect(2, 54, emptyList(), commandOffset = 150L))
         val orderedLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
             bitmapLayerIndices = sprites.keys,
             effectLayers = effects.map { it.layerIndex to it.effectId }
@@ -563,8 +565,8 @@ class SystemNnnPlayerScreenCompositionTest {
         val center = composeRule.onNodeWithTag("fill-layer-two-scene")
             .captureToImage().toPixelMap()[400, 300]
         assertEquals(
-            "Native FILL on layer 2 must cover bitmap layers 0 and 1",
-            AndroidColor.BLACK,
+            "Images submitted after layer-2 FILL must be replayed over the cleared framebuffer",
+            AndroidColor.GREEN,
             center.toArgb()
         )
     }

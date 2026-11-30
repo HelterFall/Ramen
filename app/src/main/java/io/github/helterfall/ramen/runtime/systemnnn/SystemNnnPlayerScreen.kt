@@ -1395,7 +1395,16 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
     val fadeOverlays = standaloneLayerEffects.filter { effect ->
         effect.effectId == 10 || effect.effectId == 11
     }.filter { it.layerIndex in orderedLayers }
-    val layerEffects = standaloneLayerEffects.filterNot { it in fadeOverlays }
+    // Native FILL writes into the shared framebuffer; it is not a retained
+    // z-ordered plane. Layer-2 FILL in these insertion sequences clears the
+    // accumulated buffer before the subsequently replayed image layers.
+    // Keep it inside the translated prefix when HAIKEIYURE moves that buffer.
+    val layerTwoBufferFills = standaloneLayerEffects
+        .filter { it.layerIndex == 2 && it.effectId == 54 }
+        .sortedBy { it.commandOffset ?: Long.MIN_VALUE }
+    val layerEffects = standaloneLayerEffects.filterNot {
+        it in fadeOverlays || it in layerTwoBufferFills
+    }
 
     if (inlineHaikeiYure) {
         val split = SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(
@@ -1413,6 +1422,11 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                     (movement.y / referenceHeight.coerceAtLeast(1f))).roundToInt().toFloat()
             }
         ) {
+            layerTwoBufferFills.forEach { effect ->
+                key("layer-two-buffer-fill-" + (effect.commandOffset ?: 0L)) {
+                    SystemNnnStandaloneLayerFill(effect = effect)
+                }
+            }
             split.beforeScreenEffect.forEach { layerIndex ->
                 SystemNnnRenderNativeLayer(
                     layerIndex = layerIndex,
@@ -1458,6 +1472,11 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
             }
         }
     } else {
+        layerTwoBufferFills.forEach { effect ->
+            key("layer-two-buffer-fill-" + (effect.commandOffset ?: 0L)) {
+                SystemNnnStandaloneLayerFill(effect = effect)
+            }
+        }
         orderedLayers.forEach { layerIndex ->
             SystemNnnRenderNativeLayer(
                 layerIndex = layerIndex,
