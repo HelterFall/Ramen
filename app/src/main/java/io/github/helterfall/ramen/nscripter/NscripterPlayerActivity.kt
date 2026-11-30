@@ -47,8 +47,9 @@ class NscripterPlayerActivity : ComponentActivity() {
                     timedWaitMillis = timedWait,
                     timerToken = timedWaitToken,
                     transitionDurationMillis = transitionDuration,
-                    canOpenSystemMenu = vm?.hasTextGosub() == true ||
-                        vm?.hasRightClickGosub() == true || scene.menu.isNotEmpty(),
+                    canOpenSystemMenu = vm?.isRightClickEnabled() == true &&
+                        (vm?.hasTextGosub() == true ||
+                            vm?.hasRightClickGosub() == true || scene.menu.isNotEmpty()),
                     onRequestSystemMenu = { requestSystemMenu() },
                     isLoading = loading,
                     isEnded = ended,
@@ -232,6 +233,7 @@ class NscripterPlayerActivity : ComponentActivity() {
             return
         }
         val engine = vm ?: return
+        if (!engine.isRightClickEnabled()) return
         when {
             scene.menu.isNotEmpty() -> menuVisible = true
             engine.invokeRightClickGosub() -> continueAfterMenuCallback()
