@@ -219,8 +219,18 @@ fun NscripterPlayerScreen(
                     val sprite = button.spriteNumber?.let { number ->
                         displayScene.sprites.firstOrNull { it.number == number }
                     }
-                    val width = if (button.width > 0) button.width else sprite?.let { screenWidth / 4 } ?: buttonBitmap?.width ?: 1
-                    val height = if (button.height > 0) button.height else sprite?.let { screenHeight / 8 } ?: buttonBitmap?.height ?: 1
+                    val spriteBitmap = remember(sprite, resources) {
+                        sprite?.let {
+                            resources?.loadBitmap(it.image, it.transparency, it.maskFile, it.colorKey)
+                        }
+                    }
+                    if (spriteBitmap != null) {
+                        DisposableEffect(spriteBitmap) { onDispose { spriteBitmap.recycleIfNeeded() } }
+                    }
+                    val width = if (button.width > 0) button.width
+                        else spriteBitmap?.width ?: buttonBitmap?.width ?: 1
+                    val height = if (button.height > 0) button.height
+                        else spriteBitmap?.height ?: buttonBitmap?.height ?: 1
                     Box(
                         modifier = Modifier
                             .offset(
