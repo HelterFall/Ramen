@@ -1442,7 +1442,12 @@ class NscripterVirtualMachine(
     private fun textCursor(text: String): Pair<Int, Int> {
         val window = scene.textWindow
         val columns = window.columns.coerceAtLeast(1)
-        val lines = text.split('\n')
+        // getcursorpos is called while NScripter's font cursor may sit at EOL.
+        // Handle a terminal newline explicitly instead of depending on split()
+        // to retain a trailing empty segment on every Kotlin implementation.
+        val endsAtNewline = text.endsWith('\n')
+        val cursorText = if (endsAtNewline) text.dropLast(1) else text
+        val lines = cursorText.split('\n')
         var row = 0
         for (line in lines.dropLast(1)) {
             val count = line.codePointCount(0, line.length)
@@ -1450,8 +1455,14 @@ class NscripterVirtualMachine(
         }
         val lastLine = lines.lastOrNull().orEmpty()
         val count = lastLine.codePointCount(0, lastLine.length)
-        val column = count % columns
-        row += count / columns
+        val column: Int
+        if (endsAtNewline) {
+            row += (count + columns - 1).div(columns).coerceAtLeast(1)
+            column = 0
+        } else {
+            row += count / columns
+            column = count % columns
+        }
         val x = window.textX + column * (window.fontSizeX.coerceAtLeast(1) + window.pitchX)
         val y = window.textY + row * (window.fontSizeY.coerceAtLeast(1) + window.pitchY)
         return x.coerceAtLeast(0) to y.coerceAtLeast(0)
