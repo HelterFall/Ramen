@@ -426,7 +426,7 @@ class NscripterVirtualMachineTest {
             bclear
             textbtnstart 1
             textbtnoff
-            gettextbtnstr ${'
+            gettextbtnstr $text, 1
             textexbtn 1
             getcursorpos %x, %y
             getcursorpos2 %x, %y
