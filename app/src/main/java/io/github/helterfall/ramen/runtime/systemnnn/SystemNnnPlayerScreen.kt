@@ -79,16 +79,35 @@ import kotlin.math.roundToInt
  * runtime ViewModel; this composable only renders already-resolved Bitmaps.
  */
 internal suspend fun captureSystemNnnScreenEffectPrefix(
-    layer: androidx.compose.ui.graphics.layer.GraphicsLayer
+    layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    targetWidth: Int? = null,
+    targetHeight: Int? = null
 ): Bitmap? {
     // Frame callbacks run before drawing; the second boundary guarantees
     // that the preceding frame recorded the prefix into this GraphicsLayer.
     repeat(2) { withFrameNanos { } }
     val viewport = layer.toImageBitmap().asAndroidBitmap()
-    return if (viewport.width > 0 && viewport.height > 0) {
-        viewport.copy(Bitmap.Config.ARGB_8888, true)
+    if (viewport.width <= 0 || viewport.height <= 0) {
+        viewport.recycle()
+        return null
+    }
+
+    // Native effects consume the game's logical 800x600 (or configured)
+    // framebuffer, not the device-density screenshot. Keeping the CPU effect
+    // buffer at logical resolution avoids processing 4x as many pixels on a
+    // 2x-density viewport, and prevents large per-frame bitmap churn.
+    val width = targetWidth?.takeIf { it > 0 } ?: viewport.width
+    val height = targetHeight?.takeIf { it > 0 } ?: viewport.height
+    val scaled = if (width != viewport.width || height != viewport.height) {
+        Bitmap.createScaledBitmap(viewport, width, height, true)
     } else {
-        null
+        viewport
+    }
+    return try {
+        scaled.copy(Bitmap.Config.ARGB_8888, true)
+    } finally {
+        if (scaled !== viewport && !scaled.isRecycled) scaled.recycle()
+        if (!viewport.isRecycled) viewport.recycle()
     }
 }
 
@@ -100,10 +119,14 @@ internal suspend fun captureSystemNnnScreenEffectPrefix(
 internal suspend fun collectSystemNnnScreenEffectPrefixFrames(
     layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
     frames: Flow<Int>,
+    targetWidth: Int? = null,
+    targetHeight: Int? = null,
     onCapture: (requestedFrame: Int, bitmap: Bitmap?, failure: Throwable?) -> Unit
 ) {
     frames.conflate().collect { requestedFrame ->
-        val attempt = runCatching { captureSystemNnnScreenEffectPrefix(layer) }
+        val attempt = runCatching {
+            captureSystemNnnScreenEffectPrefix(layer, targetWidth, targetHeight)
+        }
         val failure = attempt.exceptionOrNull()
         if (failure is CancellationException) throw failure
         onCapture(requestedFrame, attempt.getOrNull(), failure)
@@ -252,7 +275,9 @@ fun SystemNnnPlayerScreen(
         }
         collectSystemNnnScreenEffectPrefixFrames(
             layer = screenEffectPrefixCaptureLayer,
-            frames = snapshotFlow { screenEffectFrame }
+            frames = snapshotFlow { screenEffectFrame },
+            targetWidth = referenceWidth.roundToInt().coerceAtLeast(1),
+            targetHeight = referenceHeight.roundToInt().coerceAtLeast(1)
         ) { requestedFrame, captured, failure ->
             failure?.let {
                 SystemNnnDiagnosticLog.active?.recordException(
@@ -1365,6 +1390,11 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
     inlineHaikeiYureParameters: List<Int>,
     drawDrivenEffectFrame: Int? = null
 ) {
+    val fadeOverlays = standaloneLayerEffects.filter { effect ->
+        effect.effectId == 10 || effect.effectId == 11
+    }.filter { it.layerIndex in orderedLayers }
+    val layerEffects = standaloneLayerEffects.filterNot { it in fadeOverlays }
+
     if (inlineHaikeiYure) {
         val split = SystemNnnVisualEffectMath.splitNativeLayerStackAtScreenEffect(
             orderedLayers, screenEffectLayerIndex
@@ -1387,7 +1417,7 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                     spritesByLayer = spritesByLayer,
                     hiddenPartnerLayers = hiddenPartnerLayers,
                     changePartners = changePartners,
-                    standaloneLayerEffects = standaloneLayerEffects,
+                    standaloneLayerEffects = layerEffects,
                     stepNumber = stepNumber,
                     viewportWidth = viewportWidth,
                     viewportHeight = viewportHeight,
@@ -1405,7 +1435,7 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                 spritesByLayer = spritesByLayer,
                 hiddenPartnerLayers = hiddenPartnerLayers,
                 changePartners = changePartners,
-                standaloneLayerEffects = standaloneLayerEffects,
+                standaloneLayerEffects = layerEffects,
                 stepNumber = stepNumber,
                 viewportWidth = viewportWidth,
                 viewportHeight = viewportHeight,
@@ -1416,6 +1446,15 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                 drawDrivenEffectFrame = drawDrivenEffectFrame
             )
         }
+        fadeOverlays.forEach { effect ->
+            key("top-fade-" + effect.layerIndex + "-" + effect.effectId + "-" + (effect.commandOffset ?: 0L)) {
+                SystemNnnStandaloneLayerFade(
+                    effect = effect,
+                    frameTimeMillis = frameTimeMillis,
+                    drawDrivenFrame = drawDrivenEffectFrame
+                )
+            }
+        }
     } else {
         orderedLayers.forEach { layerIndex ->
             SystemNnnRenderNativeLayer(
@@ -1423,15 +1462,25 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                 spritesByLayer = spritesByLayer,
                 hiddenPartnerLayers = hiddenPartnerLayers,
                 changePartners = changePartners,
-                standaloneLayerEffects = standaloneLayerEffects,
+                standaloneLayerEffects = layerEffects,
                 stepNumber = stepNumber,
                 viewportWidth = viewportWidth,
                 viewportHeight = viewportHeight,
                 referenceWidth = referenceWidth,
                 referenceHeight = referenceHeight,
                 frameTimeMillis = frameTimeMillis,
-                onBitmapDisposed = onBitmapDisposed
+                onBitmapDisposed = onBitmapDisposed,
+                drawDrivenEffectFrame = drawDrivenEffectFrame
             )
+        }
+        fadeOverlays.forEach { effect ->
+            key("top-fade-" + effect.layerIndex + "-" + effect.effectId + "-" + (effect.commandOffset ?: 0L)) {
+                SystemNnnStandaloneLayerFade(
+                    effect = effect,
+                    frameTimeMillis = frameTimeMillis,
+                    drawDrivenFrame = drawDrivenEffectFrame
+                )
+            }
         }
     }
 }
