@@ -407,6 +407,12 @@ class NscripterVirtualMachine(
                     defaultSpeeds = args.take(3).map { value(it).coerceIn(0, 1000) }
                     selectedDefaultSpeed = defaultSpeeds[1]
                 }
+                "textspeed" -> {
+                    requireArgs(instruction, args, 1)
+                    scene = scene.copy(textWindow = scene.textWindow.copy(
+                        speed = value(args[0]).coerceIn(0, 1000)
+                    ))
+                }
                 "defmp3vol" -> audioActions += NscripterAudioAction(
                     NSCRIPTER_BGM_CHANNEL, null, false, false,
                     value(args.firstOrNull() ?: "100").coerceIn(0, 100)
@@ -867,6 +873,7 @@ class NscripterVirtualMachine(
     fun isRightClickEnabled(): Boolean = scene.rightClickEnabled
     fun isWaitingForButtonInput(): Boolean =
         waitState == WaitState.BUTTON || waitState == WaitState.TEXT_BUTTON
+    fun canHandleRightClick(): Boolean = scene.rightClickEnabled || isWaitingForButtonInput()
 
     /**
      * ONScripter reports a right-click as -1 while btnwait/textbtnwait is
@@ -1485,7 +1492,7 @@ class NscripterVirtualMachine(
         val configuredSpeed = scene.textWindow.speed
         var speed = if (configuredSpeed < 0) selectedDefaultSpeed else configuredSpeed.coerceIn(0, 1000)
         var cursor = 0
-        val controls = Regex("(?i)!sd|!s\\s*\\d+|!w\\s*\\d+")
+        val controls = Regex("(?i)!sd|!s\\s*\\d+|![wd]\\s*\\d+")
         while (cursor < text.length) {
             val match = controls.find(text, cursor)
             val end = match?.range?.first ?: text.length
@@ -1496,10 +1503,14 @@ class NscripterVirtualMachine(
                 token == "!sd" -> speed = selectedDefaultSpeed
                 token.startsWith("!s") ->
                     speed = token.drop(2).toIntOrNull()?.coerceIn(0, 1000) ?: speed
-                token.startsWith("!w") -> {
+                token.startsWith("!w") || token.startsWith("!d") -> {
                     val pause = token.drop(2).toIntOrNull()?.coerceIn(0, 10000) ?: 0
                     if (pause > 0) {
-                        steps += TextPrintStep(text = null, delayMillis = pause, skippable = false)
+                        steps += TextPrintStep(
+                            text = null,
+                            delayMillis = pause,
+                            skippable = token.startsWith("!d")
+                        )
                     }
                 }
             }
@@ -1630,7 +1641,7 @@ class NscripterVirtualMachine(
     private fun resolveString(raw: String): String = interpolate(nscripterUnquote(raw))
 
     private fun stripInlineTextControls(raw: String): String =
-        raw.replace(Regex("(?i)!sd|!s\\s*\\d+|!w\\s*\\d+"), "")
+        raw.replace(Regex("(?i)!sd|!s\\s*\\d+|![wd]\\s*\\d+"), "")
             .replace("^", "")
 
     private fun interpolate(raw: String): String =
