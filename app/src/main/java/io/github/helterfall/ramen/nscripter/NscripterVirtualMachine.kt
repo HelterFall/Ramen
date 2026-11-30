@@ -662,6 +662,19 @@ class NscripterVirtualMachine(
                         rightClickGosubCallStackDepth = null
                         waitState = rightClickGosubReturnWait ?: WaitState.NONE
                         rightClickGosubReturnWait = null
+                        // rgosub is a gosub attached to an input wait: return
+                        // to that wait before executing the caller's next line.
+                        when (waitState) {
+                            WaitState.TAP, WaitState.TAP_CONTINUE, WaitState.PAGE ->
+                                return NscripterVmYield.Dialogue(scene)
+                            WaitState.TIMER -> return NscripterVmYield.TimedWait(0, scene)
+                            WaitState.TYPEWRITER ->
+                                return NscripterVmYield.TimedWait(pendingWaitMillis, scene)
+                            WaitState.BUTTON, WaitState.TEXT_BUTTON ->
+                                return NscripterVmYield.ButtonWait(scene, waitState == WaitState.TEXT_BUTTON)
+                            WaitState.CHOICE -> return NscripterVmYield.ChoiceWait(scene)
+                            WaitState.NONE -> Unit
+                        }
                     }
                 }
                 "wait" -> {
