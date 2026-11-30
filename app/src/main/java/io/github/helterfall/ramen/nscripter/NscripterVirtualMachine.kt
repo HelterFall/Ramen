@@ -903,6 +903,7 @@ class NscripterVirtualMachine(
 
     fun acceptButton(number: Int) {
         if (waitState != WaitState.BUTTON && waitState != WaitState.TEXT_BUTTON) return
+        val wasImageButtonWait = waitState == WaitState.BUTTON
         buttonResultVariable?.let { setInteger(normalizeVariable(it), number) }
         buttonResultVariable = null
         waitState = WaitState.NONE
