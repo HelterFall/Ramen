@@ -747,6 +747,49 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun interruptibleDelayTagCanBeSkippedWhileWaitTagCannot() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            A!d40B@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val pause = vm.resume()
+        assertTrue(pause is NscripterVmYield.TimedWait)
+        assertEquals(40, (pause as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("A", pause.scene.dialogue)
+        assertTrue(vm.acceptTap())
+
+        val afterSkip = vm.resume()
+        assertTrue(afterSkip is NscripterVmYield.Dialogue)
+        assertEquals("AB\\n", (afterSkip as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(afterSkip.scene.clickIndicatorVisible)
+    }
+
+    @Test
+    fun textspeedSetsTheActiveCharacterDelay() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            textspeed 30
+            A@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.TimedWait)
+        assertEquals(30, (first as NscripterVmYield.TimedWait).milliseconds)
+        assertEquals("A", first.scene.dialogue)
+        vm.completeTimedWait()
+        val finished = vm.resume()
+        assertTrue(finished is NscripterVmYield.Dialogue)
+        assertEquals("A\\n", (finished as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
     fun setwindowMinusOneUsesSelectedDefaultTextSpeed() {
         val program = NscripterScriptProgram.parse(
             """
@@ -1113,6 +1156,7 @@ class NscripterVirtualMachineTest {
         val program = NscripterScriptProgram.parse(
             """
             *start
+            roff
             btndef "menu.png"
             btn 1, 10, 20, 30, 40, 0, 0
             btnwait %result
@@ -1126,6 +1170,7 @@ class NscripterVirtualMachineTest {
         )
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         assertTrue(vm.resume() is NscripterVmYield.ButtonWait)
+        assertTrue(vm.canHandleRightClick()) // roff disables menu gestures, not btnwait's -1 result
         assertTrue(vm.acceptRightClickButtonInput())
         val result = vm.resume()
         assertTrue(result is NscripterVmYield.Dialogue)
