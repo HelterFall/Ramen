@@ -858,7 +858,7 @@ class NscripterVirtualMachineTest {
                 end
                 *native_menu
                 textclear
-                <1>Save> <2>Load>
+                <1Save> <2Load>
                 textbtnwait %menu_result
                 texec
                 return
