@@ -791,9 +791,10 @@ class NscripterVirtualMachineTest {
         assertTrue(newlineWait is NscripterVmYield.TimedWait)
         assertEquals(30, (newlineWait as NscripterVmYield.TimedWait).milliseconds)
         vm.completeTimedWait()
+        val finished = vm.resume()
         assertTrue(finished is NscripterVmYield.Dialogue)
-        assertEquals("A\\n", (finished as NscripterVmYield.Dialogue).scene.dialogue)
         assertEquals("A\n", (finished as NscripterVmYield.Dialogue).scene.dialogue)
+    }
 
     @Test
     fun setwindowMinusOneUsesSelectedDefaultTextSpeed() {
@@ -915,13 +916,13 @@ class NscripterVirtualMachineTest {
                 textclear
                 if %menu_result == 2 goto *selected
                 if %menu_result == 0 goto *blank
-                selectedSecondItem@
+                wrongResult
                 end
                 *selected
-                blankTap@
+                selectedSecondItem@
                 end
                 *blank
-                blank-tap
+                blankTap@
                 end
                 *native_menu
                 textclear
@@ -933,7 +934,7 @@ class NscripterVirtualMachineTest {
             )
             val vm = NscripterVirtualMachine(program, MemorySaveStore())
             assertTrue(vm.resume() is NscripterVmYield.Dialogue)
-            assertTrue(vm.acceptTap()) // enters textgosub from the click-wait
+            assertTrue(vm.acceptTap())
             val wait = vm.resume()
             assertTrue(wait is NscripterVmYield.ButtonWait)
             assertTrue((wait as NscripterVmYield.ButtonWait).textButton)
@@ -943,26 +944,25 @@ class NscripterVirtualMachineTest {
             assertEquals(listOf("Save", "Load"), (wait as NscripterVmYield.ButtonWait).scene.textButtons.map {
                 (wait as NscripterVmYield.ButtonWait).scene.dialogue.substring(it.start, it.end)
             })
-
             if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
             val result = vm.resume()
             assertTrue(result is NscripterVmYield.Dialogue)
+            return (result as NscripterVmYield.Dialogue).scene.dialogue
+        }
         assertEquals("selectedSecondItem\n", runWithSelection(2))
         assertEquals("blankTap\n", runWithSelection(0))
-
-        assertEquals("selected-second-item", runWithSelection(2))
-        assertEquals("blank-tap", runWithSelection(0))
     }
 
     @Test
     fun textButtonsWorkDuringBtnwaitAndTextbtnoffOnlyDisablesNextBtnwait() {
         val program = NscripterScriptProgram.parse(
-            textclear
+            """
             *start
             <1Save> <2Load>
             btnwait %button
+            textclear
             if %button == 2 goto *selected
-            not-selected
+            notSelected
             end
             *selected
             selected
@@ -975,12 +975,10 @@ class NscripterVirtualMachineTest {
         assertTrue((wait as NscripterVmYield.ButtonWait).scene.buttonWaitActive)
         assertTrue((wait as NscripterVmYield.ButtonWait).scene.textButtonsEnabled)
         assertEquals(listOf(1, 2), (wait as NscripterVmYield.ButtonWait).scene.textButtons.map { it.number })
-
         vm.acceptButton(2)
         val selected = vm.resume()
         assertTrue(selected is NscripterVmYield.Dialogue)
         assertEquals("selected", (selected as NscripterVmYield.Dialogue).scene.dialogue)
-
         val disabledProgram = NscripterScriptProgram.parse(
             """
             *start
@@ -1098,10 +1096,10 @@ class NscripterVirtualMachineTest {
             end
             """.trimIndent()
         )
-        assertEquals("Hello\n", (first as NscripterVmYield.Dialogue).scene.dialogue)
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
         assertTrue(first is NscripterVmYield.Dialogue)
-        assertEquals("Hello\\n", (first as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Hello\n", (first as NscripterVmYield.Dialogue).scene.dialogue)
         assertEquals(4, (first as NscripterVmYield.Dialogue).scene.buttons.single().buttonNumber)
         // Definitions exist before btnwait, but an ordinary text click must still advance.
         assertTrue(vm.acceptTap())
@@ -1135,26 +1133,26 @@ class NscripterVirtualMachineTest {
             """
             *start
             setwindow 12, 18, 20, 4, 12, 16, 0, 2, 0, 0, 0, transparent, 0, 0, 300, 200
-            wrongX
+            Hello@
             getcursorpos %x, %y
             if %x == 12 goto *check_y
-            wrong-x
-            wrongY
+            wrongX
+            end
             *check_y
             if %y == 36 goto *correct
-            cursorCorrect
+            wrongY
             end
             *correct
-            cursor-correct
+            cursorCorrect
             end
             """.trimIndent()
         )
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         assertTrue(vm.resume() is NscripterVmYield.Dialogue)
-        assertEquals("cursorCorrect", (result as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(vm.acceptTap())
         val result = vm.resume()
         assertTrue(result is NscripterVmYield.Dialogue)
-        assertEquals("cursor-correct", (result as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("cursorCorrect", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
     @Test
@@ -1283,10 +1281,10 @@ class NscripterVirtualMachineTest {
         val rightClick = vm.resume()
         assertTrue(rightClick is NscripterVmYield.Dialogue)
         assertEquals("right-click-routine\n", (rightClick as NscripterVmYield.Dialogue).scene.dialogue)
-        assertEquals("right-click-routine\n", (returnedToCallerWait as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(vm.acceptTap()) // finish the right-click callback's own click wait
         val returnedToCallerWait = vm.resume()
         assertTrue(returnedToCallerWait is NscripterVmYield.Dialogue)
-        assertEquals("right-click-routine", (returnedToCallerWait as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("right-click-routine\n", (returnedToCallerWait as NscripterVmYield.Dialogue).scene.dialogue)
 
         assertTrue(vm.acceptTap()) // the original caller wait is restored
         val afterRightClick = vm.resume()
