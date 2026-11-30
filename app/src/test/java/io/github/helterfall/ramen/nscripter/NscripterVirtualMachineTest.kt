@@ -415,6 +415,25 @@ class NscripterVirtualMachineTest {
             mode_ext
             mode_wave_demo
             usewheel
+            rgosub *no
+            roff
+            rmode 1
+            rlookback
+            linkcolor "#ffff00", "#00ffff"
+            texec
+            texec2
+            bsp 2
+            bclear
+            textbtnstart 1
+            textbtnoff
+            gettextbtnstr \\$text, 1
+            erasetextbtn
+            textexbtn 1
+            getcursorpos %x, %y
+            getcursorpos2 %x, %y
+            locate 0, 0
+            br
+            automode_time 250
             game
             *start
             bg "bg.jpg", 1
