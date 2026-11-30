@@ -32,7 +32,7 @@ data class NscripterScriptProgram(
             "cdfadeout", "defmp3vol", "defsevol", "defvoicevol", "globalon",
             "kidokuskip", "killmenu", "mode_ext", "mode_wave_demo", "spi",
             "usewheel", "versionstr", "rgosub", "roff", "rmode", "rlookback", "linkcolor", "texec", "texec2", "bsp", "bclear",
-            "textbtnstart", "textbtnoff", "gettextbtnstr", "erasetextbtn", "textexbtn", "getcursorpos", "getcursorpos2", "locate", "br", "automode_time"
+            "textbtnstart", "textbtnoff", "gettextbtnstr", "erasetextbtn", "textexbtn", "getcursorpos", "getcursorpos2", "locate", "br", "automode_time", "textspeed"
         )
 
         /**
