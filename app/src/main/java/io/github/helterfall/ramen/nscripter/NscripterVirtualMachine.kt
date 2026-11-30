@@ -146,6 +146,7 @@ class NscripterVirtualMachine(
     private var pendingTextClearAfterLine = false
     private var nextTextButtonNumber = 1
     private var skipMode = false
+    private var disableTextButtonsForNextWait = false
     private var pendingTextSteps: List<TextPrintStep>? = null
     private var pendingTextIndex = 0
     private var pendingWaitMillis = 0
@@ -447,7 +448,7 @@ class NscripterVirtualMachine(
                     )
                 }
                 "textbtnstart" -> nextTextButtonNumber = value(args.firstOrNull() ?: "1").coerceAtLeast(0)
-                "textbtnoff" -> scene = scene.copy(textButtonsEnabled = false)
+                "textbtnoff" -> disableTextButtonsForNextWait = true
                 "gettextbtnstr" -> {
                     requireArgs(instruction, args, 2)
                     val variable = normalizeVariable(args[0])
@@ -526,7 +527,11 @@ class NscripterVirtualMachine(
                 "btnwait" -> {
                     buttonResultVariable = args.firstOrNull()
                     waitState = WaitState.BUTTON
-                    scene = scene.copy(buttonWaitActive = true)
+                    scene = scene.copy(
+                        buttonWaitActive = true,
+                        textButtonsEnabled = !disableTextButtonsForNextWait
+                    )
+                    disableTextButtonsForNextWait = false
                     return NscripterVmYield.ButtonWait(scene, false)
                 }
                 "textbtnwait" -> {
@@ -730,10 +735,17 @@ class NscripterVirtualMachine(
             // every registered image/text button. This is especially important
             // for textbtnwait: an ordinary tap is still a valid input event.
             WaitState.BUTTON, WaitState.TEXT_BUTTON -> {
+                val wasImageButtonWait = waitState == WaitState.BUTTON
                 buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
                 buttonResultVariable = null
                 waitState = WaitState.NONE
-                scene = scene.copy(buttons = emptyList(), buttonWaitActive = false, textButtonWaitActive = false)
+                // A miss (0) keeps image-button definitions so the script can
+                // loop back into btnwait without rebuilding its hit targets.
+                scene = scene.copy(
+                    buttonWaitActive = false,
+                    textButtonWaitActive = false,
+                    textButtonsEnabled = if (wasImageButtonWait) true else scene.textButtonsEnabled
+                )
                 true
             }
             WaitState.TIMER -> {
@@ -807,10 +819,18 @@ class NscripterVirtualMachine(
 
     fun acceptButton(number: Int) {
         if (waitState != WaitState.BUTTON && waitState != WaitState.TEXT_BUTTON) return
+        val wasImageButtonWait = waitState == WaitState.BUTTON
         buttonResultVariable?.let { setInteger(normalizeVariable(it), number) }
         buttonResultVariable = null
         waitState = WaitState.NONE
-        scene = scene.copy(buttons = emptyList(), buttonWaitActive = false, textButtonWaitActive = false)
+        scene = scene.copy(
+            // NScripter only clears image button definitions after a positive
+            // button selection; 0 and -1 keep them for the next btnwait.
+            buttons = if (number > 0) emptyList() else scene.buttons,
+            buttonWaitActive = false,
+            textButtonWaitActive = false,
+            textButtonsEnabled = if (wasImageButtonWait) true else scene.textButtonsEnabled
+        )
     }
 
     fun acceptChoice(index: Int) {
