@@ -917,8 +917,8 @@ class NscripterVirtualMachineTest {
         val disabledProgram = NscripterScriptProgram.parse(
             """
             *start
-            <1Save>
             textbtnoff
+            <1Save>
             btnwait %button
             end
             """.trimIndent()
