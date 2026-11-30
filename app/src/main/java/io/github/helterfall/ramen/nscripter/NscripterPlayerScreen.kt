@@ -194,7 +194,7 @@ fun NscripterPlayerScreen(
                 }
             }
 
-            if (displayScene.buttonWaitActive) {
+            if (displayScene.buttonWaitActive || displayScene.textButtonWaitActive) {
                 displayScene.buttons.forEach { button ->
                     val sourceBitmap = remember(button.buttonImage, resources) {
                         if (button.spriteNumber == null) {
