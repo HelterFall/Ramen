@@ -234,6 +234,7 @@ class SystemNnnPlayerScreenCompositionTest {
             SystemNnnActiveLayerEffect(11, 10, listOf(60, 0, 0, 0, 0)),
             SystemNnnActiveLayerEffect(13, 17, listOf(40, 2, 21, 0, 0, 0))
         )
+        val drawFrame = mutableIntStateOf(0)
 
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
@@ -266,7 +267,7 @@ class SystemNnnPlayerScreenCompositionTest {
                         inlineHaikeiYure = true,
                         screenEffectLayerIndex = 10,
                         inlineHaikeiYureParameters = listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0),
-                        drawDrivenEffectFrame = 70
+                        drawDrivenEffectFrame = drawFrame.intValue
                         )
                     }
                 }
@@ -279,24 +280,21 @@ class SystemNnnPlayerScreenCompositionTest {
         }
 
         composeRule.waitForIdle()
-        assertTrue("First FLASH pulse should cover taopmes01", centerPixelRed() < 0.05f)
+        assertTrue("First FLASH pulse should cover taopmes01 at native frame 0", centerPixelRed() < 0.05f)
 
-        // Compose's test clock advances in display-frame quanta. Drive exactly
-        // two callbacks so the 10 ms native FLASH timer reaches frame 2.
-        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.runOnIdle { drawFrame.intValue = 2 }
         composeRule.waitForIdle()
         assertTrue("Text returns at native FLASH frame 2 (first off interval)", centerPixelRed() > 0.95f)
 
-        // Advance 21 more timer ticks: 2 -> 23, the next native on-pulse.
-        repeat(21) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.runOnIdle { drawFrame.intValue = 23 }
         composeRule.waitForIdle()
         assertTrue("Second FLASH pulse should cover taopmes01 at frame 23", centerPixelRed() < 0.05f)
 
-        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.runOnIdle { drawFrame.intValue = 25 }
         composeRule.waitForIdle()
         assertTrue("Text returns at native FLASH frame 25 (second off interval)", centerPixelRed() > 0.95f)
 
-        repeat(15) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.runOnIdle { drawFrame.intValue = 40 }
         composeRule.waitForIdle()
         assertTrue(
             "FLASH must stop pulsing after CountMax; it must not leave a terminal black fill",
