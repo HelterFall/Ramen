@@ -730,6 +730,7 @@ class NscripterVirtualMachine(
                 }
                 "wait" -> {
                     val millis = value(args.firstOrNull() ?: "0").coerceIn(0, 60000)
+                    pendingWaitMillis = millis
                     waitState = WaitState.TIMER
                     return NscripterVmYield.TimedWait(millis, scene)
                 }
