@@ -146,6 +146,9 @@ class NscripterVirtualMachine(
     private var pendingTextClearAfterLine = false
     private var nextTextButtonNumber = 1
     private var skipMode = false
+    private var autoMode = false
+    private var autoModeTimeMillis = 1500
+    private var restoreTextWindowAfterErase = false
     private var disableTextButtonsForNextWait = false
     private var pendingTextSteps: List<TextPrintStep>? = null
     private var pendingTextIndex = 0
@@ -416,6 +419,9 @@ class NscripterVirtualMachine(
                 // CD-DA and Windows menus/modes are not part of this player.
                 "spi", "versionstr", "cdfadeout", "globalon", "kidokuskip",
                 "killmenu", "mode_ext", "mode_wave_demo" -> Unit
+                "automode_time" -> {
+                    autoModeTimeMillis = value(args.firstOrNull() ?: "1500").coerceIn(100, 60000)
+                }
                 "effect" -> {
                     requireArgs(instruction, args, 2)
                     val id = value(args[0])
@@ -774,6 +780,19 @@ class NscripterVirtualMachine(
         }
         return when (waitState) {
             WaitState.TAP, WaitState.PAGE, WaitState.TAP_CONTINUE -> {
+                autoMode = false
+                if (restoreTextWindowAfterErase) {
+                    restoreTextWindowAfterErase = false
+                    waitState = WaitState.NONE
+                    scene = scene.copy(
+                        textWindowVisible = true,
+                        dialogue = "",
+                        textButtons = emptyList(),
+                        clickIndicatorVisible = false,
+                        clickIndicatorX = 0, clickIndicatorY = 0
+                    )
+                    return true
+                }
                 if (textGosubDestination != null && textGosubCallStackDepth == null &&
                     rightClickGosubCallStackDepth == null) {
                     enterTextGosub(waitState)
@@ -807,6 +826,7 @@ class NscripterVirtualMachine(
                 true
             }
             WaitState.TIMER -> {
+                autoMode = false
                 waitState = WaitState.NONE
                 true
             }
@@ -910,13 +930,22 @@ class NscripterVirtualMachine(
                 val saved = saveStore.load(safeSlot) ?: return false
                 restoreSave(saved)
             }
-            "lookback", "auto" -> return true
+            "lookback" -> return true
+            "auto", "automode" -> {
+                autoMode = !autoMode
+                waitState = WaitState.NONE
+                return true
+            }
+            "rmenu" -> return true
             "skip" -> {
                 skipMode = !skipMode
                 return true
             }
             "windowerase" -> {
                 scene = scene.copy(textWindowVisible = false)
+                restoreTextWindowAfterErase = true
+                waitState = WaitState.TAP
+                return true
             }
             "resetdlg" -> {
                 scene = scene.copy(dialogue = "", textButtons = emptyList(),
@@ -1303,7 +1332,11 @@ class NscripterVirtualMachine(
             }
         }
         finishPendingText()
-        return if (waitState == WaitState.NONE) null else NscripterVmYield.Dialogue(scene)
+        return when (waitState) {
+            WaitState.NONE -> null
+            WaitState.TIMER -> NscripterVmYield.TimedWait(pendingWaitMillis, scene)
+            else -> NscripterVmYield.Dialogue(scene)
+        }
     }
 
     private fun fastForwardPendingText() {
@@ -1326,7 +1359,13 @@ class NscripterVirtualMachine(
         pendingTextIndex = 0
         pendingWaitMillis = 0
         val showCursor = pendingTextShowCursor
-        val destinationWait = pendingTextFinishWait
+        val requestedWait = pendingTextFinishWait
+        val destinationWait = if (autoMode && requestedWait in setOf(
+                WaitState.TAP, WaitState.TAP_CONTINUE, WaitState.PAGE
+            )) {
+            pendingWaitMillis = autoModeTimeMillis
+            WaitState.TIMER
+        } else requestedWait
         pendingTextShowCursor = false
         pendingTextFinishWait = WaitState.NONE
         val cursor = if (showCursor) textCursor(pendingCursorDialogue) else 0 to 0
