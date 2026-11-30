@@ -210,7 +210,7 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
     @Test
-    fun step157FlashLayer13RemainsAboveTextWithDrawDrivenFadeIn() {
+    fun step157FlashLayer13PulsesAboveNativeTextAtDrawDrivenFrames() {
         composeRule.mainClock.autoAdvance = false
 
         val textBitmap = Bitmap.createBitmap(800, 89, Bitmap.Config.ARGB_8888).apply {
@@ -231,7 +231,6 @@ class SystemNnnPlayerScreenCompositionTest {
             SystemNnnActiveLayerEffect(
                 10, 100, listOf(9_999, 2, 1, 7, 26, 1, 0, 0, 0, 0, 0, 1, 4, 0)
             ),
-            SystemNnnActiveLayerEffect(11, 10, listOf(60, 0, 0, 0, 0)),
             SystemNnnActiveLayerEffect(13, 17, listOf(40, 2, 21, 0, 0, 0))
         )
         val drawFrame = mutableIntStateOf(0)
@@ -303,6 +302,94 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
     @Test
+    fun fadeInOverlayCoversHigherNativeTextLayerAndRevealsItByDrawFrame() {
+        composeRule.mainClock.autoAdvance = false
+
+        val textBitmap = Bitmap.createBitmap(800, 89, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.WHITE)
+            setHasAlpha(true)
+        }
+        val sprites = mapOf(
+            12 to SystemNnnSpriteBitmap(
+                resourceId = "taopmes01",
+                bitmap = textBitmap,
+                layerIndex = 12,
+                nativeRect = SystemNnnNativeRect(1, 250, 800, 89),
+                nativeEffectId = 0
+            )
+        )
+        val drawFrame = mutableIntStateOf(0)
+        val effects = listOf(
+            SystemNnnActiveLayerEffect(0, 54, emptyList()),
+            SystemNnnActiveLayerEffect(11, 10, listOf(60, 0, 0, 0, 0))
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val logicalAspectRatio = 800f / 600f
+                    val sceneWidth = if (maxWidth.value / maxHeight.value > logicalAspectRatio) {
+                        maxHeight * logicalAspectRatio
+                    } else {
+                        maxWidth
+                    }
+                    val sceneHeight = if (maxWidth.value / maxHeight.value > logicalAspectRatio) {
+                        maxHeight
+                    } else {
+                        maxWidth / logicalAspectRatio
+                    }
+                    Box(
+                        Modifier.size(sceneWidth, sceneHeight)
+                            .align(Alignment.Center)
+                            .testTag("fade-in-scene")
+                    ) {
+                        SystemNnnNativeLayerStack(
+                            orderedLayers = listOf(0, 11, 12),
+                            spritesByLayer = sprites,
+                            hiddenPartnerLayers = emptySet(),
+                            changePartners = emptyMap(),
+                            standaloneLayerEffects = effects,
+                            stepNumber = 18L,
+                            viewportWidth = sceneWidth,
+                            viewportHeight = sceneHeight,
+                            referenceWidth = 800f,
+                            referenceHeight = 600f,
+                            frameTimeMillis = 10,
+                            onBitmapDisposed = {},
+                            inlineHaikeiYure = false,
+                            screenEffectLayerIndex = 10,
+                            inlineHaikeiYureParameters = emptyList(),
+                            drawDrivenEffectFrame = drawFrame.intValue
+                        )
+                    }
+                }
+            }
+        }
+
+        fun centerPixelRed(): Float {
+            val pixels = composeRule.onNodeWithTag("fade-in-scene").captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2].red
+        }
+
+        composeRule.waitForIdle()
+        assertTrue(
+            "FADEIN frame 0 must cover the higher English text layer",
+            centerPixelRed() < 0.05f
+        )
+
+        composeRule.runOnIdle { drawFrame.intValue = 30 }
+        composeRule.waitForIdle()
+        val midpoint = centerPixelRed()
+        assertTrue("FADEIN should reveal the text smoothly at frame 30; red=$midpoint",
+            midpoint in 0.35f..0.65f)
+
+        composeRule.runOnIdle { drawFrame.intValue = 60 }
+        composeRule.waitForIdle()
+        assertTrue("The English text should be fully visible at FADEIN CountMax",
+            centerPixelRed() > 0.95f)
+    }
+
+    @Test
     fun gradationCaptureCollectorSurvivesAFrameChangeDuringAnInFlightCapture() {
         composeRule.mainClock.autoAdvance = false
         val requestedFrame = mutableIntStateOf(0)
@@ -360,7 +447,11 @@ class SystemNnnPlayerScreenCompositionTest {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 val prefixCapture = rememberGraphicsLayer()
                 LaunchedEffect(prefixCapture) {
-                    sourceBitmap.value = captureSystemNnnScreenEffectPrefix(prefixCapture)
+                    sourceBitmap.value = captureSystemNnnScreenEffectPrefix(
+                        prefixCapture,
+                        targetWidth = 80,
+                        targetHeight = 60
+                    )
                 }
                 Box(Modifier.fillMaxSize().testTag("gradation-scene")) {
                     Box(
@@ -392,6 +483,10 @@ class SystemNnnPlayerScreenCompositionTest {
 
         composeRule.waitUntil(10_000L) { sourceBitmap.value != null }
         composeRule.waitForIdle()
+        assertTrue(
+            "Screen-buffer CPU effects should receive the logical-resolution capture",
+            sourceBitmap.value?.width == 80 && sourceBitmap.value?.height == 60
+        )
         val pixels = composeRule.onNodeWithTag("gradation-scene").captureToImage().toPixelMap()
         val center = pixels[pixels.width / 2, pixels.height / 2]
         assertTrue(
