@@ -1829,6 +1829,10 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                     "stretchBltPlacement" to if (isStretchBlt) {
                         SystemNnnVisualEffectMath.stretchBltPlacement(
                             baseRect = stretchBaseRect,
+                            logicalScreenWidth = referenceWidth.roundToInt().coerceAtLeast(1),
+                            logicalScreenHeight = referenceHeight.roundToInt().coerceAtLeast(1),
+                            destinationOffsetX = rectX,
+                            destinationOffsetY = rectY,
                             bitmapWidth = sprite.bitmap.width,
                             bitmapHeight = sprite.bitmap.height,
                             scaleX = stretchScaleX,
@@ -2117,6 +2121,10 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                 Canvas(Modifier.fillMaxSize()) {
                     val placement = SystemNnnVisualEffectMath.stretchBltPlacement(
                         baseRect = stretchBaseRect,
+                            logicalScreenWidth = referenceWidth.roundToInt().coerceAtLeast(1),
+                            logicalScreenHeight = referenceHeight.roundToInt().coerceAtLeast(1),
+                            destinationOffsetX = rectX,
+                            destinationOffsetY = rectY,
                         bitmapWidth = sprite.bitmap.width,
                         bitmapHeight = sprite.bitmap.height,
                         scaleX = stretchScaleX,
