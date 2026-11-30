@@ -236,8 +236,14 @@ class NscripterPlayerActivity : ComponentActivity() {
             return
         }
         val engine = vm ?: return
-        // roff/rmode disable mouse/two-finger right-click gestures, not the
-        // Android system Back key, which remains the platform menu shortcut.
+        if (fromRightClick && engine.acceptRightClickButtonInput()) {
+            timedWait = null
+            timedWaitToken++
+            advance()
+            return
+        }
+        // ONScripter accepts right-click during btnwait even when rmode is off.
+        // During text click-waits, roff/rmode disable the context-menu gesture.
         if (fromRightClick && !engine.isRightClickEnabled()) return
         when {
             scene.menu.isNotEmpty() -> menuVisible = true
