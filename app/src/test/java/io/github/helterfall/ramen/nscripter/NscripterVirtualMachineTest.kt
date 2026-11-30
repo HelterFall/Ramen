@@ -922,7 +922,12 @@ class NscripterVirtualMachineTest {
         val rightClick = vm.resume()
         assertTrue(rightClick is NscripterVmYield.Dialogue)
         assertEquals("right-click-routine\n", (rightClick as NscripterVmYield.Dialogue).scene.dialogue)
-        assertTrue(vm.acceptTap())
+        assertTrue(vm.acceptTap()) // finish the right-click callback's own click wait
+        val returnedToCallerWait = vm.resume()
+        assertTrue(returnedToCallerWait is NscripterVmYield.Dialogue)
+        assertEquals("right-click-routine", (returnedToCallerWait as NscripterVmYield.Dialogue).scene.dialogue)
+
+        assertTrue(vm.acceptTap()) // the original caller wait is restored
         val afterRightClick = vm.resume()
         assertTrue(afterRightClick is NscripterVmYield.Dialogue)
         assertEquals("after-callback", (afterRightClick as NscripterVmYield.Dialogue).scene.dialogue)
