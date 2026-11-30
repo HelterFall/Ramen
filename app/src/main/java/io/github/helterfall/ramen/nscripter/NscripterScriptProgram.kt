@@ -31,7 +31,7 @@ data class NscripterScriptProgram(
             "textgosub", "menusetwindow", "setwindow3", "setwindow4",
             "cdfadeout", "defmp3vol", "defsevol", "defvoicevol", "globalon",
             "kidokuskip", "killmenu", "mode_ext", "mode_wave_demo", "spi",
-            "usewheel", "versionstr", "rgosub", "roff", "rmode", "rlookback", "linkcolor", "texec", "texec2",
+            "usewheel", "versionstr", "rgosub", "roff", "rmode", "rlookback", "linkcolor", "texec", "texec2", "bsp", "bclear",
             "textbtnstart", "textbtnoff", "gettextbtnstr", "erasetextbtn", "textexbtn", "getcursorpos", "getcursorpos2", "locate", "br"
         )
 
