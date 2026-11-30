@@ -1109,6 +1109,30 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun btnwaitDeletesSelectedButtonsButBtnwait2KeepsThem() {
+        fun run(command: String): NscripterSceneState {
+            val program = NscripterScriptProgram.parse(
+                """
+                *start
+                btndef "buttons.png"
+                btn 1, 10, 20, 30, 40, 0, 0
+                $command %result
+                end
+                """.trimIndent().replace("$command", command)
+            )
+            val vm = NscripterVirtualMachine(program, MemorySaveStore())
+            val wait = vm.resume()
+            assertTrue(wait is NscripterVmYield.ButtonWait)
+            vm.acceptButton(1)
+            vm.resume()
+            return vm.snapshot()
+        }
+
+        assertTrue(run("btnwait").buttons.isEmpty())
+        assertEquals(1, run("btnwait2").buttons.size)
+    }
+
+    @Test
     fun rmenuIsParsedSeparatelyFromTextGosubAndRgosubRunsOnSystemMenuGesture() {
         val program = NscripterScriptProgram.parse(
             """
