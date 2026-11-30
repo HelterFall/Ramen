@@ -1318,7 +1318,11 @@ private fun BoxScope.SystemNnnRenderNativeLayer(
                     frameTimeMillis = frameTimeMillis,
                     drawDrivenFrame = drawDrivenEffectFrame
                 )
-                17 -> SystemNnnStandaloneLayerFlash(effect = effect, frameTimeMillis = frameTimeMillis)
+                17 -> SystemNnnStandaloneLayerFlash(
+                    effect = effect,
+                    frameTimeMillis = frameTimeMillis,
+                    drawDrivenFrame = drawDrivenEffectFrame
+                )
                 29 -> SystemNnnStandaloneLayerSuna(
                     effect = effect,
                     frameTimeMillis = frameTimeMillis,
@@ -1702,12 +1706,17 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     val stretchColor = if (isStretchBlt) {
         SystemNnnVisualEffectMath.stretchBltColorOffset(frame, parameters)
     } else SystemNnnVisualColor(0, 0, 0)
-    val stretchColorFilter = if (isStretchBlt) {
+    val stretchColorFilter = if (
+        isStretchBlt &&
+        (stretchColor.red != 0 || stretchColor.green != 0 || stretchColor.blue != 0)
+    ) {
+        // Native STRETCHBLT mode 0 copies the source pixel as-is when colour
+        // add/sub is disabled. Do not attach an identity RGB filter or alter
+        // its alpha channel in that common path.
         additiveColorFilter(
             stretchColor.red,
             stretchColor.green,
-            stretchColor.blue,
-            forceOpaque = (parameters.getOrNull(9) ?: 0) == 0
+            stretchColor.blue
         )
     } else null
     val stretchSourcePixelSamples = remember(sprite.bitmap, isStretchBlt) {
@@ -2426,22 +2435,29 @@ private fun BoxScope.SystemNnnStandaloneLayerOldFilm(
 @Composable
 private fun BoxScope.SystemNnnStandaloneLayerFlash(
     effect: SystemNnnActiveLayerEffect,
-    frameTimeMillis: Int
+    frameTimeMillis: Int,
+    drawDrivenFrame: Int? = null
 ) {
     val parameters = effect.parameters
     val duration = (parameters.getOrNull(0) ?: 20).coerceIn(0, 9_999)
     val animationKey = listOf(effect.layerIndex, effect.effectId, effect.commandOffset, parameters)
-    var frame by remember(animationKey) { mutableIntStateOf(0) }
-    LaunchedEffect(animationKey, frameTimeMillis) {
+    var wallClockFrame by remember(animationKey) { mutableIntStateOf(0) }
+    LaunchedEffect(animationKey, frameTimeMillis, drawDrivenFrame == null) {
+        if (drawDrivenFrame != null) return@LaunchedEffect
         for (currentFrame in 0..duration) {
-            frame = currentFrame
+            wallClockFrame = currentFrame
             if (currentFrame < duration) {
                 delay(frameTimeMillis.coerceAtLeast(1).toLong())
             }
         }
     }
+    val frame = SystemNnnVisualEffectMath.layerEffectFrame(
+        drawDrivenFrame = drawDrivenFrame,
+        wallClockFrame = wallClockFrame,
+        durationFrames = duration
+    )
     val flash = SystemNnnVisualEffectMath.flashState(frame, parameters)
-    LaunchedEffect(animationKey, frame) {
+    LaunchedEffect(animationKey, frame, drawDrivenFrame == null) {
         SystemNnnDiagnosticLog.active?.recordTrace(
             "layer_effect_animation_frame",
             mapOf(
@@ -2451,7 +2467,7 @@ private fun BoxScope.SystemNnnStandaloneLayerFlash(
                 "currentFrame" to frame,
                 "durationFrames" to duration,
                 "drawsFill" to flash.drawsFill,
-                "clock" to "wall_clock"
+                "clock" to if (drawDrivenFrame == null) "wall_clock" else "draw_frame"
             ),
             summary = "layer=" + effect.layerIndex + " FLASH frame=" + frame +
                 " drawsFill=" + flash.drawsFill
