@@ -1405,7 +1405,8 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
             effect.layerIndex == 2 && effect.effectId == 54 &&
                 fillOffset != null && spritesByLayer.values.any { sprite ->
                     val imageOffset = sprite.nativeEffectCommandOffset
-                    imageOffset != null && imageOffset > fillOffset
+                    sprite.layerIndex < effect.layerIndex &&
+                        imageOffset != null && imageOffset > fillOffset
                 }
         }
         .sortedBy { it.commandOffset ?: Long.MIN_VALUE }
