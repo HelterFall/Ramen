@@ -293,11 +293,15 @@ class NscripterVirtualMachine(
                     resolveEffectFrame(effectId)?.let { return it }
                 }
                 "windowback" -> scene = scene.copy(windowBack = true)
-                "btndef" -> {
+                "btndef", "bclear" -> {
                     val definition = args.firstOrNull()?.let(::resolveString)
+                    val clear = definition.isNullOrBlank() ||
+                        definition.equals("clear", true) || definition.equals("bclear", true)
                     scene = scene.copy(
-                        buttonDefinition = definition?.takeUnless { it.equals("clear", true) || it.equals("bclear", true) },
-                        buttons = if (definition.equals("clear", true) || definition.equals("bclear", true)) emptyList() else scene.buttons
+                        buttonDefinition = definition?.takeUnless { clear },
+                        // ONScripter resets every prior btn/bsp definition whenever
+                        // btndef is changed or cleared.
+                        buttons = emptyList()
                     )
                 }
                 "erasetextwindow" -> scene = scene.copy(
@@ -480,7 +484,7 @@ class NscripterVirtualMachine(
                         scene.dialogue.substring(it.start.coerceIn(0, scene.dialogue.length), it.end.coerceIn(it.start, scene.dialogue.length))
                     }.orEmpty()
                 }
-                "erasetextbtn" -> scene = scene.copy(pressedTextButtonNumber = null)
+                "erasetextbtn" -> scene = scene.copy(textButtons = emptyList(), pressedTextButtonNumber = null)
                 "textexbtn" -> Unit
                 "roff" -> scene = scene.copy(rightClickEnabled = false)
                 "rmode" -> scene = scene.copy(rightClickEnabled = value(args.firstOrNull() ?: "1") != 0)
@@ -526,6 +530,21 @@ class NscripterVirtualMachine(
                     }
                     scene = scene.copy(buttons = scene.buttons.filterNot { it.buttonNumber == id } + button)
                 }
+                "bsp" -> {
+                    requireArgs(instruction, args, 1)
+                    val spriteNo = value(args[0])
+                    val sprite = scene.sprites.firstOrNull { it.number == spriteNo }
+                        ?: throw IOException("bsp references missing sprite " + spriteNo)
+                    scene = scene.copy(
+                        buttons = scene.buttons.filterNot { it.buttonNumber == spriteNo } +
+                            NscripterHotspot(
+                                buttonNumber = spriteNo,
+                                x = sprite.x, y = sprite.y,
+                                width = -1, height = -1,
+                                spriteNumber = spriteNo
+                            )
+                    )
+                }
                 "spbtn" -> {
                     requireArgs(instruction, args, 2)
                     val spriteNo = value(args[0])
@@ -559,7 +578,11 @@ class NscripterVirtualMachine(
                 "textbtnwait" -> {
                     buttonResultVariable = args.firstOrNull()
                     waitState = WaitState.TEXT_BUTTON
-                    scene = scene.copy(textButtonWaitActive = true)
+                    scene = scene.copy(
+                        textButtonWaitActive = true,
+                        textButtonsEnabled = !disableTextButtonsForNextWait
+                    )
+                    disableTextButtonsForNextWait = false
                     return NscripterVmYield.ButtonWait(scene, true)
                 }
                 "texec" -> {
