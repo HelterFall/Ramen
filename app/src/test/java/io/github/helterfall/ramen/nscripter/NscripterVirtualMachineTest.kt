@@ -836,6 +836,136 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun textButtonWaitAcceptsLinkedTextAndBlankTapAsZero() {
+        fun runWithSelection(selection: Int): String {
+            val program = NscripterScriptProgram.parse(
+                """
+                *define
+                textgosub *native_menu
+                game
+                *start
+                Open menu@
+                textclear
+                if %menu_result == 2 goto *selected
+                if %menu_result == 0 goto *blank
+                wrong-result
+                end
+                *selected
+                selected-second-item
+                end
+                *blank
+                blank-tap
+                end
+                *native_menu
+                textclear
+                <1>Save> <2>Load>
+                textbtnwait %menu_result
+                texec
+                return
+                """.trimIndent()
+            )
+            val vm = NscripterVirtualMachine(program, MemorySaveStore())
+            assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+            assertTrue(vm.acceptTap()) // enters textgosub from the click-wait
+            val wait = vm.resume()
+            assertTrue(wait is NscripterVmYield.ButtonWait)
+            assertTrue((wait as NscripterVmYield.ButtonWait).textButton)
+            assertTrue(wait.scene.textButtonWaitActive)
+            assertEquals("Save Load", wait.scene.dialogue)
+            assertEquals(listOf(1, 2), wait.scene.textButtons.map { it.number })
+            assertEquals(listOf("Save", "Load"), wait.scene.textButtons.map {
+                wait.scene.dialogue.substring(it.start, it.end)
+            })
+
+            if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
+            val result = vm.resume()
+            assertTrue(result is NscripterVmYield.Dialogue)
+            return (result as NscripterVmYield.Dialogue).scene.dialogue
+        }
+
+        assertEquals("selected-second-item", runWithSelection(2))
+        assertEquals("blank-tap", runWithSelection(0))
+    }
+
+    @Test
+    fun rmenuIsParsedSeparatelyFromTextGosubAndRgosubRunsOnSystemMenuGesture() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            rmenu "Save", save, "Load", load, "Close text", windowerase
+            textgosub *text_callback
+            rgosub *right_click_callback
+            game
+            *start
+            Base text@
+            after-callback
+            end
+            *text_callback
+            textclear
+            text-routine@
+            return
+            *right_click_callback
+            textclear
+            right-click-routine@
+            return
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val first = vm.resume()
+        assertTrue(first is NscripterVmYield.Dialogue)
+        assertTrue(vm.hasTextGosub())
+        assertTrue(vm.hasRightClickGosub())
+        assertTrue(vm.hasRightClickMenu())
+        assertEquals(listOf("save", "load", "windowerase"), vm.snapshot().menu.map { it.action })
+
+        assertTrue(vm.invokeRightClickGosub())
+        val rightClick = vm.resume()
+        assertTrue(rightClick is NscripterVmYield.Dialogue)
+        assertEquals("right-click-routine\n", (rightClick as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(vm.acceptTap())
+        val afterRightClick = vm.resume()
+        assertTrue(afterRightClick is NscripterVmYield.Dialogue)
+        assertEquals("after-callback", (afterRightClick as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun standardBtndefBtnCreatesImageHotspotAndBtnwaitReturnsButtonNumber() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            btndef "menu-buttons.png"
+            game
+            *start
+            btn 7, 20, 30, 100, 44, 0, 88
+            btnwait %pressed
+            if %pressed == 7 goto *clicked
+            wrong-button
+            end
+            *clicked
+            correct-button
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val button = wait.scene.buttons.single()
+        assertEquals(7, button.buttonNumber)
+        assertEquals(20, button.x)
+        assertEquals(30, button.y)
+        assertEquals(100, button.width)
+        assertEquals(44, button.height)
+        assertEquals("menu-buttons.png", button.buttonImage)
+        assertEquals(0, button.sourceX)
+        assertEquals(88, button.sourceY)
+
+        vm.acceptButton(7)
+        val result = vm.resume()
+        assertTrue(result is NscripterVmYield.Dialogue)
+        assertEquals("correct-button", (result as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
     fun printUsesConfiguredEffectTypeAndDuration() {
         val program = NscripterScriptProgram.parse(
             """
