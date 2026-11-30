@@ -56,6 +56,7 @@ data class NscripterSceneState(
     val choices: List<NscripterChoice> = emptyList(),
     val menu: List<NscripterMenuItem> = emptyList(), val dialogue: String = "",
     val textButtons: List<NscripterTextButton> = emptyList(),
+    val buttonWaitActive: Boolean = false,
     val textButtonWaitActive: Boolean = false,
     val linkColor: String = "#00FFFF",
     val speaker: String? = null, val caption: String = "Ramen",
@@ -475,6 +476,7 @@ class NscripterVirtualMachine(
                 "btnwait" -> {
                     buttonResultVariable = args.firstOrNull()
                     waitState = WaitState.BUTTON
+                    scene = scene.copy(buttonWaitActive = true)
                     return NscripterVmYield.ButtonWait(scene, false)
                 }
                 "textbtnwait" -> {
@@ -678,7 +680,7 @@ class NscripterVirtualMachine(
                 buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
                 buttonResultVariable = null
                 waitState = WaitState.NONE
-                scene = scene.copy(buttons = emptyList(), textButtonWaitActive = false)
+                scene = scene.copy(buttons = emptyList(), buttonWaitActive = false, textButtonWaitActive = false)
                 true
             }
             WaitState.TIMER -> {
@@ -707,8 +709,8 @@ class NscripterVirtualMachine(
         val destination = textGosubDestination ?: return false
         if (textGosubCallStackDepth != null) return false
         finishPendingCharactersForCallback()
-        waitState = WaitState.NONE
         textButtonWaitVariableReset()
+        waitState = WaitState.NONE
         textGosubReturnWait = triggerWait
         textGosubCallStackDepth = callStack.size
         callStack.addLast(pc)
@@ -744,7 +746,7 @@ class NscripterVirtualMachine(
             buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
             buttonResultVariable = null
         }
-        scene = scene.copy(textButtonWaitActive = false)
+        scene = scene.copy(buttonWaitActive = false, textButtonWaitActive = false)
     }
 
     fun acceptButton(number: Int) {
@@ -752,7 +754,7 @@ class NscripterVirtualMachine(
         buttonResultVariable?.let { setInteger(normalizeVariable(it), number) }
         buttonResultVariable = null
         waitState = WaitState.NONE
-        scene = scene.copy(buttons = emptyList(), textButtonWaitActive = false)
+        scene = scene.copy(buttons = emptyList(), buttonWaitActive = false, textButtonWaitActive = false)
     }
 
     fun acceptChoice(index: Int) {
