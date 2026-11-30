@@ -1110,12 +1110,17 @@ internal object SystemNnnVisualEffectMath {
         )
 
     /**
-     * Applies STRETCHBLT to the supplied native destination rectangle.
-     * The image scales around that rectangle's center; its x/y are already
-     * absolute destination coordinates and must not be offset by screen center.
+     * Applies STRETCHBLT using the native destination offset from logical-screen
+     * center. The rectangle supplies the destination extent; its x/y are offsets,
+     * not absolute coordinates. This preserves native anchoring for bitmaps that
+     * are wider or taller than the logical game viewport.
      */
     fun stretchBltPlacement(
         baseRect: SystemNnnNativeRect,
+        logicalScreenWidth: Int,
+        logicalScreenHeight: Int,
+        destinationOffsetX: Int,
+        destinationOffsetY: Int,
         bitmapWidth: Int,
         bitmapHeight: Int,
         scaleX: Float,
@@ -1141,9 +1146,11 @@ internal object SystemNnnVisualEffectMath {
             (bitmapHeight / 2 + pivot.y.toInt()).toLong() * destinationHeight.toLong() /
                 bitmapHeight.toLong()
             ).toInt()
+        val nativeCenterX = logicalScreenWidth.coerceAtLeast(1) / 2 + destinationOffsetX
+        val nativeCenterY = logicalScreenHeight.coerceAtLeast(1) / 2 + destinationOffsetY
         return SystemNnnStretchBltPlacement(
-            left = (baseRect.x + baseRect.width / 2 - scaledCenterX).toFloat(),
-            top = (baseRect.y + baseRect.height / 2 - scaledCenterY).toFloat(),
+            left = (nativeCenterX - scaledCenterX).toFloat(),
+            top = (nativeCenterY - scaledCenterY).toFloat(),
             width = destinationWidth.toFloat(),
             height = destinationHeight.toFloat()
         )
