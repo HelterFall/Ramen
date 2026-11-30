@@ -72,6 +72,33 @@ class Hsp3CanvasBmpTest {
             assertEquals(Color.TRANSPARENT, pixel(renderer, 0, 0, 0))
         } finally { renderer.close() }
     }
+    @Test
+    fun runtimeFailureIncludesCommandIdSourceOffsetAndHostLocation() {
+        val renderer = Hsp3CanvasRenderer({ null }, logicalWidth = 8, logicalHeight = 8)
+        try {
+            fun expression(value: Int) = Hsp3Expression(
+                Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+            )
+            val failing = Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.GZOOM,
+                listOf(-1, 8, 0, 0, 0, 8, 8, 0).map(::expression)
+            ).also { it.sourceCodeOffset = 0x42 }
+
+            val snapshot = Hsp3VirtualMachine(renderer).runSlice(
+                listOf(failing, Hsp3Instruction.End)
+            )
+
+            assertEquals(Hsp3VmStatus.FAILED, snapshot.status)
+            assertTrue(snapshot.errorMessage.orEmpty().contains("PC=0"))
+            assertTrue(snapshot.errorMessage.orEmpty().contains("CS+0x42"))
+            assertTrue(snapshot.errorMessage.orEmpty().contains("native(type=9, id=0x1f"))
+            assertTrue(snapshot.errorMessage.orEmpty().contains("Hsp3CanvasRenderer.gzoom"))
+        } finally {
+            renderer.close()
+        }
+    }
+
     private fun pixel(renderer: Hsp3CanvasRenderer, id: Int, x: Int, y: Int): Int {
         val bitmap = renderer.copySurfaceBitmap(id)
         return try {

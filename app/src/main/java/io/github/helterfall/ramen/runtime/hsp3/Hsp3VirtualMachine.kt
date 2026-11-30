@@ -352,6 +352,8 @@ class Hsp3VirtualMachine(
         status = Hsp3VmStatus.READY
         yieldDelayMillis = 0L
         var remainingBudget = instructionBudget
+        var currentInstructionIndex = -1
+        var currentInstruction: Hsp3Instruction? = null
 
         try {
             while (remainingBudget > 0) {
@@ -360,6 +362,8 @@ class Hsp3VirtualMachine(
                     break
                 }
                 val instruction = instructions[programCounter]
+                currentInstructionIndex = programCounter
+                currentInstruction = instruction
                 remainingBudget -= 1
                 executedInstructions += 1
 
@@ -830,7 +834,35 @@ class Hsp3VirtualMachine(
         } catch (error: Exception) {
             status = Hsp3VmStatus.FAILED
             hspError = 1
-            errorMessage = error.message ?: "HSP virtual machine execution failed."
+            val instruction = currentInstruction
+            val commandContext = when (instruction) {
+                is Hsp3Instruction.NativeCommand ->
+                    "native(type=" + instruction.commandType + ", id=0x" +
+                        instruction.commandId.toString(16) + ", args=" + instruction.arguments.size + ")"
+                is Hsp3Instruction.Unsupported ->
+                    "unsupported(type=" + instruction.commandType + ", id=0x" +
+                        instruction.commandId.toString(16) + ")"
+                null -> "no-current-instruction"
+                else -> instruction.javaClass.simpleName
+            }
+            val sourceOffset = instruction?.sourceCodeOffset ?: -1
+            val sourceLocation = if (sourceOffset >= 0) {
+                "CS+0x" + sourceOffset.toString(16)
+            } else {
+                "CS+unknown"
+            }
+            val runtimeFrame = error.stackTrace.firstOrNull {
+                it.className.startsWith("io.github.helterfall.ramen.")
+            }
+            val hostLocation = runtimeFrame?.let {
+                it.className.substringAfterLast('.') + "." + it.methodName +
+                    "(" + it.fileName + ":" + it.lineNumber + ")"
+            } ?: "host location unavailable"
+            val reason = error.message ?: error.javaClass.simpleName
+            errorMessage = error.javaClass.simpleName + ": " + reason +
+                "; PC=" + currentInstructionIndex + "; " + sourceLocation +
+                "; " + commandContext + "; " + hostLocation
+            vmDiagnostics += "Runtime stopped: " + errorMessage
             return snapshot(includeState)
         }
     }
