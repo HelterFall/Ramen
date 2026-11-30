@@ -481,9 +481,17 @@ internal object SystemNnnVisualEffectMath {
     // HAIKEIYURE layerType=1 has no standalone pixels, but its native layer
     // index is a real stack boundary where MoveScreen() executes.
     private val standaloneLayerPainterEffectIds = setOf(10, 11, 17, 29, 54, 55, 100)
+    // These effects have a Print() pass in addition to the same-layer picture blit.
+    // FILL is special: its Print() pass paints the whole screen while
+    // CheckNeedPicPrint() suppresses the picture on that same layer.
+    private val standaloneLayerEffectsWithSeparatePrint = setOf(10, 11, 54, 55)
 
     fun hasStandaloneLayerPainter(effectId: Int): Boolean =
         effectId in standaloneLayerPainterEffectIds
+
+    fun shouldRenderStandaloneLayerEffect(effectId: Int, spriteEffectId: Int?): Boolean =
+        hasStandaloneLayerPainter(effectId) &&
+            (spriteEffectId != effectId || effectId in standaloneLayerEffectsWithSeparatePrint)
 
     /** Compose the native layer stack in stable, ascending layer order. */
     fun nativeLayerRenderOrder(
@@ -748,7 +756,7 @@ internal object SystemNnnVisualEffectMath {
      */
     fun shouldDrawPlainLayerBitmap(effectId: Int?, parameters: List<Int>): Boolean =
         when (effectId) {
-            27, 29, 39, 56, 63, 64, 65, 66, 99, 102 -> false
+            27, 29, 39, 54, 56, 63, 64, 65, 66, 99, 102 -> false
             82 -> (parameters.getOrNull(0) ?: 9_999) != 0 ||
                 (parameters.getOrNull(8) ?: 0) != 0
             100 -> (parameters.getOrNull(5) ?: 0) != 0

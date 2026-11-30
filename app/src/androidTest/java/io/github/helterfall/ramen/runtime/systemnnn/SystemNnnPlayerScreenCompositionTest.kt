@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -498,6 +499,129 @@ class SystemNnnPlayerScreenCompositionTest {
         assertTrue(
             "The upper native layer must remain visible above the GRADATION result; center=$center",
             center.blue > 0.40f && center.red < 0.20f
+        )
+    }
+
+
+    @Test
+    fun fillOnLayerTwoCoversLowerNativeBitmapLayers() {
+        val redBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.RED)
+            setHasAlpha(false)
+        }
+        val greenBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.GREEN)
+            setHasAlpha(false)
+        }
+        val sprites = mapOf(
+            0 to SystemNnnSpriteBitmap(
+                resourceId = "lower-layer-zero",
+                bitmap = redBitmap,
+                layerIndex = 0,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0
+            ),
+            1 to SystemNnnSpriteBitmap(
+                resourceId = "lower-layer-one",
+                bitmap = greenBitmap,
+                layerIndex = 1,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0
+            )
+        )
+        val effects = listOf(SystemNnnActiveLayerEffect(2, 54, emptyList()))
+        val orderedLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = sprites.keys,
+            effectLayers = effects.map { it.layerIndex to it.effectId }
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(800.dp, 600.dp).testTag("fill-layer-two-scene")) {
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = orderedLayers,
+                        spritesByLayer = sprites,
+                        hiddenPartnerLayers = emptySet(),
+                        changePartners = emptyMap(),
+                        standaloneLayerEffects = effects,
+                        stepNumber = 906L,
+                        viewportWidth = 800.dp,
+                        viewportHeight = 600.dp,
+                        referenceWidth = 800f,
+                        referenceHeight = 600f,
+                        frameTimeMillis = 60_000,
+                        onBitmapDisposed = {},
+                        inlineHaikeiYure = false,
+                        screenEffectLayerIndex = 10,
+                        inlineHaikeiYureParameters = emptyList()
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val center = composeRule.onNodeWithTag("fill-layer-two-scene")
+            .captureToImage().toPixelMap()[400, 300]
+        assertEquals(
+            "Native FILL on layer 2 must cover bitmap layers 0 and 1",
+            AndroidColor.BLACK,
+            center.toArgb()
+        )
+    }
+
+    @Test
+    fun fillOnBitmapLayerSuppressesThatBitmapAndStillPaintsTheFill() {
+        val redBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.RED)
+            setHasAlpha(false)
+        }
+        val sprites = mapOf(
+            0 to SystemNnnSpriteBitmap(
+                resourceId = "fill-source-picture",
+                bitmap = redBitmap,
+                layerIndex = 0,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 54,
+                nativeEffectParameters = emptyList()
+            )
+        )
+        val effects = listOf(SystemNnnActiveLayerEffect(0, 54, emptyList()))
+        val orderedLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = sprites.keys,
+            effectLayers = effects.map { it.layerIndex to it.effectId }
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(800.dp, 600.dp).testTag("same-layer-fill-scene")) {
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = orderedLayers,
+                        spritesByLayer = sprites,
+                        hiddenPartnerLayers = emptySet(),
+                        changePartners = emptyMap(),
+                        standaloneLayerEffects = effects,
+                        stepNumber = 343L,
+                        viewportWidth = 800.dp,
+                        viewportHeight = 600.dp,
+                        referenceWidth = 800f,
+                        referenceHeight = 600f,
+                        frameTimeMillis = 60_000,
+                        onBitmapDisposed = {},
+                        inlineHaikeiYure = false,
+                        screenEffectLayerIndex = 10,
+                        inlineHaikeiYureParameters = emptyList()
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val center = composeRule.onNodeWithTag("same-layer-fill-scene")
+            .captureToImage().toPixelMap()[400, 300]
+        assertEquals(
+            "CEffectFill::CheckNeedPicPrint is FALSE; its opaque Print must run instead",
+            AndroidColor.BLACK,
+            center.toArgb()
         )
     }
 
