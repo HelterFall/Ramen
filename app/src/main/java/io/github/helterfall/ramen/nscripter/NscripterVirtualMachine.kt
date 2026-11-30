@@ -450,13 +450,25 @@ class NscripterVirtualMachine(
                 "getcursorpos", "getcursorpos2" -> {
                     requireArgs(instruction, args, 2)
                     val positionText = if (instruction.command == "getcursorpos2") {
-                        val text = scene.dialogue.trimEnd('\\n', '\\r')
+                        val text = scene.dialogue.trimEnd('\n', '\r')
                         if (text.isNotEmpty()) text.dropLast(1) else text
                     } else scene.dialogue
                     val (cursorX, cursorY) = textCursor(positionText)
                     setInteger(normalizeVariable(args[0]), cursorX)
                     setInteger(normalizeVariable(args[1]), cursorY)
                 }
+                "locate" -> {
+                    requireArgs(instruction, args, 2)
+                    val window = scene.textWindow
+                    val column = value(args[0]).coerceAtLeast(0)
+                    val row = value(args[1]).coerceAtLeast(0)
+                    scene = scene.copy(textWindow = window.copy(
+                        textX = window.x + column * (window.fontSizeX.coerceAtLeast(1) + window.pitchX),
+                        textY = window.y + row * (window.fontSizeY.coerceAtLeast(1) + window.pitchY)
+                    ))
+                }
+                "br" -> scene = scene.copy(dialogue = scene.dialogue + "\n")
+
                 "textbtnstart" -> nextTextButtonNumber = value(args.firstOrNull() ?: "1").coerceAtLeast(0)
                 "textbtnoff" -> disableTextButtonsForNextWait = true
                 "gettextbtnstr" -> {
