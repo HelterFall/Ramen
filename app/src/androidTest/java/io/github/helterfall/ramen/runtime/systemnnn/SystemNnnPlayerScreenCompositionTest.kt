@@ -571,6 +571,75 @@ class SystemNnnPlayerScreenCompositionTest {
         )
     }
 
+
+    @Test
+    fun layerTwoFillRemainsAboveImageLayersWhenTheyHaveNoLaterDrawCommand() {
+        val redBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.RED)
+            setHasAlpha(false)
+        }
+        val greenBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.GREEN)
+            setHasAlpha(false)
+        }
+        val sprites = mapOf(
+            0 to SystemNnnSpriteBitmap(
+                resourceId = "earlier-layer-zero",
+                bitmap = redBitmap,
+                layerIndex = 0,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0,
+                nativeEffectCommandOffset = 100L
+            ),
+            1 to SystemNnnSpriteBitmap(
+                resourceId = "earlier-layer-one",
+                bitmap = greenBitmap,
+                layerIndex = 1,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0,
+                nativeEffectCommandOffset = 100L
+            )
+        )
+        val effects = listOf(SystemNnnActiveLayerEffect(2, 54, emptyList(), commandOffset = 150L))
+        val orderedLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = sprites.keys,
+            effectLayers = effects.map { it.layerIndex to it.effectId }
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(800.dp, 600.dp).testTag("earlier-fill-layer-two-scene")) {
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = orderedLayers,
+                        spritesByLayer = sprites,
+                        hiddenPartnerLayers = emptySet(),
+                        changePartners = emptyMap(),
+                        standaloneLayerEffects = effects,
+                        stepNumber = 906L,
+                        viewportWidth = 800.dp,
+                        viewportHeight = 600.dp,
+                        referenceWidth = 800f,
+                        referenceHeight = 600f,
+                        frameTimeMillis = 60_000,
+                        onBitmapDisposed = {},
+                        inlineHaikeiYure = false,
+                        screenEffectLayerIndex = 10,
+                        inlineHaikeiYureParameters = emptyList()
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val center = composeRule.onNodeWithTag("earlier-fill-layer-two-scene")
+            .captureToImage().toPixelMap()[400, 300]
+        assertEquals(
+            "FILL must still clear picture content whose last draw command preceded it",
+            AndroidColor.BLACK,
+            center.toArgb()
+        )
+    }
+
     @Test
     fun fillOnBitmapLayerSuppressesThatBitmapAndStillPaintsTheFill() {
         val redBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {

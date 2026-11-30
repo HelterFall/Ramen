@@ -1400,7 +1400,14 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
     // accumulated buffer before the subsequently replayed image layers.
     // Keep it inside the translated prefix when HAIKEIYURE moves that buffer.
     val layerTwoBufferFills = standaloneLayerEffects
-        .filter { it.layerIndex == 2 && it.effectId == 54 }
+        .filter { effect ->
+            val fillOffset = effect.commandOffset
+            effect.layerIndex == 2 && effect.effectId == 54 &&
+                fillOffset != null && spritesByLayer.values.any { sprite ->
+                    val imageOffset = sprite.nativeEffectCommandOffset
+                    imageOffset != null && imageOffset > fillOffset
+                }
+        }
         .sortedBy { it.commandOffset ?: Long.MIN_VALUE }
     val layerEffects = standaloneLayerEffects.filterNot {
         it in fadeOverlays || it in layerTwoBufferFills
