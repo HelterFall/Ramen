@@ -456,6 +456,19 @@ fun NscripterPlayerScreen(
 
         if (displayScene.menu.isNotEmpty() && menuVisible) {
             val menuStyle = displayScene.menuWindowStyle
+            // Block the underlying game click target while the native-style
+            // NScripter system menu is open. Tapping outside dismisses the menu
+            // instead of advancing the script behind it.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleMenu
+                    )
+            )
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
