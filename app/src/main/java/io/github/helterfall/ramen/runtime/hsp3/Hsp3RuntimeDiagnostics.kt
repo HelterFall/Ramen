@@ -1,7 +1,6 @@
 package io.github.helterfall.ramen.runtime.hsp3
 
 import android.graphics.BitmapFactory
-import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 
@@ -71,28 +70,72 @@ internal class Hsp3DiagnosticGraphics(
 
     override fun picload(name: String) {
         checkOpen()
-        val stream = openAsset(name) ?: throw IOException("HSP picload resource '$name' was not found.")
-        stream.use { input ->
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeStream(input, null, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) {
-                throw IOException("HSP picload resource '$name' has no decodable image dimensions.")
-            }
-        }
+        readImageDimensions(name, "picload")
     }
 
     override fun celload(name: String, id: Int, mode: Int): Int {
         checkOpen()
-        val stream = openAsset(name) ?: throw IOException("HSP celload resource '$name' was not found.")
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        stream.use { BitmapFactory.decodeStream(it, null, options) }
-        if (options.outWidth <= 0 || options.outHeight <= 0) {
-            throw IOException("HSP celload resource '$name' has no decodable image dimensions.")
-        }
+        val dimensions = readImageDimensions(name, "celload")
         val target = if (id >= 0) id else generateSequence(1) { it + 1 }.first { !surfaces.containsKey(it) }
-        surfaces[target] = Surface(options.outWidth, options.outHeight)
+        surfaces[target] = Surface(dimensions.first, dimensions.second)
         cellGrids.remove(target)
         return target
+    }
+
+    /**
+     * Bounds-only image probe. BitmapFactory handles Android-supported formats;
+     * the BMP header fallback mirrors MutableArgbBitmapDecoder without
+     * allocating the pixel plane used by the game renderer.
+     */
+    private fun readImageDimensions(name: String, operation: String): Pair<Int, Int> {
+        val stream = openAsset(name)
+            ?: throw IOException("HSP $operation resource '$name' was not found.")
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        stream.use { BitmapFactory.decodeStream(it, null, options) }
+        if (options.outWidth > 0 && options.outHeight > 0) {
+            return options.outWidth to options.outHeight
+        }
+
+        val headerStream = openAsset(name)
+            ?: throw IOException("HSP $operation resource '$name' was not found.")
+        val header = ByteArray(26)
+        var offset = 0
+        headerStream.use { input ->
+            while (offset < header.size) {
+                val count = input.read(header, offset, header.size - offset)
+                if (count < 0) break
+                offset += count
+            }
+        }
+        if (offset < header.size || header[0] != 'B'.code.toByte() || header[1] != 'M'.code.toByte()) {
+            throw IOException("HSP $operation resource '$name' has no decodable image dimensions.")
+        }
+        fun u16(at: Int): Int = (header[at].toInt() and 0xFF) or
+            ((header[at + 1].toInt() and 0xFF) shl 8)
+        fun u32(at: Int): Int = u16(at) or (u16(at + 2) shl 16)
+        val dibSize = u32(14)
+        if (dibSize !in setOf(12, 40, 52, 56, 108, 124)) {
+            throw IOException("HSP $operation BMP '$name' uses an unsupported DIB header.")
+        }
+        val width: Int
+        val height: Int
+        if (dibSize == 12) {
+            width = u16(18)
+            height = u16(20)
+        } else {
+            width = u32(18)
+            val signedHeight = u32(22)
+            if (signedHeight == Int.MIN_VALUE) {
+                throw IOException("HSP $operation BMP '$name' has an invalid height.")
+            }
+            height = kotlin.math.abs(signedHeight)
+        }
+        if (width <= 0 || height <= 0 ||
+            width > 8192 || height > 8192 || width.toLong() * height.toLong() > 16L * 1024L * 1024L
+        ) {
+            throw IOException("HSP $operation BMP '$name' has invalid or oversized dimensions.")
+        }
+        return width to height
     }
 
     override fun celdiv(id: Int, cellWidth: Int, cellHeight: Int, baseX: Int, baseY: Int) {
@@ -221,6 +264,5 @@ internal class Hsp3DiagnosticGraphics(
     companion object {
         private const val MAX_SURFACE_DIMENSION = 8192
         private const val MAX_SURFACE_PIXELS = 16L * 1024L * 1024L
-        private const val MAX_ASSET_PROBE_BYTES = 32L * 1024L * 1024L
     }
 }
