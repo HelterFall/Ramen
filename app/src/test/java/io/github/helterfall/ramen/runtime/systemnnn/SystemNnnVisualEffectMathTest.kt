@@ -108,20 +108,24 @@ class SystemNnnVisualEffectMathTest {
     fun film18Ev0601aPixelSurvivesAllSevenLayersAndTranslucentTaoppt01() {
         val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
             baseRect = SystemNnnNativeRect(-85, 0, 900, 600),
+            logicalScreenWidth = 800,
+            logicalScreenHeight = 600,
+            destinationOffsetX = -85,
+            destinationOffsetY = 0,
             bitmapWidth = 900,
             bitmapHeight = 600,
             scaleX = 1.01f,
             scaleY = 1.01f,
             pivot = SystemNnnVisualOffset(0f, 0f)
         ))
-        assertEquals(-89f, placement.left, 0.001f)
+        assertEquals(-139f, placement.left, 0.001f)
         assertEquals(-3f, placement.top, 0.001f)
         assertEquals(909f, placement.width, 0.001f)
         assertEquals(606f, placement.height, 0.001f)
 
-        // The same viewport point now maps from the absolute dstRectFrom anchor.
+        // The viewport point maps through the native offset around the logical screen center.
         assertEquals(
-            175 to 150,
+            225 to 150,
             SystemNnnVisualEffectMath.stretchBltSourcePixelAtViewportPoint(
                 placement, 900, 600, viewportX = 88, viewportY = 149
             )
@@ -277,11 +281,15 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun stretchBltUsesDstRectFromAsItsBaseWithoutRepeatingScreenCenterOffset() {
+    fun stretchBltUsesLogicalScreenCenterPlusNativeDestinationOffsets() {
         val fromRect = SystemNnnNativeRect(-85, 0, 900, 600)
         val unscaled = checkNotNull(
             SystemNnnVisualEffectMath.stretchBltPlacement(
                 baseRect = fromRect,
+                logicalScreenWidth = 800,
+                logicalScreenHeight = 600,
+                destinationOffsetX = -85,
+                destinationOffsetY = 0,
                 bitmapWidth = 900,
                 bitmapHeight = 600,
                 scaleX = 1f,
@@ -289,7 +297,7 @@ class SystemNnnVisualEffectMathTest {
                 pivot = SystemNnnVisualOffset(0f, 0f)
             )
         )
-        assertEquals(-85f, unscaled.left, 0.001f)
+        assertEquals(-135f, unscaled.left, 0.001f)
         assertEquals(0f, unscaled.top, 0.001f)
         assertEquals(900f, unscaled.width, 0.001f)
         assertEquals(600f, unscaled.height, 0.001f)
@@ -297,6 +305,10 @@ class SystemNnnVisualEffectMathTest {
         val zoomed = checkNotNull(
             SystemNnnVisualEffectMath.stretchBltPlacement(
                 baseRect = fromRect,
+                logicalScreenWidth = 800,
+                logicalScreenHeight = 600,
+                destinationOffsetX = -85,
+                destinationOffsetY = 0,
                 bitmapWidth = 900,
                 bitmapHeight = 600,
                 scaleX = 1.01f,
@@ -304,8 +316,8 @@ class SystemNnnVisualEffectMathTest {
                 pivot = SystemNnnVisualOffset(0f, 0f)
             )
         )
-        // The 1.01x resize pivots around dstRectFrom's center, not x=400.
-        assertEquals(-89f, zoomed.left, 0.001f)
+        // The pivot is the logical screen center plus destination offset (-85px).
+        assertEquals(-139f, zoomed.left, 0.001f)
         assertEquals(-3f, zoomed.top, 0.001f)
         assertEquals(909f, zoomed.width, 0.001f)
         assertEquals(606f, zoomed.height, 0.001f)
@@ -1225,24 +1237,28 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun stretchBlt205To200PercentZoomUsesTheFromRectCenter() {
-        // At the traced second insertion frame the source rect is (266,-88,900,600).
+    fun stretchBlt205To200PercentZoomUsesLogicalScreenCenterPlusFromRectOffset() {
+        // At the traced film=3 second insertion frame the source rect is (266,-88,900,600).
         val placement = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
             baseRect = SystemNnnNativeRect(266, -88, 900, 600),
+            logicalScreenWidth = 800,
+            logicalScreenHeight = 600,
+            destinationOffsetX = 266,
+            destinationOffsetY = -88,
             bitmapWidth = 900,
             bitmapHeight = 600,
             scaleX = 1815f / 900f,
             scaleY = 1210f / 600f,
             pivot = SystemNnnVisualOffset(0f, 0f)
         ))
-        // Removing the duplicate 50px screen-center shift moves left from -241 to -191.
-        assertEquals(-191f, placement.left, 0.001f)
+        // Restore the original native destination offset contract: screen center plus (266,-88).
+        assertEquals(-241f, placement.left, 0.001f)
         assertEquals(-393f, placement.top, 0.001f)
         assertEquals(1815f, placement.width, 0.001f)
         assertEquals(1210f, placement.height, 0.001f)
 
         assertEquals(
-            293 to 195,
+            318 to 195,
             SystemNnnVisualEffectMath.stretchBltSourcePixelAtViewportPoint(
                 placement, 900, 600, viewportX = 400, viewportY = 0
             )
@@ -1250,16 +1266,59 @@ class SystemNnnVisualEffectMathTest {
 
         val zoomed205Percent = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
             baseRect = SystemNnnNativeRect(269, -88, 900, 600),
+            logicalScreenWidth = 800,
+            logicalScreenHeight = 600,
+            destinationOffsetX = 269,
+            destinationOffsetY = -88,
             bitmapWidth = 900,
             bitmapHeight = 600,
             scaleX = 2.05f,
             scaleY = 2.05f,
             pivot = SystemNnnVisualOffset(0f, 0f)
         ))
-        assertEquals(-203f, zoomed205Percent.left, 0.001f)
+        assertEquals(-253f, zoomed205Percent.left, 0.001f)
         assertEquals(-403f, zoomed205Percent.top, 0.001f)
         assertEquals(1845f, zoomed205Percent.width, 0.001f)
         assertEquals(1230f, zoomed205Percent.height, 0.001f)
+    }
+
+    @Test
+    fun film3AndFilm5Ev0601aUseLogicalScreenCenterForStretchBltOffsets() {
+        val film3Parameters = listOf(430, 0, 0, 205, 205, 200, 200, 5, 3, 0, 100, 100, 0, 0)
+        val film3 = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
+            baseRect = SystemNnnNativeRect(269, -88, 900, 600),
+            logicalScreenWidth = 800,
+            logicalScreenHeight = 600,
+            destinationOffsetX = 269,
+            destinationOffsetY = -88,
+            bitmapWidth = 900,
+            bitmapHeight = 600,
+            scaleX = SystemNnnVisualEffectMath.stretchBltScale(0, film3Parameters, horizontal = true),
+            scaleY = SystemNnnVisualEffectMath.stretchBltScale(0, film3Parameters, horizontal = false),
+            pivot = SystemNnnVisualOffset(0f, 0f)
+        ))
+        assertEquals(-231f, film3.left, 0.001f)
+        assertEquals(-388f, film3.top, 0.001f)
+        assertEquals(1800f, film3.width, 0.001f)
+        assertEquals(1200f, film3.height, 0.001f)
+
+        val film5Parameters = listOf(530, 0, 0, 233, 233, 230, 230, 5, 3, 0, 100, 100, 0, 0)
+        val film5 = checkNotNull(SystemNnnVisualEffectMath.stretchBltPlacement(
+            baseRect = SystemNnnNativeRect(287, -27, 900, 600),
+            logicalScreenWidth = 800,
+            logicalScreenHeight = 600,
+            destinationOffsetX = 287,
+            destinationOffsetY = -27,
+            bitmapWidth = 900,
+            bitmapHeight = 600,
+            scaleX = SystemNnnVisualEffectMath.stretchBltScale(0, film5Parameters, horizontal = true),
+            scaleY = SystemNnnVisualEffectMath.stretchBltScale(0, film5Parameters, horizontal = false),
+            pivot = SystemNnnVisualOffset(0f, 0f)
+        ))
+        assertEquals(-348f, film5.left, 0.001f)
+        assertEquals(-417f, film5.top, 0.001f)
+        assertEquals(2070f, film5.width, 0.001f)
+        assertEquals(1380f, film5.height, 0.001f)
     }
 
 
