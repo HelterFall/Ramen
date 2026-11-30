@@ -952,6 +952,29 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
+    fun textbtnwaitSelectionKeepsImageButtonDefinitions() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            btndef "menu-buttons.png"
+            btn 7, 20, 30, 100, 44, 0, 0
+            <1Save>
+            textbtnwait %pressed
+            after-selection
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        assertTrue(wait.scene.textButtonWaitActive)
+        assertEquals(1, wait.scene.buttons.size)
+        vm.acceptButton(1)
+        assertEquals(1, vm.snapshot().buttons.size)
+        assertFalse(vm.snapshot().textButtonWaitActive)
+    }
+
+    @Test
     fun automodeRmenuActionUsesConfiguredAutomaticAdvanceDelay() {
         val program = NscripterScriptProgram.parse(
             """
