@@ -282,18 +282,22 @@ class SystemNnnPlayerScreenCompositionTest {
         assertTrue("First FLASH pulse should cover taopmes01 at native frame 0", centerPixelRed() < 0.05f)
 
         composeRule.runOnIdle { drawFrame.intValue = 2 }
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue("Text returns at native FLASH frame 2 (first off interval)", centerPixelRed() > 0.95f)
 
         composeRule.runOnIdle { drawFrame.intValue = 23 }
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue("Second FLASH pulse should cover taopmes01 at frame 23", centerPixelRed() < 0.05f)
 
         composeRule.runOnIdle { drawFrame.intValue = 25 }
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue("Text returns at native FLASH frame 25 (second off interval)", centerPixelRed() > 0.95f)
 
         composeRule.runOnIdle { drawFrame.intValue = 40 }
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue(
             "FLASH must stop pulsing after CountMax; it must not leave a terminal black fill",
@@ -378,12 +382,14 @@ class SystemNnnPlayerScreenCompositionTest {
         )
 
         composeRule.runOnIdle { drawFrame.intValue = 30 }
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         val midpoint = centerPixelRed()
         assertTrue("FADEIN should reveal the text smoothly at frame 30; red=$midpoint",
             midpoint in 0.35f..0.65f)
 
         composeRule.runOnIdle { drawFrame.intValue = 60 }
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue("The English text should be fully visible at FADEIN CountMax",
             centerPixelRed() > 0.95f)
