@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.hoverable
 import androidx.compose.material3.Text
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.layout.Arrangement
@@ -341,10 +343,18 @@ fun NscripterPlayerScreen(
                         Text(it, color = Color.White, style = textStyle)
                     }
                     if (displayScene.dialogue.isNotEmpty()) {
+                        val textButtonInteraction = remember(displayScene.dialogue) {
+                            MutableInteractionSource()
+                        }
+                        val textButtonHovered = textButtonInteraction.collectIsHoveredAsState().value
+                        val activeTextButtons = displayScene.textButtonsEnabled &&
+                            (displayScene.textButtonWaitActive || displayScene.buttonWaitActive)
                         val annotatedDialogue = remember(
                             displayScene.dialogue,
                             displayScene.textButtons,
-                            displayScene.linkColor
+                            displayScene.linkColor,
+                            displayScene.linkHoverColor,
+                            textButtonHovered
                         ) {
                             buildAnnotatedString {
                                 append(displayScene.dialogue)
@@ -354,7 +364,10 @@ fun NscripterPlayerScreen(
                                     if (end > start) {
                                         addStyle(
                                             SpanStyle(
-                                                color = parseTextColor(displayScene.linkColor),
+                                                color = parseTextColor(
+                                                    if (textButtonHovered) displayScene.linkHoverColor
+                                                    else displayScene.linkColor
+                                                ),
                                                 textDecoration = TextDecoration.Underline
                                             ),
                                             start,
@@ -370,10 +383,11 @@ fun NscripterPlayerScreen(
                                 }
                             }
                         }
-                        if (displayScene.textButtonWaitActive && displayScene.textButtons.isNotEmpty()) {
+                        if (activeTextButtons && displayScene.textButtons.isNotEmpty()) {
                             ClickableText(
                                 text = annotatedDialogue,
                                 style = textStyle.copy(color = Color.White),
+                                modifier = Modifier.hoverable(textButtonInteraction),
                                 maxLines = window.lines.coerceAtLeast(1),
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
                                 onClick = { offset ->
