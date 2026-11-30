@@ -144,7 +144,6 @@ class NscripterVirtualMachine(
     private var textGosubReturnWait: WaitState? = null
     private var rightClickGosubReturnWait: WaitState? = null
     private var pendingTextClearAfterLine = false
-    private var rightClickGosubReturnWait: WaitState? = null
     private var nextTextButtonNumber = 1
     private var skipMode = false
     private var pendingTextSteps: List<TextPrintStep>? = null
@@ -163,6 +162,21 @@ class NscripterVirtualMachine(
     )
 
     fun resume(): NscripterVmYield {
+        if (skipMode && textGosubCallStackDepth == null && rightClickGosubCallStackDepth == null) {
+            when (waitState) {
+                WaitState.TAP, WaitState.PAGE, WaitState.TAP_CONTINUE, WaitState.TIMER -> {
+                    val oldWait = waitState
+                    waitState = WaitState.NONE
+                    scene = scene.copy(
+                        dialogue = if (oldWait == WaitState.PAGE || oldWait == WaitState.TAP) "" else scene.dialogue,
+                        textButtons = if (oldWait == WaitState.PAGE || oldWait == WaitState.TAP) emptyList() else scene.textButtons,
+                        clickIndicatorVisible = false
+                    )
+                }
+                WaitState.TYPEWRITER -> fastForwardPendingText()
+                WaitState.NONE, WaitState.BUTTON, WaitState.TEXT_BUTTON, WaitState.CHOICE -> Unit
+            }
+        }
         when (waitState) {
             WaitState.TAP, WaitState.TAP_CONTINUE, WaitState.PAGE ->
                 return NscripterVmYield.Dialogue(scene)
@@ -185,6 +199,13 @@ class NscripterVirtualMachine(
             val args = splitNscripterArguments(instruction.arguments)
             when (instruction.command) {
                 "text" -> {
+                    if (pendingTextClearAfterLine) {
+                        scene = scene.copy(
+                            dialogue = "", textButtons = emptyList(),
+                            clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0
+                        )
+                        pendingTextClearAfterLine = false
+                    }
                     val rawText = interpolate(instruction.arguments).trimEnd()
                     val pageWait = rawText.endsWith("\\")
                     val clickWait = rawText.endsWith("@")
@@ -439,6 +460,7 @@ class NscripterVirtualMachine(
                 "erasetextbtn" -> scene = scene.copy(pressedTextButtonNumber = null)
                 "textexbtn" -> Unit
                 "roff" -> scene = scene.copy(rightClickEnabled = false)
+                "rmode" -> scene = scene.copy(rightClickEnabled = value(args.firstOrNull() ?: "1") != 0)
                 "rgosub" -> {
                     val rawLabel = args.firstOrNull() ?: throw IOException("rgosub requires a label.")
                     val label = rawLabel.trim().removePrefix("*").lowercase(Locale.ROOT)
@@ -547,7 +569,10 @@ class NscripterVirtualMachine(
                 "rmenu" -> {
                     scene = scene.copy(menu = args.chunked(2).mapNotNull { pair ->
                         if (pair.size != 2) null
-                        else NscripterMenuItem(resolveString(pair[0]), nscripterUnquote(pair[1]).trim().lowercase())
+                        else NscripterMenuItem(
+                            resolveString(pair[0]),
+                            nscripterUnquote(pair[1]).trim().removePrefix("*").lowercase(Locale.ROOT)
+                        )
                     })
                 }
                 // killmenu edits the legacy desktop menubar; Android has no
@@ -735,7 +760,6 @@ class NscripterVirtualMachine(
     fun invokeRightClickGosub(): Boolean = enterRightClickGosub()
 
     private fun enterTextGosub(triggerWait: WaitState? = null): Boolean {
-        if (!scene.rightClickEnabled) return false
         val destination = textGosubDestination ?: return false
         if (textGosubCallStackDepth != null) return false
         finishPendingCharactersForCallback()
