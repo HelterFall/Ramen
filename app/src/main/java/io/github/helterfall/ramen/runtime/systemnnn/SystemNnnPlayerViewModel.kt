@@ -1480,8 +1480,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         overrapTransitionDurationFrames = pendingOverrapLengthFrames,
                         overrapFramesElapsed = 0,
                         overrapProgress = 0f,
-                        // ExecScript's OVERRAP boundary still consumes its initial DRAW(1).
-                        pendingDrawFrameCount = 1
+                        // Native CCommonPrintMessage::ShakinHensai keeps OVERRAP mode
+                        // active until m_overrapCount reaches m_overrapTime.
+                        pendingDrawFrameCount = pendingOverrapLengthFrames
                     )
                 }
             }
