@@ -942,8 +942,10 @@ fun SystemNnnPlayerScreen(
                     val spritesByLayer = (state.bufferedSprites + state.sprites)
                         .associateBy { it.layerIndex }
                     val standaloneLayerEffects = state.layerEffects.filter { effect ->
-                        SystemNnnVisualEffectMath.hasStandaloneLayerPainter(effect.effectId) &&
-                            spritesByLayer[effect.layerIndex]?.nativeEffectId != effect.effectId
+                        SystemNnnVisualEffectMath.shouldRenderStandaloneLayerPainter(
+                            effectId = effect.effectId,
+                            spriteEffectId = spritesByLayer[effect.layerIndex]?.nativeEffectId
+                        )
                     }
                     val renderLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
                         bitmapLayerIndices = spritesByLayer.keys,
@@ -1275,7 +1277,11 @@ fun SystemNnnPlayerScreen(
             }
         }
 
-        if (!state.isEnded) {
+        if (!state.isEnded && SystemNnnVisualEffectMath.shouldRenderNativeDialogue(
+                messageWindowPrintFlag = state.nativeRuntime.messageWindowPrintFlag,
+                dialogueText = state.dialogueText
+            )
+        ) {
             DialogueBox(
                 speakerName = state.speakerName,
                 dialogue = state.dialogueText.take(
