@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -149,6 +150,7 @@ fun SystemNnnPlayerScreen(
     onBitmapDisposed: (Bitmap) -> Unit,
     onExportDiagnostics: () -> Unit,
     onExportTrace: () -> Unit,
+    onTraceRecordingChanged: (Boolean) -> Boolean,
     onQuickAction: (SystemNnnPlayerQuickAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -156,6 +158,14 @@ fun SystemNnnPlayerScreen(
     var skipMode by remember { mutableStateOf(false) }
     var debugOverlayVisible by remember { mutableStateOf(true) }
     var diagnosticTail by remember { mutableStateOf(emptyList<String>()) }
+    var traceRecording by remember {
+        mutableStateOf(SystemNnnDiagnosticLog.active?.isTraceRecording == true)
+    }
+    var debugPlaybackSpeedMultiplier by remember { mutableIntStateOf(1) }
+    val playbackFrameTimeMillis = systemNnnScaledPlaybackDelayMillis(
+        playbackFrameTimeMillis.coerceAtLeast(1).toLong(),
+        debugPlaybackSpeedMultiplier
+    ).toInt().coerceAtLeast(1)
     var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
     var viewportSizePx by remember { mutableStateOf(IntSize.Zero) }
     val viewportCaptureLayer = rememberGraphicsLayer()
@@ -183,11 +193,11 @@ fun SystemNnnPlayerScreen(
     // GRADATION keeps applying its terminal frame to the current framebuffer.
     // Its color clock stops at CountMax, but lower layers (notably CLOUD) keep
     // changing, so keep refreshing the pre-effect source until GRADATION clears.
-    LaunchedEffect(screenEffectKey, state.nativeRuntime.frameTimeMillis, viewportSizePx) {
+    LaunchedEffect(screenEffectKey, playbackFrameTimeMillis, viewportSizePx) {
         if (state.screenEffectId != 50 || viewportSizePx == IntSize.Zero) {
             return@LaunchedEffect
         }
-        val captureIntervalMillis = state.nativeRuntime.frameTimeMillis.coerceAtLeast(1).toLong()
+        val captureIntervalMillis = playbackFrameTimeMillis.coerceAtLeast(1).toLong()
         while (true) {
             delay(captureIntervalMillis)
             screenEffectCaptureTick = if (screenEffectCaptureTick == Int.MAX_VALUE) {
@@ -676,13 +686,13 @@ fun SystemNnnPlayerScreen(
             (effectId == 18 && (parameters.getOrNull(2) ?: 0) != 0)
         if (repeats) {
             while (true) {
-                delay(state.nativeRuntime.frameTimeMillis.coerceAtLeast(1).toLong())
+                delay(playbackFrameTimeMillis.coerceAtLeast(1).toLong())
                 screenEffectFrame = (screenEffectFrame + 1) % duration
             }
         } else {
             for (frame in 0..duration) {
                 screenEffectFrame = frame
-                if (frame < duration) delay(state.nativeRuntime.frameTimeMillis.coerceAtLeast(1).toLong())
+                if (frame < duration) delay(playbackFrameTimeMillis.coerceAtLeast(1).toLong())
             }
         }
     }
@@ -690,7 +700,7 @@ fun SystemNnnPlayerScreen(
     LaunchedEffect(
         state.drawEventId,
         state.pendingDrawFrameCount,
-        state.nativeRuntime.frameTimeMillis,
+        playbackFrameTimeMillis,
         state.screenEffectId,
         state.screenEffectParameters,
         inlineHaikeiYureLayerEffect?.layerIndex,
@@ -729,7 +739,7 @@ fun SystemNnnPlayerScreen(
             onDrawFrameCompleted()
             return@LaunchedEffect
         }
-        val frameDelayMillis = state.nativeRuntime.frameTimeMillis.coerceAtLeast(1).toLong()
+        val frameDelayMillis = playbackFrameTimeMillis.coerceAtLeast(1).toLong()
         repeat(frameCount) {
             delay(frameDelayMillis)
             onDrawFrameProgress()
@@ -749,7 +759,7 @@ fun SystemNnnPlayerScreen(
         }
 
         for (visibleCount in 1..state.dialogueText.length) {
-            delay(TYPEWRITER_DELAY_MILLIS)
+            delay(systemNnnScaledPlaybackDelayMillis(TYPEWRITER_DELAY_MILLIS, debugPlaybackSpeedMultiplier))
             onTypewriterProgress(visibleCount)
         }
         onTypewriterFinished()
@@ -769,7 +779,10 @@ fun SystemNnnPlayerScreen(
             return@LaunchedEffect
         }
 
-        delay(if (skipMode) SKIP_ADVANCE_DELAY_MILLIS else AUTO_ADVANCE_DELAY_MILLIS)
+        delay(systemNnnScaledPlaybackDelayMillis(
+            if (skipMode) SKIP_ADVANCE_DELAY_MILLIS else AUTO_ADVANCE_DELAY_MILLIS,
+            debugPlaybackSpeedMultiplier
+        ))
         onAutomaticAdvance()
     }
 
@@ -788,7 +801,7 @@ fun SystemNnnPlayerScreen(
             return@LaunchedEffect
         }
 
-        delay(SCRIPT_AUTO_MESSAGE_WAIT_MILLIS)
+        delay(systemNnnScaledPlaybackDelayMillis(SCRIPT_AUTO_MESSAGE_WAIT_MILLIS, debugPlaybackSpeedMultiplier))
         onAutoMessageTimerElapsed()
     }
 
@@ -922,7 +935,7 @@ fun SystemNnnPlayerScreen(
                                 viewportHeight = viewportDpHeight,
                                 referenceWidth = referenceWidth,
                                 referenceHeight = referenceHeight,
-                                frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                                frameTimeMillis = playbackFrameTimeMillis,
                                 onBitmapDisposed = onBitmapDisposed,
                                 inlineHaikeiYure = false,
                                 screenEffectLayerIndex = screenEffectLayerIndex,
@@ -951,7 +964,7 @@ fun SystemNnnPlayerScreen(
                             viewportHeight = viewportDpHeight,
                             referenceWidth = referenceWidth,
                             referenceHeight = referenceHeight,
-                            frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                            frameTimeMillis = playbackFrameTimeMillis,
                             onBitmapDisposed = onBitmapDisposed,
                             inlineHaikeiYure = false,
                             screenEffectLayerIndex = screenEffectLayerIndex,
@@ -982,7 +995,7 @@ fun SystemNnnPlayerScreen(
                             viewportHeight = viewportDpHeight,
                             referenceWidth = referenceWidth,
                             referenceHeight = referenceHeight,
-                            frameTimeMillis = state.nativeRuntime.frameTimeMillis,
+                            frameTimeMillis = playbackFrameTimeMillis,
                             onBitmapDisposed = onBitmapDisposed,
                             inlineHaikeiYure = inlineHaikeiYure,
                             screenEffectLayerIndex = screenEffectLayerIndex,
@@ -1133,6 +1146,23 @@ fun SystemNnnPlayerScreen(
             },
             onExportDiagnostics = onExportDiagnostics,
             onExportTrace = onExportTrace,
+            traceRecording = traceRecording,
+            onTraceToggle = {
+                val nextRecording = !traceRecording
+                if (onTraceRecordingChanged(nextRecording)) {
+                    traceRecording = nextRecording
+                }
+            },
+            playbackSpeedMultiplier = debugPlaybackSpeedMultiplier,
+            onPlaybackSpeedToggle = {
+                debugPlaybackSpeedMultiplier =
+                    if (debugPlaybackSpeedMultiplier == 1) 4 else 1
+                SystemNnnDiagnosticLog.active?.recordTrace(
+                    "debug_playback_speed_changed",
+                    mapOf("speedMultiplier" to debugPlaybackSpeedMultiplier),
+                    summary = "debug playback speed=${debugPlaybackSpeedMultiplier}x"
+                )
+            },
             debugVisible = debugOverlayVisible,
             onDebugToggle = { debugOverlayVisible = !debugOverlayVisible },
             modifier = Modifier
@@ -2867,6 +2897,10 @@ private fun QuickMenu(
     onSkipToggle: () -> Unit,
     onExportDiagnostics: () -> Unit,
     onExportTrace: () -> Unit,
+    traceRecording: Boolean,
+    onTraceToggle: () -> Unit,
+    playbackSpeedMultiplier: Int,
+    onPlaybackSpeedToggle: () -> Unit,
     debugVisible: Boolean,
     onDebugToggle: () -> Unit,
     modifier: Modifier = Modifier
@@ -2891,9 +2925,27 @@ private fun QuickMenu(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                QuickMenuButton(label = "LOG", selected = false, onClick = onExportDiagnostics)
-                QuickMenuButton(label = "TRACE", selected = false, onClick = onExportTrace)
-                QuickMenuButton(label = "DBG", selected = debugVisible, onClick = onDebugToggle)
+                QuickMenuButton(
+                    label = "LOG", selected = false, onClick = onExportDiagnostics, compact = true
+                )
+                QuickMenuButton(
+                    label = "TRACE", selected = false, onClick = onExportTrace, compact = true
+                )
+                QuickMenuButton(
+                    label = "DBG", selected = debugVisible, onClick = onDebugToggle, compact = true
+                )
+                QuickMenuButton(
+                    label = if (traceRecording) "СТОП" else "ЗАПИСЬ",
+                    selected = traceRecording,
+                    onClick = onTraceToggle,
+                    compact = true
+                )
+                QuickMenuButton(
+                    label = if (playbackSpeedMultiplier == 4) "СКОР. 4×" else "СКОР. 1×",
+                    selected = playbackSpeedMultiplier == 4,
+                    onClick = onPlaybackSpeedToggle,
+                    compact = true
+                )
             }
         }
     }
@@ -2904,7 +2956,8 @@ private fun QuickMenuButton(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    compact: Boolean = false
 ) {
     Button(
         onClick = onClick,
@@ -2913,6 +2966,10 @@ private fun QuickMenuButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) Color(0xFFB8793D) else Color(0xFF303741),
             contentColor = Color.White
+        ),
+        contentPadding = PaddingValues(
+            horizontal = if (compact) 7.dp else 24.dp,
+            vertical = 6.dp
         )
     ) {
         Text(
