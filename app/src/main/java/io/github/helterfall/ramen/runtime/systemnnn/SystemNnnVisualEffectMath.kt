@@ -293,6 +293,18 @@ internal object SystemNnnVisualEffectMath {
      */
     fun cloudShouldAdvance(countMax: Int): Boolean = countMax == 0
 
+    /**
+     * Derive CLOUD's animation frame from elapsed monotonic time instead of
+     * counting delayed coroutine wakeups. Missed UI frames then cause a visual
+     * skip, not a permanently slowed animation clock.
+     */
+    fun cloudFrameForElapsedNanos(elapsedNanos: Long, frameTimeMillis: Int): Int {
+        val frameDurationNanos = frameTimeMillis.coerceAtLeast(1).toLong() * 1_000_000L
+        return (elapsedNanos.coerceAtLeast(0L) / frameDurationNanos)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+    }
+
     /** GRADATION must never expose an ungraded viewport while its capture is pending. */
     fun shouldDrawGradationCaptureFallback(effectId: Int, sourceAvailable: Boolean): Boolean =
         effectId == 50 && !sourceAvailable
