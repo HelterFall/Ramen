@@ -568,6 +568,7 @@ class SystemNnnPlayerActivity : ComponentActivity() {
         }
         if (::diagnosticLog.isInitialized) {
             diagnosticLog.record("lifecycle", "activity_destroyed")
+            diagnosticLog.stopTraceRecording()
             // Let the bounded daemon writer drain without blocking Android's main thread.
             diagnosticLog.shutdownAfterPendingWrites()
         }
