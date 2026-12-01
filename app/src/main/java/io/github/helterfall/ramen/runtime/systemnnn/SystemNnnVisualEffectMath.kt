@@ -503,6 +503,22 @@ internal object SystemNnnVisualEffectMath {
     fun hasStandaloneLayerPainter(effectId: Int): Boolean =
         effectId in standaloneLayerPainterEffectIds
 
+    // These effects operate on the shared native framebuffer after their
+    // layer's bitmap blit. They still need their own painter when a bitmap on
+    // that same layer carries the same effect ID.
+    private val sharedFramebufferLayerPainterIds = setOf(10, 11, 17, 54, 55)
+
+    fun shouldRenderStandaloneLayerPainter(
+        effectId: Int,
+        spriteEffectId: Int?
+    ): Boolean = hasStandaloneLayerPainter(effectId) &&
+        (spriteEffectId != effectId || effectId in sharedFramebufferLayerPainterIds)
+
+    fun shouldRenderNativeDialogue(
+        messageWindowPrintFlag: Boolean,
+        dialogueText: String
+    ): Boolean = messageWindowPrintFlag && dialogueText.isNotBlank()
+
     /** Compose the native layer stack in stable, ascending layer order. */
     fun nativeLayerRenderOrder(
         bitmapLayerIndices: Collection<Int>,
