@@ -946,7 +946,10 @@ class NscripterVirtualMachineTest {
             })
             if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
             val result = vm.resume()
-            assertTrue(result is NscripterVmYield.Dialogue)
+            assertTrue(
+                result is NscripterVmYield.Dialogue,
+                "selection=$selection yielded $result; scene=${vm.snapshot()}"
+            )
             return (result as NscripterVmYield.Dialogue).scene.dialogue
         }
         assertEquals("selectedSecondItem\n", runWithSelection(2))
@@ -1135,15 +1138,7 @@ class NscripterVirtualMachineTest {
             setwindow 12, 18, 20, 4, 12, 16, 0, 2, 0, 0, 0, transparent, 0, 0, 300, 200
             Hello@
             getcursorpos %x, %y
-            if %x == 12 goto *check_y
-            wrongX
-            end
-            *check_y
-            if %y == 36 goto *correct
-            wrongY
-            end
-            *correct
-            cursorCorrect
+            cursor-%x-%y
             end
             """.trimIndent()
         )
@@ -1152,7 +1147,7 @@ class NscripterVirtualMachineTest {
         assertTrue(vm.acceptTap())
         val result = vm.resume()
         assertTrue(result is NscripterVmYield.Dialogue)
-        assertEquals("cursorCorrect", (result as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Hello\ncursor-12-36", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
     @Test
