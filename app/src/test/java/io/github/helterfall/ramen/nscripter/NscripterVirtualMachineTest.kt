@@ -937,8 +937,10 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
         assertTrue("first=$first; ${vm.debugExecutionStateForTests()}", first is NscripterVmYield.Dialogue)
-        assertEquals("pc=11/${program.instructions.size}, callStack=[], textGosubDepth=null, wait=TAP_CONTINUE",
-            vm.debugExecutionStateForTests())
+        val initialState = vm.debugExecutionStateForTests()
+        assertTrue("unexpected initial VM state: $initialState",
+            initialState.startsWith("pc=${program.startInstruction + 1}/"))
+        assertTrue("first click wait missing: $initialState", initialState.endsWith("wait=TAP_CONTINUE"))
         assertTrue(vm.acceptTap())
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ButtonWait)

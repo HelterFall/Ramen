@@ -798,8 +798,10 @@ class NscripterVirtualMachine(
     }
 
     internal fun debugExecutionStateForTests(): String =
-        "pc=$pc/${program.instructions.size}, callStack=${callStack.toList()}, " +
-            "textGosubDepth=$textGosubCallStackDepth, wait=$waitState"
+        "pc=$pc/${program.instructions.size}, start=${program.startInstruction}, " +
+            "define=${program.defineInstruction}, labels=${program.labels}, " +
+            "instructions=${program.instructions.mapIndexed { index, item -> "${index}:${item.command}(${item.arguments})" }}, " +
+            "callStack=${callStack.toList()}, textGosubDepth=$textGosubCallStackDepth, wait=$waitState"
 
     fun acceptTap(): Boolean {
         // Button waits own the next input even if a stale typing flag remains
