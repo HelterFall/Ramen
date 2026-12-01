@@ -332,6 +332,8 @@ fun RamenApp() {
         }
     }
 
+    var externalScanAction: (String) -> Unit = {}
+
     fun performExternalAction(action: String) {
         when {
             action == "discover" -> {
@@ -374,7 +376,7 @@ fun RamenApp() {
             }
             action.startsWith("scan:") -> {
                 val gameId = action.substringAfter("scan:")
-                games.firstOrNull { it.id == gameId }?.let(::startFullGameAudit)
+                externalScanAction(gameId)
             }
         }
     }
@@ -596,7 +598,7 @@ fun RamenApp() {
             statusMessage = "Полный SCAN доступен только для игр System-NNN."
             return
         }
-        if (!GameStorage.hasExternalStorageAccess(context)) {
+        if (game.externalDirectory != null && !GameStorage.hasExternalStorageAccess(context)) {
             requestExternalStorageAccess("scan:${game.id}")
             return
         }
@@ -643,6 +645,10 @@ fun RamenApp() {
                 notificationsGranted = true
             )
         }
+    }
+
+    externalScanAction = { gameId ->
+        games.firstOrNull { it.id == gameId }?.let(::startFullGameAudit)
     }
 
     fun cancelFullGameAudit() {
@@ -832,7 +838,11 @@ fun RamenApp() {
                                 context.startActivity(intent)
                             },
                             onLaunch = {
-                                requestExternalStorageAccess("launch:${game.id}")
+                                if (game.externalDirectory == null) {
+                                    launchLibraryGame(game)
+                                } else {
+                                    requestExternalStorageAccess("launch:${game.id}")
+                                }
                             },
                             onRemoveFromLibrary = { removeGameFromLibrary(game) }
                         )
