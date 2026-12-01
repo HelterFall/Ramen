@@ -1,0 +1,2426 @@
+package io.github.helterfall.ramen.runtime.hsp3
+
+import io.github.helterfall.ramen.parser.Hsp3StringEncoding
+import java.io.IOException
+import java.util.ArrayDeque
+import java.util.Calendar
+import java.util.concurrent.ThreadLocalRandom
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+interface Hsp3FileStorage {
+    /** Returns a bounded file/resource payload, or null when no matching file exists. */
+    @Throws(IOException::class)
+    fun read(name: String): ByteArray?
+
+    /** File length without materializing its contents, or null when missing. */
+    @Throws(IOException::class)
+    fun size(name: String): Long? = read(name)?.size?.toLong()
+
+    /** Writes bytes inside the imported game's private directory. */
+    @Throws(IOException::class)
+    fun write(name: String, offset: Int, bytes: ByteArray)
+
+    /** Mutating filesystem operations are sandboxed by the storage implementation. */
+    @Throws(IOException::class)
+    fun delete(name: String): Boolean = false
+
+    @Throws(IOException::class)
+    fun mkdir(name: String): Boolean = false
+
+    @Throws(IOException::class)
+    fun chdir(name: String): Boolean = false
+    fun dirlist(name: String, pattern: String = "*", mode: Int = 0): String = ""
+    fun copy(source: String, destination: String): Boolean = false
+    fun directoryInfo(index: Int): String = ""
+}
+
+object Hsp3UnavailableFileStorage : Hsp3FileStorage {
+    override fun read(name: String): ByteArray? = null
+    override fun write(name: String, offset: Int, bytes: ByteArray) = Unit
+}
+
+interface Hsp3AudioPlayer {
+    @Throws(IOException::class)
+    fun load(bank: Int, encodedAudio: ByteArray, mode: Int)
+    @Throws(IOException::class)
+    fun play(bank: Int)
+    @Throws(IOException::class)
+    fun stop(bank: Int)
+    fun close()
+}
+
+object Hsp3UnavailableAudioPlayer : Hsp3AudioPlayer {
+    override fun load(bank: Int, encodedAudio: ByteArray, mode: Int) = Unit
+    override fun play(bank: Int) = Unit
+    override fun stop(bank: Int) = Unit
+    override fun close() = Unit
+}
+
+sealed class Hsp3Instruction {
+    internal var sourceCodeOffset: Int = -1
+    data class Screen(val id: Int, val width: Int, val height: Int) : Hsp3Instruction()
+    data class Buffer(val id: Int, val width: Int, val height: Int) : Hsp3Instruction()
+    data class SelectSurface(val id: Int) : Hsp3Instruction()
+    data class Picload(val name: String) : Hsp3Instruction()
+    data class Cls(val mode: Int = 0) : Hsp3Instruction()
+    data class Title(val value: String) : Hsp3Instruction()
+    data class Width(val width: Int, val height: Int) : Hsp3Instruction()
+    data class Palette(val arguments: List<Hsp3Expression?>) : Hsp3Instruction()
+    data class Grect(
+        val centerX: Int, val centerY: Int, val angleRadians: Double,
+        val width: Int, val height: Int
+    ) : Hsp3Instruction()
+    data class FileExists(val fileName: Hsp3Expression) : Hsp3Instruction()
+    data class Randomize(val seed: Hsp3Expression?) : Hsp3Instruction()
+    data class Gcopy(
+        val sourceId: Int,
+        val sourceX: Int,
+        val sourceY: Int,
+        val width: Int,
+        val height: Int,
+        val destX: Int,
+        val destY: Int
+    ) : Hsp3Instruction()
+    data class Boxf(val x1: Int, val y1: Int, val x2: Int, val y2: Int) : Hsp3Instruction()
+    data class Mes(val value: String) : Hsp3Instruction()
+    data class Pos(val x: Int, val y: Int) : Hsp3Instruction()
+    data class Color(val red: Int, val green: Int, val blue: Int) : Hsp3Instruction()
+    data class Font(val name: String, val size: Int, val style: Int) : Hsp3Instruction()
+    data class Gmode(val mode: Int, val alpha: Int = 255) : Hsp3Instruction()
+    data class Redraw(val enabled: Boolean) : Hsp3Instruction()
+    data class Stick(
+        val destinationVariable: Int,
+        val nonTriggerMask: Int = 0,
+        val destinationIndices: List<Hsp3Expression> = emptyList()
+    ) : Hsp3Instruction()
+    data class SetInt(val variable: Int, val value: Int) : Hsp3Instruction()
+    data class AddInt(val variable: Int, val value: Int) : Hsp3Instruction()
+    data class Assign(
+        val variable: Int,
+        val operator: Int,
+        val expression: Hsp3Expression,
+        val arrayIndices: List<Hsp3Expression> = emptyList(),
+        val additionalExpressions: List<Hsp3Expression> = emptyList()
+    ) : Hsp3Instruction()
+    data class Dimension(
+        val variable: Int,
+        val dimensions: List<Hsp3Expression?>,
+        val stringBuffer: Boolean = false
+    ) : Hsp3Instruction()
+    data class FileTransfer(
+        val commandId: Int,
+        val fileName: Hsp3Expression,
+        val destinationVariable: Int,
+        val size: Hsp3Expression? = null,
+        val fileOffset: Hsp3Expression? = null
+    ) : Hsp3Instruction()
+    data class NativeCommand(
+        val commandType: Int,
+        val commandId: Int,
+        val arguments: List<Hsp3Expression?>
+    ) : Hsp3Instruction()
+    data class GetKey(
+        val destinationVariable: Int,
+        val keyCode: Hsp3Expression,
+        val destinationIndices: List<Hsp3Expression> = emptyList()
+    ) : Hsp3Instruction()
+    data class OnBranch(
+        val selector: Hsp3Expression,
+        val targets: List<Int>,
+        val gosub: Boolean
+    ) : Hsp3Instruction()
+    data class OnCmdRegister(
+        val targetCodeOffset: Int,
+        val messageId: Hsp3Expression,
+        val gosub: Boolean
+    ) : Hsp3Instruction()
+    data class ModuleFieldAssign(
+        val parameterIndex: Int,
+        val operator: Int,
+        val expression: Hsp3Expression
+    ) : Hsp3Instruction()
+    data class ModuleCreate(
+        val destinationVariable: Int,
+        val structTagParameterIndex: Int,
+        val initializers: List<Hsp3Expression?>
+    ) : Hsp3Instruction()
+    data class ModuleDelete(val destinationVariable: Int) : Hsp3Instruction()
+    data class ModuleCall(
+        val functionIndex: Int,
+        val arguments: List<Hsp3Expression?>,
+        val targetInstruction: Int
+    ) : Hsp3Instruction()
+    data class Jump(val targetInstruction: Int) : Hsp3Instruction()
+    data class JumpIfZero(val variable: Int, val targetInstruction: Int) : Hsp3Instruction()
+    data class JumpIfFalse(val condition: Hsp3Expression, val targetInstruction: Int) : Hsp3Instruction()
+    data class Gosub(val targetInstruction: Int) : Hsp3Instruction()
+    data class Return(val valueExpression: Hsp3Expression? = null) : Hsp3Instruction()
+    data class Repeat(
+        val count: Int,
+        val exitInstruction: Int = -1,
+        val initialValue: Int = 0,
+        val countExpression: Hsp3Expression? = null,
+        val initialValueExpression: Hsp3Expression? = null
+    ) : Hsp3Instruction()
+    object Loop : Hsp3Instruction()
+    data class Break(val targetInstruction: Int) : Hsp3Instruction()
+    data class Continue(
+        val targetInstruction: Int,
+        val countExpression: Hsp3Expression? = null
+    ) : Hsp3Instruction()
+    object Wait : Hsp3Instruction()
+    data class WaitFor(
+        val delayMillis: Long,
+        val delayExpression: Hsp3Expression? = null,
+        val delayMultiplier: Long = 1L
+    ) : Hsp3Instruction()
+    data class AwaitFor(
+        val delayMillis: Long,
+        val delayExpression: Hsp3Expression? = null,
+        val delayMultiplier: Long = 1L
+    ) : Hsp3Instruction()
+    object End : Hsp3Instruction()
+    data class Unsupported(
+        val commandType:Int,val commandId:Int,val codeOffset:Int=-1,
+        val tokenType:Int=-1,val tokenValue:Long=0L,val detail:String="",val fatal:Boolean=false
+    ) : Hsp3Instruction()
+}
+
+/** Input contract uses OpenHSP's stick bit assignments and VK-style getkey IDs. */
+fun interface Hsp3InputProvider {
+    /** Current held-button mask: arrows 1/2/4/8, space 16, enter 32, esc 128, Z/X 2048/4096. */
+    fun stickMask(): Int
+
+    fun stickMask(checkActiveWindow: Boolean): Int = stickMask()
+
+    fun mousePosition(): Pair<Int, Int> = 0 to 0
+
+    fun isKeyDown(keyCode: Int): Boolean {
+        val bit = when (keyCode) {
+            37 -> 1
+            38 -> 2
+            39 -> 4
+            40 -> 8
+            32 -> 16
+            13 -> 32
+            17 -> 64
+            27 -> 128
+            9 -> 1024
+            90 -> 2048
+            88 -> 4096
+            67 -> 8192
+            65 -> 16384
+            87 -> 32768
+            68 -> 65536
+            83 -> 131072
+            else -> 0
+        }
+        return bit != 0 && stickMask() and bit != 0
+    }
+}
+
+enum class Hsp3VmStatus {
+    READY,
+    YIELDED,
+    ENDED,
+    FAILED
+}
+
+data class Hsp3VmRuntimeDiagnostic(
+    val programCounter: Int,
+    val codeOffset: Int,
+    val instruction: String,
+    val commandType: Int?,
+    val commandId: Int?,
+    val exceptionType: String,
+    val message: String,
+    val hostLocation: String,
+    val occurrences: Int = 1
+)
+
+data class Hsp3VmSnapshot(
+    val programCounter: Int,
+    val executedInstructions: Long,
+    val status: Hsp3VmStatus,
+    val variables: Map<Int, Int>,
+    val errorMessage: String? = null,
+    val values: Map<Int, Hsp3RuntimeValue> = emptyMap(),
+    val yieldDelayMillis: Long = 0L,
+    val arrayValues: Map<Pair<Int, List<Int>>, Hsp3RuntimeValue> = emptyMap(),
+    val diagnostics: List<String> = emptyList(),
+    val runtimeDiagnostics: List<Hsp3VmRuntimeDiagnostic> = emptyList()
+)
+
+/**
+ * Bounded HSP VM for decoded OpenHSP CS expressions and the Android 2D/input
+ * command profile. Variable values retain HSP int/double/string types. Branches
+ * and loop/call stacks are bounded, and every runSlice has an instruction cap.
+ */
+class Hsp3VirtualMachine(
+    private val graphics: Hsp3Graphics,
+    private val input: Hsp3InputProvider = Hsp3InputProvider { 0 },
+    private val maxCallDepth: Int = DEFAULT_MAX_CALL_DEPTH,
+    private val maxLoopDepth: Int = DEFAULT_MAX_LOOP_DEPTH,
+    private val fileStorage: Hsp3FileStorage = Hsp3UnavailableFileStorage,
+    private val audio: Hsp3AudioPlayer = Hsp3UnavailableAudioPlayer,
+    private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val externalLibraries: io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest =
+        io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest.EMPTY,
+    private val externalCallShim: Hsp3ExternalCallShim = Hsp3ExternalCallShim(),
+    /** Diagnostic-only execution records command failures and advances past the failed instruction. */
+    private val collectRuntimeDiagnostics: Boolean = false
+) {
+    private data class SharedInstructionBudget(var remaining: Int)
+
+    private data class RepeatFrame(
+        val bodyStart: Int,
+        val exitInstruction: Int,
+        val endCount: Long?,
+        var current: Int
+    )
+
+    private val variables = linkedMapOf<Int, Hsp3RuntimeValue>()
+    private val arrayDefaultValues = linkedMapOf<Int, Hsp3RuntimeValue>()
+    /** Stable sandbox addresses returned by varptr(); native imports never dereference them. */
+    private val variablePointerHandles = linkedMapOf<Pair<Int, List<Int>>, Int>()
+    private var nextVariablePointerHandle = 0x10000
+    private var selectedNoteReference: Hsp3VariableReference? = null
+    private var previousNoteReference: Hsp3VariableReference? = null
+    private val commandEventTargets = linkedMapOf<Int, Int>()
+    private val commandEventGosubModes = linkedMapOf<Int, Boolean>()
+    private val arrayDimensions = linkedMapOf<Int, List<Int>>()
+    private val arrayValues = linkedMapOf<Pair<Int, List<Int>>, Hsp3RuntimeValue>()
+    private val stringBuffers = linkedMapOf<Int, ByteArray>()
+    /** Initial byte capacity for each element of an sdim array. */
+    private val stringArrayBufferSizes = linkedMapOf<Int, Int>()
+    /** Lazily materialized StrAlloc-backed storage for individual sdim array elements. */
+    private val stringArrayBuffers = linkedMapOf<Pair<Int, List<Int>>, ByteArray>()
+    private val callStack = ArrayDeque<Int>()
+    private val repeatStack = ArrayDeque<RepeatFrame>()
+    private var programCounter = 0
+    private var executedInstructions = 0L
+    private var previousStickMask = 0
+    private var status = Hsp3VmStatus.READY
+    private var errorMessage: String? = null
+    private var yieldDelayMillis = 0L
+    private var lastAwaitTickMillis: Long? = null
+    private var pendingAwaitDeadlineMillis: Long? = null
+    private var hspStat = 0
+    private var statValue = 0
+    private var hspError = 0
+    private var stringSize = 0
+    private var referenceString = ""
+    private var referenceDouble = 0.0
+    private var randomGenerator = java.util.Random()
+    private var activeInstructionBudget: SharedInstructionBudget? = null
+    private var easeType = 0
+    private var easeReverse = 0
+    private var easeStart = 0.0
+    private var easeDiff = 0.0
+    private var easeStartOriginal = 0.0
+    private var easeDiffOriginal = 0.0
+    private val ease4096 = 1.0 / 4096.0
+    private val vmDiagnostics = mutableListOf<String>()
+    private val runtimeDiagnosticRecords = linkedMapOf<String, Hsp3VmRuntimeDiagnostic>()
+    private val handledExternalCallKeys = mutableSetOf<String>()
+    private data class ModuleFrame(
+        val functionIndex: Int,
+        val returnInstruction: Int,
+        val callDepthAtEntry: Int,
+        val localValues: MutableMap<Int, Hsp3RuntimeValue>,
+        val instance: Hsp3RuntimeValue.ModuleValue?,
+        var returnValue: Hsp3RuntimeValue? = null
+    )
+    private val moduleCallStack = ArrayDeque<ModuleFrame>()
+    private var activeInstructions: List<Hsp3Instruction> = emptyList()
+    private var instructionAddressMap: Map<Int, Int> = emptyMap()
+
+    init {
+        require(maxCallDepth > 0)
+        require(maxLoopDepth > 0)
+    }
+
+    fun runSlice(
+        instructions: List<Hsp3Instruction>,
+        instructionBudget: Int = DEFAULT_INSTRUCTION_BUDGET,
+        includeState: Boolean = true
+    ): Hsp3VmSnapshot {
+        require(instructionBudget > 0)
+        if (status == Hsp3VmStatus.ENDED || status == Hsp3VmStatus.FAILED) {
+            return snapshot(includeState)
+        }
+
+        // OpenHSP resumes an await against the original deadline. A late host wake
+        // completes the await at the actual resume tick, which becomes the origin
+        // for the next await in the script's frame loop.
+        pendingAwaitDeadlineMillis?.let { deadline ->
+            val now = monotonicMillis()
+            val remaining = if (deadline > now) deadline - now else 0L
+            if (remaining > 0L) {
+                status = Hsp3VmStatus.YIELDED
+                yieldDelayMillis = remaining
+                return snapshot(includeState)
+            }
+            lastAwaitTickMillis = now
+            pendingAwaitDeadlineMillis = null
+        }
+
+        activeInstructions = instructions
+        instructionAddressMap = instructions.mapIndexedNotNull { index, instruction ->
+            instruction.sourceCodeOffset.takeIf { it >= 0 }?.let { it to index }
+        }.toMap()
+        status = Hsp3VmStatus.READY
+        yieldDelayMillis = 0L
+        val inheritedBudget = activeInstructionBudget
+        val sharedBudget = inheritedBudget ?: SharedInstructionBudget(instructionBudget).also {
+            activeInstructionBudget = it
+        }
+        var remainingBudget = minOf(instructionBudget, sharedBudget.remaining)
+        var currentInstructionIndex = -1
+        var currentInstruction: Hsp3Instruction? = null
+
+        try {
+            while (remainingBudget > 0 && sharedBudget.remaining > 0) {
+                if (programCounter !in instructions.indices) {
+                    status = Hsp3VmStatus.ENDED
+                    break
+                }
+                val instruction = instructions[programCounter]
+                currentInstructionIndex = programCounter
+                currentInstruction = instruction
+                remainingBudget -= 1
+                sharedBudget.remaining -= 1
+                executedInstructions += 1
+
+                try {
+                    when (instruction) {
+                    is Hsp3Instruction.Screen -> {
+                        graphics.screen(instruction.id, instruction.width, instruction.height)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Buffer -> {
+                        graphics.buffer(instruction.id, instruction.width, instruction.height)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.SelectSurface -> {
+                        graphics.gsel(instruction.id)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Picload -> {
+                        graphics.picload(instruction.name)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Cls -> {
+                        graphics.cls(instruction.mode)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Title -> {
+                        graphics.title(instruction.value)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Width -> {
+                        graphics.width(instruction.width, instruction.height)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Palette -> {
+                        graphics.palette(instruction.arguments.map { it?.let(::evaluate) })
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Grect -> {
+                        graphics.grect(
+                            instruction.centerX, instruction.centerY, instruction.angleRadians,
+                            instruction.width, instruction.height
+                        )
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Gcopy -> {
+                        graphics.gcopy(
+                            instruction.sourceId, instruction.sourceX, instruction.sourceY,
+                            instruction.width, instruction.height, instruction.destX, instruction.destY
+                        )
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Boxf -> {
+                        graphics.boxf(instruction.x1, instruction.y1, instruction.x2, instruction.y2)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Mes -> {
+                        graphics.mes(instruction.value)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Pos -> {
+                        graphics.pos(instruction.x, instruction.y)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Color -> {
+                        graphics.color(instruction.red, instruction.green, instruction.blue)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Font -> {
+                        graphics.font(instruction.name, instruction.size, instruction.style)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Gmode -> {
+                        graphics.gmode(instruction.mode, instruction.alpha)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Redraw -> {
+                        graphics.redraw(instruction.enabled)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Stick -> {
+                        val indices = instruction.destinationIndices.map { evaluate(it).asInt() }
+                        readStick(
+                            instruction.destinationVariable,
+                            indices,
+                            instruction.nonTriggerMask,
+                            true
+                        )
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.SetInt -> {
+                        variables[instruction.variable] = Hsp3RuntimeValue.IntegerValue(instruction.value)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.AddInt -> {
+                        val old = valueOf(instruction.variable)
+                        val rhs = Hsp3RuntimeValue.IntegerValue(instruction.value)
+                        variables[instruction.variable] = calculate(
+                            Hsp3BytecodeDecoder.CALCCODE_ADD, old, rhs
+                        )
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Dimension -> {
+                        if (instruction.stringBuffer) {
+                            val size = instruction.dimensions.firstOrNull()
+                                ?.let { evaluate(it).asInt() } ?: DEFAULT_STRING_BUFFER_SIZE
+                            val stringDimensions = instruction.dimensions.drop(1)
+                                .mapNotNull { expression -> expression?.let { evaluate(it).asInt() } }
+                            val invalidDimensions = stringDimensions.size > 4 ||
+                                stringDimensions.any { it <= 0 || it > MAX_ARRAY_DIMENSION }
+                            val elementCount = if (invalidDimensions) {
+                                MAX_ARRAY_ELEMENTS + 1L
+                            } else {
+                                stringDimensions.fold(1L) { total, dimension ->
+                                    if (total > MAX_ARRAY_ELEMENTS / dimension.toLong()) {
+                                        MAX_ARRAY_ELEMENTS + 1L
+                                    } else {
+                                        total * dimension.toLong()
+                                    }
+                                }
+                            }
+                            if (size !in 1..MAX_STRING_BUFFER_BYTES) {
+                                throw IOException("HSP sdim buffer size is outside the configured bound.")
+                            }
+                            if (invalidDimensions || elementCount > MAX_ARRAY_ELEMENTS) {
+                                throw IOException("HSP sdim array dimensions exceed the configured bounds.")
+                            }
+
+                            stringBuffers.remove(instruction.variable)
+                            stringArrayBuffers.keys.removeAll { it.first == instruction.variable }
+                            arrayValues.keys.removeAll { it.first == instruction.variable }
+                            if (stringDimensions.isEmpty()) {
+                                stringArrayBufferSizes.remove(instruction.variable)
+                                arrayDimensions.remove(instruction.variable)
+                                arrayDefaultValues.remove(instruction.variable)
+                                stringBuffers[instruction.variable] = ByteArray(size)
+                                variables[instruction.variable] = Hsp3RuntimeValue.StringValue("")
+                            } else {
+                                // OpenHSP's string PVal owns one independent flexible buffer
+                                // for every element in the d1*d2*d3*d4 pointer array.
+                                stringArrayBufferSizes[instruction.variable] = size
+                                arrayDefaultValues[instruction.variable] = Hsp3RuntimeValue.StringValue("")
+                                arrayDimensions[instruction.variable] = stringDimensions
+                                variables.remove(instruction.variable)
+                            }
+                        } else {
+                            stringBuffers.remove(instruction.variable)
+                            stringArrayBufferSizes.remove(instruction.variable)
+                            stringArrayBuffers.keys.removeAll { it.first == instruction.variable }
+                            val previousValue = variables[instruction.variable]
+                                ?: arrayDefaultValues[instruction.variable]
+                                ?: Hsp3RuntimeValue.IntegerValue(0)
+                            val requested = instruction.dimensions
+                                .mapNotNull { expression -> expression?.let { evaluate(it).asInt() } }
+                                .ifEmpty { listOf(1) }
+                            val invalidDimensions = requested.size !in 1..5 ||
+                                requested.any { it <= 0 || it > MAX_ARRAY_DIMENSION }
+                            val elementCount = if (invalidDimensions) {
+                                MAX_ARRAY_ELEMENTS + 1L
+                            } else {
+                                requested.fold(1L) { total, size ->
+                                    if (total > MAX_ARRAY_ELEMENTS / size.toLong()) {
+                                        MAX_ARRAY_ELEMENTS + 1L
+                                    } else {
+                                        total * size.toLong()
+                                    }
+                                }
+                            }
+                            if (invalidDimensions || elementCount > MAX_ARRAY_ELEMENTS) {
+                                throw IOException("HSP array dimensions exceed the configured bounds.")
+                            }
+                            arrayDimensions[instruction.variable] = requested
+                            arrayDefaultValues[instruction.variable] = zeroValueLike(previousValue)
+                            arrayValues.keys.removeAll { it.first == instruction.variable }
+                            variables.remove(instruction.variable)
+                        }
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Assign -> {
+                        if (instruction.additionalExpressions.isNotEmpty() &&
+                            instruction.operator != Hsp3BytecodeDecoder.CALCCODE_EQ
+                        ) {
+                            throw IOException("Comma-separated HSP assignment requires '='.")
+                        }
+                        val indices = instruction.arrayIndices.map { evaluate(it).asInt() }
+                        val old = readVariable(instruction.variable, indices)
+                        val rhs = evaluate(instruction.expression)
+                        val value = if (instruction.operator == Hsp3BytecodeDecoder.CALCCODE_EQ) {
+                            rhs
+                        } else {
+                            calculate(instruction.operator, old, rhs)
+                        }
+                        if (instruction.additionalExpressions.isEmpty()) {
+                            writeVariable(instruction.variable, indices, value)
+                        } else {
+                            val dimensions = arrayDimensions[instruction.variable]
+                            if (dimensions == null) {
+                                if (indices.isNotEmpty()) {
+                                    throw IOException("HSP comma-separated assignment target is not an array.")
+                                }
+                                val elementCount = instruction.additionalExpressions.size.toLong() + 1L
+                                if (elementCount > MAX_ARRAY_ELEMENTS) {
+                                    throw IOException("HSP comma-separated assignment exceeds the array limit.")
+                                }
+                                // OpenHSP's flexible one-dimensional variables grow when
+                                // code_assign_multi() writes beyond their initial element.
+                                arrayDimensions[instruction.variable] = listOf(elementCount.toInt())
+                                variables.remove(instruction.variable)
+                                arrayValues[instruction.variable to listOf(0)] = value
+                            } else {
+                                writeVariable(instruction.variable, indices, value)
+                            }
+
+                            val activeDimensions = arrayDimensions[instruction.variable]
+                                ?: throw IOException("HSP comma-separated assignment target is not an array.")
+                            val baseIndices = if (indices.isEmpty()) {
+                                List(activeDimensions.size) { 0 }
+                            } else {
+                                indices
+                            }
+                            if (baseIndices.size != activeDimensions.size) {
+                                throw IOException("HSP array assignment index count does not match its dimensions.")
+                            }
+                            var firstIndex = baseIndices.first()
+                            instruction.additionalExpressions.forEach { nextExpression ->
+                                firstIndex = Math.addExact(firstIndex, 1)
+                                val nextIndices = baseIndices.toMutableList()
+                                nextIndices[0] = firstIndex
+                                val nextValue = evaluate(nextExpression)
+                                if (nextValue.javaClass != value.javaClass) {
+                                    throw IOException("HSP comma-separated array values must keep the variable type.")
+                                }
+                                // code_arrayint2() can extend a flexible one-dimensional array.
+                                if (activeDimensions.size == 1 && firstIndex >= activeDimensions[0]) {
+                                    if (firstIndex >= MAX_ARRAY_DIMENSION) {
+                                        throw IOException("HSP array dimension exceeds the configured bounds.")
+                                    }
+                                    arrayDimensions[instruction.variable] = listOf(firstIndex + 1)
+                                }
+                                writeVariable(instruction.variable, nextIndices, nextValue)
+                            }
+                        }
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.FileTransfer -> {
+                        executeFileTransfer(instruction)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.FileExists -> {
+                        val fileName = evaluate(instruction.fileName).asString()
+                        val length = fileStorage.size(fileName)
+                        stringSize = length?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: -1
+                        statValue = stringSize
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.Randomize -> {
+                        val seed = instruction.seed?.let { evaluate(it).asInt().toLong() }
+                            ?: (System.currentTimeMillis() / 1_000L)
+                        randomGenerator = java.util.Random(seed)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.NativeCommand -> {
+                        executeNative(instruction)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.GetKey -> {
+                        val keyCode = evaluate(instruction.keyCode).asInt()
+                        val indices = instruction.destinationIndices.map { evaluate(it).asInt() }
+                        writeVariable(
+                            instruction.destinationVariable,
+                            indices,
+                            Hsp3RuntimeValue.IntegerValue(if (input.isKeyDown(keyCode)) 1 else 0)
+                        )
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.OnBranch -> {
+                        val selected = evaluate(instruction.selector).asInt()
+                        val target = instruction.targets.getOrNull(selected)
+                        if (target == null) {
+                            programCounter += 1
+                        } else if (instruction.gosub) {
+                            if (callStack.size >= maxCallDepth) {
+                                throw IOException("HSP on-gosub stack exceeded its configured depth.")
+                            }
+                            callStack.addLast(programCounter + 1)
+                            programCounter = checkedTarget(target, instructions.size)
+                        } else {
+                            programCounter = checkedTarget(target, instructions.size)
+                        }
+                    }
+                    is Hsp3Instruction.OnCmdRegister -> {
+                        val messageId = evaluate(instruction.messageId).asInt()
+                        commandEventTargets[messageId] = instruction.targetCodeOffset
+                        commandEventGosubModes[messageId] = instruction.gosub
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleFieldAssign -> {
+                        val value = evaluate(instruction.expression)
+                        val updated = if (instruction.operator == Hsp3BytecodeDecoder.CALCCODE_EQ) {
+                            value
+                        } else {
+                            calculate(
+                                instruction.operator,
+                                readModuleField(instruction.parameterIndex),
+                                value
+                            )
+                        }
+                        writeModuleField(instruction.parameterIndex, updated)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleCreate -> {
+                        createModuleInstance(instruction)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleDelete -> {
+                        deleteModuleInstance(instruction.destinationVariable)
+                        programCounter += 1
+                    }
+                    is Hsp3Instruction.ModuleCall -> {
+                        val frame = createModuleFrame(
+                            instruction.functionIndex,
+                            instruction.arguments,
+                            programCounter + 1
+                        )
+                        if (moduleCallStack.size >= maxCallDepth) {
+                            throw IOException("HSP module-call stack exceeded its configured depth.")
+                        }
+                        moduleCallStack.addLast(frame)
+                        programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
+                    }
+                    is Hsp3Instruction.Jump -> {
+                        programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
+                    }
+                    is Hsp3Instruction.JumpIfZero -> {
+                        programCounter = if ((valueOf(instruction.variable).asInt()) == 0) {
+                            checkedTarget(instruction.targetInstruction, instructions.size)
+                        } else programCounter + 1
+                    }
+                    is Hsp3Instruction.JumpIfFalse -> {
+                        val value = evaluate(instruction.condition)
+                        programCounter = if (value.asInt() == 0) {
+                            checkedTarget(instruction.targetInstruction, instructions.size)
+                        } else programCounter + 1
+                    }
+                    is Hsp3Instruction.Gosub -> {
+                        if (callStack.size >= maxCallDepth) {
+                            throw IOException("HSP gosub stack exceeded its configured depth.")
+                        }
+                        callStack.addLast(programCounter + 1)
+                        programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
+                    }
+                    is Hsp3Instruction.Return -> {
+                        val moduleFrame = moduleCallStack.lastOrNull()
+                        if (moduleFrame != null && callStack.size <= moduleFrame.callDepthAtEntry) {
+                            moduleFrame.returnValue = instruction.valueExpression?.let(::evaluate)
+                            moduleCallStack.removeLast()
+                            programCounter = checkedTarget(moduleFrame.returnInstruction, instructions.size)
+                        } else {
+                            if (callStack.isEmpty()) throw IOException("HSP return has no matching gosub.")
+                            programCounter = callStack.removeLast()
+                        }
+                    }
+                    is Hsp3Instruction.Repeat -> {
+                        val repeatCount = instruction.countExpression
+                            ?.let { evaluate(it).asInt() } ?: instruction.count
+                        val initialValue = instruction.initialValueExpression
+                            ?.let { evaluate(it).asInt() } ?: instruction.initialValue
+                        val exit = if (instruction.exitInstruction >= 0) {
+                            checkedTarget(instruction.exitInstruction, instructions.size)
+                        } else {
+                            findMatchingLoop(instructions, programCounter + 1) + 1
+                        }
+                        if (repeatCount == 0) {
+                            programCounter = exit
+                        } else {
+                            if (repeatStack.size >= maxLoopDepth) {
+                                throw IOException("HSP repeat stack exceeded its configured depth.")
+                            }
+                            val endCount = if (repeatCount < 0) null
+                                else initialValue.toLong() + repeatCount.toLong()
+                            repeatStack.addLast(
+                                RepeatFrame(programCounter + 1, exit, endCount, initialValue)
+                            )
+                            programCounter += 1
+                        }
+                    }
+                    Hsp3Instruction.Loop -> {
+                        val frame = repeatStack.lastOrNull()
+                        if (frame == null) {
+                            vmDiagnostics += "loop at instruction $programCounter has no active repeat; skipped."
+                            programCounter += 1
+                        } else {
+                            programCounter = advanceRepeat(frame, instructions.size)
+                        }
+                    }
+                    is Hsp3Instruction.Break -> {
+                        if (repeatStack.isNotEmpty()) repeatStack.removeLast()
+                        else vmDiagnostics += "break at instruction $programCounter has no active repeat."
+                        programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
+                    }
+                    is Hsp3Instruction.Continue -> {
+                        val frame = repeatStack.lastOrNull()
+                        if (frame == null) {
+                            vmDiagnostics += "continue at instruction $programCounter has no active repeat."
+                            programCounter = checkedTarget(instruction.targetInstruction, instructions.size)
+                        } else {
+                            val nextCount = instruction.countExpression
+                                ?.let { evaluate(it).asInt() } ?: (frame.current + 1)
+                            frame.current = nextCount - 1
+                            programCounter = checkedTarget(
+                                instruction.targetInstruction,
+                                instructions.size
+                            )
+                        }
+                    }
+                    is Hsp3Instruction.AwaitFor -> {
+                        val requestedDelay = instruction.delayExpression
+                            ?.let { evaluate(it).asInt().toLong() * instruction.delayMultiplier }
+                            ?: instruction.delayMillis
+                        val delay = requestedDelay.coerceIn(0L, MAX_WAIT_MS)
+                        val now = monotonicMillis()
+                        val lastTick = lastAwaitTickMillis ?: now
+                        val deadline = try {
+                            Math.addExact(lastTick, delay)
+                        } catch (_: ArithmeticException) {
+                            Long.MAX_VALUE
+                        }
+                        val remaining = if (deadline > now) deadline - now else 0L
+                        programCounter += 1
+                        if (remaining > 0L && !collectRuntimeDiagnostics) {
+                            pendingAwaitDeadlineMillis = deadline
+                            status = Hsp3VmStatus.YIELDED
+                            yieldDelayMillis = remaining
+                            return snapshot(includeState)
+                        }
+                        if (collectRuntimeDiagnostics) pendingAwaitDeadlineMillis = null
+                        lastAwaitTickMillis = now
+                    }
+                    Hsp3Instruction.Wait -> {
+                        programCounter += 1
+                        if (!collectRuntimeDiagnostics) {
+                            status = Hsp3VmStatus.YIELDED
+                            yieldDelayMillis = DEFAULT_WAIT_MS
+                            return snapshot(includeState)
+                        }
+                    }
+                    is Hsp3Instruction.WaitFor -> {
+                        val requestedDelay = instruction.delayExpression
+                            ?.let { evaluate(it).asInt().toLong() * instruction.delayMultiplier }
+                            ?: instruction.delayMillis
+                        val delay = requestedDelay.coerceIn(0L, MAX_WAIT_MS)
+                        programCounter += 1
+                        if (delay > 0L && !collectRuntimeDiagnostics) {
+                            status = Hsp3VmStatus.YIELDED
+                            yieldDelayMillis = delay
+                            return snapshot(includeState)
+                        }
+                        // Diagnostic scans ignore time delays and inspect the next reachable instruction.
+                    }
+                    Hsp3Instruction.End -> {
+                        status = Hsp3VmStatus.ENDED
+                        return snapshot(includeState)
+                    }
+                    is Hsp3Instruction.Unsupported -> {
+                        val message = instruction.detail.ifBlank {
+                            "Unsupported HSP opcode type=${instruction.commandType} id=0x${instruction.commandId.toString(16)} at CS+0x${instruction.codeOffset.toString(16)}."
+                        }
+                        if (instruction.fatal) throw IOException(message)
+                        vmDiagnostics += "$message (skipped; no Android host handler)."
+                        programCounter += 1
+                    }
+                    }
+                } catch (error: Exception) {
+                    if (!collectRuntimeDiagnostics) throw error
+                    recordRuntimeDiagnostic(currentInstructionIndex, instruction, error)
+                    // The scan is best-effort: keep the VM state accumulated so far,
+                    // skip this failed instruction and continue discovering later failures.
+                    programCounter = currentInstructionIndex + 1
+                    status = Hsp3VmStatus.READY
+                    yieldDelayMillis = 0L
+                    pendingAwaitDeadlineMillis = null
+                }
+            }
+            if ((remainingBudget == 0 || sharedBudget.remaining == 0) &&
+                programCounter in instructions.indices
+            ) {
+                status = Hsp3VmStatus.YIELDED
+                yieldDelayMillis = BUDGET_YIELD_MS
+            }
+            return snapshot(includeState)
+        } catch (error: Exception) {
+            status = Hsp3VmStatus.FAILED
+            hspError = 1
+            val instruction = currentInstruction
+            val commandContext = when (instruction) {
+                is Hsp3Instruction.NativeCommand ->
+                    "native(type=" + instruction.commandType + ", id=0x" +
+                        instruction.commandId.toString(16) + ", args=" + instruction.arguments.size + ")"
+                is Hsp3Instruction.Unsupported ->
+                    "unsupported(type=" + instruction.commandType + ", id=0x" +
+                        instruction.commandId.toString(16) + ")"
+                null -> "no-current-instruction"
+                else -> instruction.javaClass.simpleName
+            }
+            val sourceOffset = instruction?.sourceCodeOffset ?: -1
+            val sourceLocation = if (sourceOffset >= 0) {
+                "CS+0x" + sourceOffset.toString(16)
+            } else {
+                "CS+unknown"
+            }
+            val runtimeFrame = runtimeHostFrame(error)
+            val hostLocation = runtimeFrame?.let {
+                it.className.substringAfterLast('.') + "." + it.methodName +
+                    "(" + it.fileName + ":" + it.lineNumber + ")"
+            } ?: "host location unavailable"
+            val reason = error.message ?: error.javaClass.simpleName
+            errorMessage = error.javaClass.simpleName + ": " + reason +
+                "; PC=" + currentInstructionIndex + "; " + sourceLocation +
+                "; " + commandContext + "; " + hostLocation
+            recordRuntimeDiagnostic(currentInstructionIndex, currentInstruction, error)
+            vmDiagnostics += "Runtime stopped: " + errorMessage
+            return snapshot(includeState)
+        } finally {
+            if (inheritedBudget == null) activeInstructionBudget = null
+        }
+    }
+
+    /**
+     * Prefer the originating application frame over a VM wrapper frame. Some
+     * diagnostics enrich/rethrow host exceptions to add decoded operand context.
+     */
+    private fun runtimeHostFrame(error: Throwable): StackTraceElement? =
+        generateSequence(error) { it.cause }
+            .toList()
+            .asReversed()
+            .asSequence()
+            .flatMap { it.stackTrace.asSequence() }
+            .firstOrNull { it.className.startsWith("io.github.helterfall.ramen.") }
+
+    private fun recordRuntimeDiagnostic(
+        programCounter: Int,
+        instruction: Hsp3Instruction?,
+        error: Exception
+    ) {
+        val commandType = when (instruction) {
+            is Hsp3Instruction.NativeCommand -> instruction.commandType
+            is Hsp3Instruction.Unsupported -> instruction.commandType
+            else -> null
+        }
+        val commandId = when (instruction) {
+            is Hsp3Instruction.NativeCommand -> instruction.commandId
+            is Hsp3Instruction.Unsupported -> instruction.commandId
+            else -> null
+        }
+        val instructionName = when (instruction) {
+            null -> "unknown"
+            is Hsp3Instruction.NativeCommand -> "native"
+            is Hsp3Instruction.Unsupported -> "unsupported"
+            else -> instruction.javaClass.simpleName
+        }
+        val runtimeFrame = runtimeHostFrame(error)
+        val hostLocation = runtimeFrame?.let {
+            it.className.substringAfterLast('.') + "." + it.methodName +
+                "(" + it.fileName + ":" + it.lineNumber + ")"
+        } ?: "host location unavailable"
+        val message = error.message ?: error.javaClass.simpleName
+        val codeOffset = instruction?.sourceCodeOffset ?: -1
+        val key = listOf(
+            programCounter.toString(), codeOffset.toString(), commandType.toString(),
+            commandId.toString(), error.javaClass.name, message, hostLocation
+        ).joinToString("|")
+        val previous = runtimeDiagnosticRecords[key]
+        runtimeDiagnosticRecords[key] = if (previous == null) {
+            Hsp3VmRuntimeDiagnostic(
+                programCounter, codeOffset, instructionName, commandType, commandId,
+                error.javaClass.simpleName, message, hostLocation
+            )
+        } else {
+            previous.copy(occurrences = previous.occurrences + 1)
+        }
+    }
+
+    /**
+     * Creates a public diagnostic snapshot. The frame runner requests only the
+     * scalar control fields; copying the VM's growing variable/array maps every
+     * frame would add O(state-size) work and garbage to the gameplay hot path.
+     */
+    fun snapshot(includeState: Boolean = true): Hsp3VmSnapshot {
+        if (!includeState) {
+            return Hsp3VmSnapshot(
+                programCounter = programCounter,
+                executedInstructions = executedInstructions,
+                status = status,
+                variables = emptyMap(),
+                errorMessage = errorMessage,
+                values = emptyMap(),
+                yieldDelayMillis = yieldDelayMillis,
+                arrayValues = emptyMap(),
+                diagnostics = if (collectRuntimeDiagnostics) vmDiagnostics.toList() else emptyList(),
+                runtimeDiagnostics = runtimeDiagnosticRecords.values.toList()
+            )
+        }
+
+        val numericValues = variables.mapValues { (_, value) -> value.asInt() }
+        return Hsp3VmSnapshot(
+            programCounter = programCounter,
+            executedInstructions = executedInstructions,
+            status = status,
+            variables = numericValues,
+            errorMessage = errorMessage,
+            values = variables.toMap(),
+            yieldDelayMillis = yieldDelayMillis,
+            arrayValues = arrayValues.toMap(),
+            diagnostics = vmDiagnostics.toList(),
+            runtimeDiagnostics = runtimeDiagnosticRecords.values.toList()
+        )
+    }
+
+    private fun advanceRepeat(frame: RepeatFrame, instructionCount: Int): Int {
+        frame.current += 1
+        return if (frame.endCount != null && frame.current.toLong() >= frame.endCount) {
+            repeatStack.removeLast()
+            checkedTarget(frame.exitInstruction, instructionCount)
+        } else {
+            checkedTarget(frame.bodyStart, instructionCount)
+        }
+    }
+
+    private fun executeNative(command: Hsp3Instruction.NativeCommand) {
+        val args = command.arguments
+        val evaluated = arrayOfNulls<Hsp3RuntimeValue>(args.size)
+        val wasEvaluated = BooleanArray(args.size)
+        fun resolved(index: Int): Hsp3RuntimeValue? {
+            if (index !in args.indices) return null
+            if (!wasEvaluated[index]) {
+                evaluated[index] = args[index]?.let(::evaluate)
+                wasEvaluated[index] = true
+            }
+            return evaluated[index]
+        }
+        fun arg(index: Int, default: Hsp3RuntimeValue = Hsp3RuntimeValue.IntegerValue(0)) =
+            resolved(index) ?: default
+        fun intArg(index: Int, default: Int = 0) =
+            arg(index, Hsp3RuntimeValue.IntegerValue(default)).asInt()
+        fun stringArg(index: Int, default: String = "") =
+            arg(index, Hsp3RuntimeValue.StringValue(default)).asString()
+        fun doubleArg(index: Int, default: Double = 0.0) =
+            arg(index, Hsp3RuntimeValue.DoubleValue(default)).asDouble()
+        fun resolvedArguments(): List<Hsp3RuntimeValue?> = args.indices.map(::resolved)
+
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_INTCMD) {
+            when (command.commandId) {
+                Hsp3BytecodeDecoder.INTCMD_SETEASE -> {
+                    val start = resolved(0)?.asDouble()
+                        ?: throw IOException("HSP setease requires a starting value.")
+                    val end = resolved(1)?.asDouble()
+                        ?: throw IOException("HSP setease requires an ending value.")
+                    setEase(intArg(2, easeType), start, end)
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTESEL -> {
+                    val target = requiredVariable(args.getOrNull(0), "notesel destination")
+                    previousNoteReference = selectedNoteReference
+                    selectedNoteReference = target
+                    if (readVariable(target.index, target.indices.map { evaluate(it).asInt() })
+                            !is Hsp3RuntimeValue.StringValue
+                    ) writeSelectedNote("")
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEADD -> {
+                    val lineText = stringArg(0)
+                    val lines = selectedNoteLines()
+                    val index = intArg(1, -1)
+                    if (index < 0) lines += lineText
+                    else lines.add(index.coerceAtMost(lines.size), lineText)
+                    writeSelectedNote(lines.joinToString("\n"))
+                    statValue = lines.size
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEDEL -> {
+                    val lines = selectedNoteLines()
+                    val index = intArg(0)
+                    if (index !in lines.indices) {
+                        throw IOException("HSP notedel line index is outside the selected note buffer.")
+                    }
+                    lines.removeAt(index)
+                    writeSelectedNote(lines.joinToString("\n"))
+                    statValue = lines.size
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTELOAD -> {
+                    val name = stringArg(0)
+                    val payload = fileStorage.read(name)
+                        ?: throw IOException("HSP noteload file was not found: " + name)
+                    val limit = intArg(1, -1)
+                    val count = if (limit < 0) payload.size else minOf(limit, payload.size)
+                    val text = String(payload, 0, count, Hsp3StringEncoding.WINDOWS_31J)
+                    writeSelectedNote(text)
+                    stringSize = count
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTESAVE -> {
+                    val name = stringArg(0)
+                    val payload = selectedNoteText().toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+                    fileStorage.write(name, 0, payload)
+                    stringSize = payload.size
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEUNSEL -> {
+                    selectedNoteReference = previousNoteReference
+                    previousNoteReference = null
+                }
+                Hsp3BytecodeDecoder.INTCMD_NOTEGET -> {
+                    val destination = requiredVariable(args.getOrNull(0), "noteget destination")
+                    val line = selectedNoteLines().getOrNull(intArg(1, 0)) ?: ""
+                    writeVariable(
+                        destination.index,
+                        destination.indices.map { evaluate(it).asInt() },
+                        Hsp3RuntimeValue.StringValue(line)
+                    )
+                }
+                Hsp3BytecodeDecoder.INTCMD_DELETE -> {
+                    val name = stringArg(0)
+                    if (!fileStorage.delete(name)) vmDiagnostics += "HSP delete could not remove '$name'."
+                }
+                Hsp3BytecodeDecoder.INTCMD_MKDIR -> {
+                    val name = stringArg(0)
+                    if (!fileStorage.mkdir(name)) vmDiagnostics += "HSP mkdir could not create '$name'."
+                }
+                Hsp3BytecodeDecoder.INTCMD_CHDIR -> {
+                    val name = stringArg(0)
+                    if (!fileStorage.chdir(name)) vmDiagnostics += "HSP chdir could not change to '$name'."
+                }
+                Hsp3BytecodeDecoder.INTCMD_DIRLIST -> {
+                    val destination = requiredVariable(args.getOrNull(0), "dirlist destination")
+                    val listing = fileStorage.dirlist(stringArg(1), "*", intArg(2, 0))
+                    writeVariable(destination.index, destination.indices.map { evaluate(it).asInt() },
+                        Hsp3RuntimeValue.StringValue(listing))
+                    stringSize = listing.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
+                }
+                Hsp3BytecodeDecoder.INTCMD_BCOPY -> {
+                    val source = stringArg(0)
+                    val target = stringArg(1)
+                    if (!fileStorage.copy(source, target)) vmDiagnostics += "HSP bcopy source '$source' was not found."
+                }
+                Hsp3BytecodeDecoder.INTCMD_ONCMD -> {
+                    val label = resolved(0) as? Hsp3RuntimeValue.LabelValue
+                    if (label != null) {
+                        commandEventTargets[intArg(1)] = label.codeOffsetBytes
+                    } else if (intArg(0) == 0) {
+                        commandEventTargets.remove(intArg(1))
+                    }
+                }
+                Hsp3BytecodeDecoder.INTCMD_MEMCPY -> {
+                    val destination = requiredVariable(args.getOrNull(0), "memcpy destination")
+                    val source = requiredVariable(args.getOrNull(1), "memcpy source")
+                    if (destination.indices.isNotEmpty() || source.indices.isNotEmpty()) {
+                        throw IOException("HSP memcpy requires base buffer variables.")
+                    }
+                    copyVariableBytes(
+                        destination.index,
+                        source.index,
+                        intArg(2, 0),
+                        intArg(3, 0),
+                        intArg(4, 0)
+                    )
+                }
+                Hsp3BytecodeDecoder.INTCMD_MEMSET -> {
+                    val destination = requiredVariable(args.getOrNull(0), "memset destination")
+                    if (destination.indices.isNotEmpty()) {
+                        throw IOException("HSP memset requires a base buffer variable.")
+                    }
+                    fillVariableBytes(
+                        destination.index,
+                        intArg(1, 0),
+                        intArg(2, 0),
+                        intArg(3, 0)
+                    )
+                }
+                else -> throw IOException("Unsupported HSP intcmd ID " + command.commandId + ".")
+            }
+            return
+        }
+
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_MODCMD) {
+            invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
+            return
+        }
+
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_DLLFUNC ||
+            command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL
+        ) {
+            invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
+            return
+        }
+
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_EXTCMD) {
+            when (command.commandId) {
+                Hsp3CommandIds.MMLOAD -> {
+                    val fileName = stringArg(0)
+                    val bank = intArg(1, 0)
+                    val mode = intArg(2, 0)
+                    optionalHostOperation("mmload") {
+                        val encodedAudio = fileStorage.read(fileName)
+                            ?: throw IOException("HSP mmload audio resource '$fileName' was not found.")
+                        audio.load(bank, encodedAudio, mode)
+                        hspStat = bank
+                        statValue = bank
+                    }
+                }
+                Hsp3CommandIds.MMPLAY -> optionalHostOperation("mmplay") { audio.play(intArg(0, 0)) }
+                Hsp3CommandIds.MMSTOP -> optionalHostOperation("mmstop") { audio.stop(intArg(0, -1)) }
+                Hsp3CommandIds.MES -> {
+                    val message = stringArg(0)
+                    graphics.mes(message, intArg(1))
+                    stringSize = message.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
+                }
+                Hsp3CommandIds.TITLE -> optionalHostOperation("title") { graphics.title(stringArg(0)) }
+                Hsp3CommandIds.POS -> {
+                    val pos = graphics.currentPosition()
+                    graphics.pos(intArg(0, pos.first), intArg(1, pos.second))
+                }
+                Hsp3CommandIds.CLS -> graphics.cls(intArg(0))
+                Hsp3CommandIds.FONT -> graphics.font(stringArg(0), intArg(1, 12), intArg(2, 0))
+                Hsp3CommandIds.PICLOAD -> optionalHostOperation("picload") { graphics.picload(stringArg(0), intArg(1)) }
+                Hsp3CommandIds.COLOR -> graphics.color(intArg(0), intArg(1), intArg(2))
+                Hsp3CommandIds.PALCOLOR, Hsp3CommandIds.PALETTE ->
+                    graphics.palette(resolvedArguments())
+                // OpenHSP stores fl_udraw as p1 & 1: values 0/2 disable,
+                // values 1/3 enable presentation.
+                Hsp3CommandIds.REDRAW -> graphics.redraw(intArg(0, 1) and 1 != 0)
+                Hsp3CommandIds.WIDTH -> {
+                    val size = graphics.currentSurfaceSize()
+                    graphics.width(
+                        intArg(0, size.first).takeIf { it > 0 } ?: size.first,
+                        intArg(1, size.second).takeIf { it > 0 } ?: size.second
+                    )
+                }
+                Hsp3CommandIds.GSEL -> graphics.gsel(intArg(0))
+                Hsp3CommandIds.GCOPY -> {
+                    val pos = graphics.currentPosition()
+                    val size = graphics.copySize()
+                    graphics.gcopy(intArg(0), intArg(1), intArg(2),
+                        intArg(3, size.first), intArg(4, size.second), pos.first, pos.second)
+                }
+                Hsp3CommandIds.GZOOM -> {
+                    val dst = graphics.currentSurfaceSize()
+                    val src = graphics.copySize()
+                    graphics.gzoom(
+                        intArg(0, dst.first), intArg(1, dst.second), intArg(2),
+                        intArg(3), intArg(4), intArg(5, src.first), intArg(6, src.second), intArg(7)
+                    )
+                }
+                Hsp3CommandIds.GMODE -> graphics.gmode(
+                    intArg(0), intArg(1, 32), intArg(2, 32), intArg(3, 0)
+                )
+                Hsp3CommandIds.HSVCOLOR -> graphics.hsvcolor(intArg(0), intArg(1, 255), intArg(2, 255))
+                Hsp3CommandIds.CIRCLE -> graphics.circle(intArg(0), intArg(1), intArg(2), intArg(3), intArg(4) != 0)
+                Hsp3CommandIds.LINE -> graphics.line(intArg(0), intArg(1), intArg(2), intArg(3))
+                Hsp3CommandIds.GRADF -> graphics.gradf(intArg(0), intArg(1), intArg(2), intArg(3), intArg(4), intArg(5), intArg(6))
+                Hsp3CommandIds.BMPSAVE -> optionalHostOperation("bmpsave") { graphics.bmpsave(stringArg(0)) }
+                Hsp3CommandIds.GETKEY -> {
+                    val destination = requiredVariable(args.getOrNull(0), "getkey destination")
+                    writeVariable(
+                        destination.index,
+                        destination.indices.map { evaluate(it).asInt() },
+                        Hsp3RuntimeValue.IntegerValue(if (input.isKeyDown(intArg(1, 1))) 1 else 0)
+                    )
+                }
+                Hsp3CommandIds.BUFFER -> graphics.buffer(
+                    intArg(0), intArg(1, 640), intArg(2, 480)
+                )
+                Hsp3CommandIds.SCREEN -> {
+                    val screenId = intArg(0)
+                    val width = intArg(1, 640)
+                    val height = intArg(2, 480)
+                    try {
+                        graphics.screen(screenId, width, height)
+                    } catch (error: IllegalArgumentException) {
+                        val operandTrace = args.indices.take(8).joinToString(", ") { index ->
+                            val raw = args[index]
+                            val value = resolved(index)
+                            "arg[$index]=" + if (raw == null) "<omitted>" else value?.asString() ?: "<null>"
+                        }
+                        throw IllegalArgumentException(
+                            (error.message ?: "Invalid HSP screen dimensions.") +
+                                "; decoded operands: [$operandTrace]",
+                            error
+                        )
+                    }
+                }
+                Hsp3CommandIds.BGSCREEN -> graphics.buffer(intArg(0), intArg(1, 640), intArg(2, 480))
+                Hsp3CommandIds.BOXF -> if (args.isEmpty()) graphics.boxf()
+                    else graphics.boxf(intArg(0), intArg(1), intArg(2), intArg(3))
+                Hsp3CommandIds.STICK -> {
+                    val destination = requiredVariable(args.getOrNull(0), "stick destination")
+                    readStick(
+                        destination.index,
+                        destination.indices.map { evaluate(it).asInt() },
+                        intArg(1),
+                        intArg(2, 1) != 0
+                    )
+                }
+                Hsp3CommandIds.GRECT -> {
+                    val size = graphics.currentSurfaceSize()
+                    graphics.grect(
+                        intArg(0), intArg(1), doubleArg(2),
+                        intArg(3, size.first), intArg(4, size.second)
+                    )
+                }
+                Hsp3CommandIds.GROTATE -> {
+                    val size = graphics.copySize()
+                    graphics.grotate(
+                        intArg(0), intArg(1), intArg(2), doubleArg(3),
+                        intArg(4, size.first), intArg(5, size.second)
+                    )
+                }
+                Hsp3CommandIds.CELLLOAD -> optionalHostOperation("celload") {
+                    hspStat = graphics.celload(stringArg(0), intArg(1, -2), intArg(2))
+                    statValue = hspStat
+                }
+                Hsp3CommandIds.CELDIV -> graphics.celdiv(
+                    intArg(0, 1), intArg(1), intArg(2), intArg(3), intArg(4)
+                )
+                Hsp3CommandIds.CELPUT -> graphics.celput(
+                    intArg(0, 1), intArg(1), doubleArg(2, 1.0), doubleArg(3, 1.0), doubleArg(4)
+                )
+                0x03 -> {
+                    val result = graphics.dialog(stringArg(0), intArg(1), stringArg(2))
+                    hspStat = result
+                    statValue = result
+                }
+                0x0E -> graphics.syscolor(intArg(0))
+                0x28 -> {
+                    val destination = requiredVariable(args.getOrNull(0), "mesbox destination")
+                    val value = readVariable(
+                        destination.index,
+                        destination.indices.map { evaluate(it).asInt() }
+                    ).asString()
+                    val position = graphics.currentPosition()
+                    graphics.mesbox(
+                        value,
+                        intArg(1, position.first),
+                        intArg(2, position.second),
+                        intArg(3, 1),
+                        intArg(4, -1)
+                    )
+                }
+                0x30 -> graphics.clrobj(intArg(0), intArg(1, -1))
+                0x33 -> graphics.objmode(intArg(0), intArg(1))
+                else -> throw IOException("Unsupported HSP graphics command ID ${command.commandId}.")
+            }
+            return
+        }
+        throw IOException(
+            "Unsupported HSP command token type ${command.commandType}, command ID ${command.commandId}."
+        )
+    }
+
+    private inline fun optionalHostOperation(label: String, operation: () -> Unit) {
+        try {
+            operation()
+        } catch (error: Exception) {
+            vmDiagnostics += "Optional HSP host operation $label failed: ${error.message ?: error.javaClass.simpleName}"
+            if (collectRuntimeDiagnostics) {
+                recordRuntimeDiagnostic(
+                    programCounter,
+                    activeInstructions.getOrNull(programCounter),
+                    error
+                )
+            }
+        }
+    }
+
+    private fun executeFileTransfer(instruction: Hsp3Instruction.FileTransfer) {
+        val fileName = evaluate(instruction.fileName).asString()
+        if (fileName.isBlank()) throw IOException("HSP bload/bsave filename is empty.")
+        val sourceOffset = (instruction.fileOffset?.let { evaluate(it).asInt() } ?: 0)
+            .coerceAtLeast(0)
+        val capacity = variableBytes(instruction.destinationVariable)
+        val requested = instruction.size?.let { evaluate(it).asInt() } ?: -1
+        val transferSize = if (requested < 0) capacity.size else minOf(requested, capacity.size)
+        if (instruction.commandId == Hsp3BytecodeDecoder.INTCMD_BLOAD) {
+            val fileBytes = fileStorage.read(fileName)
+                ?: throw IOException("HSP bload file was not found: " + fileName)
+            val start = sourceOffset.coerceAtMost(fileBytes.size)
+            val count = minOf(transferSize, fileBytes.size - start)
+            val loaded = fileBytes.copyOfRange(start, start + count)
+            writeVariableBytes(instruction.destinationVariable, loaded, count)
+            stringSize = count
+        } else if (instruction.commandId == Hsp3BytecodeDecoder.INTCMD_BSAVE) {
+            fileStorage.write(fileName, sourceOffset, capacity.copyOfRange(0, transferSize))
+        } else {
+            throw IOException("Unsupported HSP file command ID " + instruction.commandId)
+        }
+    }
+
+    private fun copyVariableBytes(
+        destination: Int,
+        source: Int,
+        length: Int,
+        destinationOffset: Int,
+        sourceOffset: Int
+    ) {
+        if (length < 0 || destinationOffset < 0 || sourceOffset < 0) {
+            throw IOException("HSP memcpy offsets and length must be non-negative.")
+        }
+        val destinationBytes = variableBytes(destination)
+        val sourceBytes = variableBytes(source)
+        if (destinationOffset > destinationBytes.size - length ||
+            sourceOffset > sourceBytes.size - length
+        ) {
+            throw IOException("HSP memcpy exceeds a source or destination buffer.")
+        }
+        if (length == 0) return
+        val updated = destinationBytes.copyOf()
+        sourceBytes.copyInto(
+            destination = updated,
+            destinationOffset = destinationOffset,
+            startIndex = sourceOffset,
+            endIndex = sourceOffset + length
+        )
+        writeVariableBytes(destination, updated, updated.size)
+    }
+
+    private fun fillVariableBytes(
+        destination: Int,
+        value: Int,
+        length: Int,
+        offset: Int
+    ) {
+        if (length < 0 || offset < 0) {
+            throw IOException("HSP memset offset and length must be non-negative.")
+        }
+        val current = variableBytes(destination)
+        if (offset > current.size - length) {
+            throw IOException("HSP memset exceeds its destination buffer.")
+        }
+        if (length == 0) return
+        val updated = current.copyOf()
+        updated.fill(value.toByte(), offset, offset + length)
+        writeVariableBytes(destination, updated, updated.size)
+    }
+
+    private fun variableBytes(index: Int): ByteArray {
+        stringBuffers[index]?.let { return it.copyOf() }
+        stringArrayBufferSizes[index]?.let { initialCapacity ->
+            val dimensions = arrayDimensions[index]
+                ?: throw IOException("HSP sdim array has no declared dimensions.")
+            val firstElement = List(dimensions.size) { 0 }
+            return stringArrayBuffers[index to firstElement]?.copyOf() ?: ByteArray(initialCapacity)
+        }
+        val dimensions = arrayDimensions[index]
+        if (dimensions != null) {
+            val count = dimensions.fold(1L) { total, size -> total * size.toLong() }
+            if (count > MAX_ARRAY_ELEMENTS) throw IOException("HSP array byte buffer exceeds its configured bound.")
+            val output = ByteBuffer.allocate(count.toInt() * Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(count.toInt()) { linearIndex ->
+                val indices = linearIndexToIndices(linearIndex, dimensions)
+                output.putInt((arrayValues[index to indices] ?: Hsp3RuntimeValue.IntegerValue(0)).asInt())
+            }
+            return output.array()
+        }
+        return when (val value = valueOf(index)) {
+            is Hsp3RuntimeValue.StringValue -> value.value.toByteArray(Hsp3StringEncoding.WINDOWS_31J) + byteArrayOf(0)
+            is Hsp3RuntimeValue.DoubleValue -> ByteBuffer.allocate(java.lang.Double.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN).putDouble(value.value).array()
+            is Hsp3RuntimeValue.IntegerValue -> ByteBuffer.allocate(Int.SIZE_BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN).putInt(value.value).array()
+            is Hsp3RuntimeValue.LabelValue -> ByteBuffer.allocate(Int.SIZE_BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN).putInt(value.codeOffsetBytes).array()
+            is Hsp3RuntimeValue.ModuleValue ->
+                throw IOException("HSP module instances cannot be used as byte buffers.")
+        }
+    }
+
+    private fun writeVariableBytes(index: Int, source: ByteArray, count: Int) {
+        val boundedCount = count.coerceIn(0, source.size)
+        stringBuffers[index]?.let { buffer ->
+            writeStringBufferBytes(index, emptyList(), source, boundedCount, buffer.size)
+            return
+        }
+        stringArrayBufferSizes[index]?.let { initialCapacity ->
+            val dimensions = arrayDimensions[index]
+                ?: throw IOException("HSP sdim array has no declared dimensions.")
+            val firstElement = List(dimensions.size) { 0 }
+            writeStringBufferBytes(index, firstElement, source, boundedCount, initialCapacity)
+            return
+        }
+        val dimensions = arrayDimensions[index]
+        if (dimensions != null) {
+            val inputBytes = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN)
+            val elementCount = dimensions.fold(1L) { total, size -> total * size.toLong() }.toInt()
+            repeat(elementCount) { linearIndex ->
+                val value = if (inputBytes.remaining() >= Int.SIZE_BYTES) inputBytes.int else 0
+                arrayValues[index to linearIndexToIndices(linearIndex, dimensions)] =
+                    Hsp3RuntimeValue.IntegerValue(value)
+            }
+            return
+        }
+        when (valueOf(index)) {
+            is Hsp3RuntimeValue.StringValue -> {
+                variables[index] = Hsp3RuntimeValue.StringValue(decodeStringBuffer(source.copyOf(count)))
+            }
+            is Hsp3RuntimeValue.DoubleValue -> {
+                val merged = variableBytes(index)
+                source.copyInto(merged, endIndex = minOf(count, merged.size))
+                if (merged.size >= java.lang.Double.BYTES) {
+                    variables[index] = Hsp3RuntimeValue.DoubleValue(
+                        ByteBuffer.wrap(merged).order(ByteOrder.LITTLE_ENDIAN).double
+                    )
+                }
+            }
+            else -> {
+                val merged = variableBytes(index)
+                source.copyInto(merged, endIndex = minOf(count, merged.size))
+                if (merged.size >= Int.SIZE_BYTES) {
+                    variables[index] = Hsp3RuntimeValue.IntegerValue(
+                        ByteBuffer.wrap(merged).order(ByteOrder.LITTLE_ENDIAN).int
+                    )
+                }
+            }
+        }
+    }
+
+    private fun selectedNoteText(): String {
+        val reference = selectedNoteReference
+            ?: throw IOException("HSP note command requires a prior notesel.")
+        val indices = reference.indices.map { evaluate(it).asInt() }
+        return readVariable(reference.index, indices).asString()
+    }
+
+    private fun selectedNoteLines(): MutableList<String> {
+        val text = selectedNoteText()
+        if (text.isEmpty()) return mutableListOf()
+        val lines = mutableListOf<String>()
+        var start = 0
+        for (index in text.indices) {
+            if (text[index] == '\n') {
+                lines += text.substring(start, index).removeSuffix("\r")
+                start = index + 1
+            }
+        }
+        if (start < text.length || !text.endsWith('\n')) {
+            lines += text.substring(start).removeSuffix("\r")
+        }
+        return lines
+    }
+
+    private fun writeSelectedNote(text: String) {
+        val reference = selectedNoteReference
+            ?: throw IOException("HSP note command requires a prior notesel.")
+        val indices = reference.indices.map { evaluate(it).asInt() }
+        writeVariable(reference.index, indices, Hsp3RuntimeValue.StringValue(text))
+    }
+
+    /** Returns the bytecode target registered by oncmd, if any. */
+    fun commandEventTarget(commandId: Int): Int? = commandEventTargets[commandId]
+
+    /** True when the registered oncmd handler uses gosub rather than goto. */
+    fun commandEventUsesGosub(commandId: Int): Boolean? = commandEventGosubModes[commandId]
+
+    private fun linearIndexToIndices(linearIndex: Int, dimensions: List<Int>): List<Int> {
+        var remaining = linearIndex
+        val result = MutableList(dimensions.size) { 0 }
+        for (dimension in dimensions.indices.reversed()) {
+            result[dimension] = remaining % dimensions[dimension]
+            remaining /= dimensions[dimension]
+        }
+        return result
+    }
+
+    private fun decodeStringBuffer(bytes: ByteArray): String {
+        val terminator = bytes.indexOf(0)
+        return String(bytes, 0, if (terminator >= 0) terminator else bytes.size, Hsp3StringEncoding.WINDOWS_31J)
+    }
+
+    private fun readStick(
+        destination: Int,
+        indices: List<Int>,
+        nonTriggerMask: Int,
+        activeWindowCheck: Boolean
+    ) {
+        val current = input.stickMask(activeWindowCheck)
+        val triggered = (current xor previousStickMask) and current
+        previousStickMask = current
+        val result = triggered or (current and nonTriggerMask)
+        writeVariable(destination, indices, Hsp3RuntimeValue.IntegerValue(result))
+    }
+
+    private fun requiredVariable(expression: Hsp3Expression?, label: String): Hsp3VariableReference =
+        expression?.variableReferenceOrNull()
+            ?: throw IOException("The HSP $label must be a variable reference.")
+
+    private fun evaluate(expression: Hsp3Expression): Hsp3RuntimeValue =
+        expression.evaluate(
+            variable = ::valueOf,
+            systemVariable = ::systemValue,
+            function = ::evaluateFunction,
+            arrayVariable = ::arrayValueOf,
+            externalSystemVariable = ::externalSystemValue,
+            externalFunction = ::invokeExternalFunction,
+            moduleField = ::readModuleField,
+            moduleFunction = { commandType, functionIndex, arguments, targetOffset ->
+                if (commandType != Hsp3BytecodeDecoder.TYPE_MODCMD) {
+                    Hsp3RuntimeValue.IntegerValue(0)
+                } else {
+                    invokeModuleFunctionInline(functionIndex, arguments, targetOffset)
+                }
+            },
+            functionReference = ::evaluateFunctionWithReferences
+        )
+
+    private fun defaultModuleFieldValue(memberType: Int): Hsp3RuntimeValue = when (memberType) {
+        2 -> Hsp3RuntimeValue.StringValue("")
+        3 -> Hsp3RuntimeValue.DoubleValue(0.0)
+        else -> Hsp3RuntimeValue.IntegerValue(0)
+    }
+
+    private fun createModuleInstance(instruction: Hsp3Instruction.ModuleCreate) {
+        val tag = externalLibraries.moduleParameters.getOrNull(instruction.structTagParameterIndex)
+            ?: throw IOException("HSP newmod references missing MINFO[${instruction.structTagParameterIndex}].")
+        if (tag.memberType != MPTYPE_STRUCTTAG) {
+            throw IOException("HSP newmod MINFO[${instruction.structTagParameterIndex}] is not a module tag.")
+        }
+        val structInfo = externalLibraries.functionAt(tag.subId)
+            ?: throw IOException("HSP newmod references missing module FINFO[${tag.subId}].")
+        if (structInfo.libraryIndex != STRUCTDAT_INDEX_STRUCT) {
+            throw IOException("HSP newmod FINFO[${tag.subId}] is not a module structure.")
+        }
+        val instance = Hsp3RuntimeValue.ModuleValue(tag.subId)
+        // OpenHSP stores the MPTYPE_STRUCTTAG descriptor as the first
+        // MINFO entry in a structure's parameter range; actual fields follow it.
+        val memberCount = (structInfo.parameterCount - 1).coerceAtLeast(0)
+        val fields = externalLibraries.moduleParameters
+            .drop(structInfo.parameterIndex + 1)
+            .take(memberCount)
+        fields.forEachIndexed { argumentIndex, field ->
+            val initialValue = instruction.initializers.getOrNull(argumentIndex)?.let(::evaluate)
+                ?: defaultModuleFieldValue(field.memberType)
+            instance.fields[field.index] = initialValue
+        }
+        variables[instruction.destinationVariable] = instance
+    }
+
+    private fun deleteModuleInstance(destinationVariable: Int) {
+        val instance = variables[destinationVariable] as? Hsp3RuntimeValue.ModuleValue
+        instance?.fields?.clear()
+        variables[destinationVariable] = Hsp3RuntimeValue.IntegerValue(0)
+    }
+
+    private fun createModuleFrame(
+        functionIndex: Int,
+        arguments: List<Hsp3Expression?>,
+        returnInstruction: Int
+    ): ModuleFrame {
+        val functionInfo = externalLibraries.functionAt(functionIndex)
+            ?: throw IOException("HSP module call references missing FINFO[$functionIndex].")
+        if (functionInfo.libraryIndex != STRUCTDAT_INDEX_FUNC &&
+            functionInfo.libraryIndex != STRUCTDAT_INDEX_CFUNC
+        ) {
+            throw IOException("FINFO[$functionIndex] is not an HSP user function.")
+        }
+        val localValues = linkedMapOf<Int, Hsp3RuntimeValue>()
+        var moduleInstance: Hsp3RuntimeValue.ModuleValue? = null
+        val parameters = externalLibraries.moduleParameters
+            .drop(functionInfo.parameterIndex)
+            .take(functionInfo.parameterCount)
+        parameters.forEachIndexed { argumentIndex, parameter ->
+            val value = arguments.getOrNull(argumentIndex)?.let(::evaluate)
+                ?: defaultModuleFieldValue(parameter.memberType)
+            localValues[parameter.index] = value
+            if (parameter.memberType == MPTYPE_MODULEVAR) {
+                moduleInstance = value as? Hsp3RuntimeValue.ModuleValue
+                    ?: throw IOException("HSP module method parameter MINFO[${parameter.index}] is not a module instance.")
+            }
+        }
+        return ModuleFrame(
+            functionIndex = functionIndex,
+            returnInstruction = returnInstruction,
+            callDepthAtEntry = callStack.size,
+            localValues = localValues,
+            instance = moduleInstance
+        )
+    }
+
+    private fun readModuleField(parameterIndex: Int): Hsp3RuntimeValue {
+        val parameter = externalLibraries.moduleParameters.getOrNull(parameterIndex)
+            ?: throw IOException("TYPE_STRUCT references missing MINFO[$parameterIndex].")
+        val frame = moduleCallStack.lastOrNull()
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] was evaluated outside a module function.")
+        if (parameter.subId == STRUCTPRM_SUBID_STACK) {
+            return frame.localValues[parameterIndex] ?: defaultModuleFieldValue(parameter.memberType)
+        }
+        val instance = frame.instance
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] requires an active module instance.")
+        if (parameter.subId != instance.typeId) {
+            throw IOException("TYPE_STRUCT MINFO[$parameterIndex] belongs to module ${parameter.subId}, not ${instance.typeId}.")
+        }
+        return instance.fields[parameterIndex] ?: defaultModuleFieldValue(parameter.memberType)
+    }
+
+    private fun writeModuleField(parameterIndex: Int, value: Hsp3RuntimeValue) {
+        val parameter = externalLibraries.moduleParameters.getOrNull(parameterIndex)
+            ?: throw IOException("TYPE_STRUCT references missing MINFO[$parameterIndex].")
+        val frame = moduleCallStack.lastOrNull()
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] was assigned outside a module function.")
+        if (parameter.subId == STRUCTPRM_SUBID_STACK) {
+            frame.localValues[parameterIndex] = value
+            return
+        }
+        val instance = frame.instance
+            ?: throw IOException("TYPE_STRUCT MINFO[$parameterIndex] requires an active module instance.")
+        if (parameter.subId != instance.typeId) {
+            throw IOException("TYPE_STRUCT MINFO[$parameterIndex] belongs to module ${parameter.subId}, not ${instance.typeId}.")
+        }
+        instance.fields[parameterIndex] = value
+    }
+
+    private fun invokeModuleFunctionInline(
+        functionIndex: Int,
+        arguments: List<Hsp3RuntimeValue?>,
+        targetCodeOffsetBytes: Int
+    ): Hsp3RuntimeValue {
+        val entry = instructionAddressMap[targetCodeOffsetBytes]
+            ?: throw IOException("defcfunc FINFO[$functionIndex] target is not a decoded command boundary.")
+        val frame = createModuleFrame(
+            functionIndex,
+            arguments.map { value ->
+                value?.let { captured ->
+                    Hsp3Expression(Hsp3ExpressionNode.Literal(captured))
+                }
+            },
+            activeInstructions.size
+        )
+        if (moduleCallStack.size >= maxCallDepth) {
+            throw IOException("HSP defcfunc call stack exceeded its configured depth.")
+        }
+        val outerCounter = programCounter
+        val outerStatus = status
+        val outerYieldDelay = yieldDelayMillis
+        moduleCallStack.addLast(frame)
+        programCounter = entry
+        status = Hsp3VmStatus.READY
+        val snapshot = runSlice(activeInstructions, instructionBudget = MAX_INLINE_FUNCTION_BUDGET)
+        val result = frame.returnValue
+        if (moduleCallStack.lastOrNull() === frame) moduleCallStack.removeLast()
+        programCounter = outerCounter
+        status = outerStatus
+        yieldDelayMillis = outerYieldDelay
+        if (snapshot.status == Hsp3VmStatus.FAILED) {
+            throw IOException(snapshot.errorMessage ?: "HSP defcfunc FINFO[$functionIndex] failed.")
+        }
+        if (snapshot.status != Hsp3VmStatus.ENDED) {
+            throw IOException("HSP defcfunc FINFO[$functionIndex] did not return within the inline execution budget.")
+        }
+        return result ?: throw IOException("HSP defcfunc FINFO[$functionIndex] returned no value.")
+    }
+
+    private fun invokeExternalFunction(
+        commandType: Int,
+        commandId: Int,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Hsp3RuntimeValue {
+        if (commandType == Hsp3BytecodeDecoder.TYPE_EXTSYSVAR) {
+            val parameter = arguments.firstOrNull()?.asInt() ?: 0
+            return when (commandId) {
+                0x0100 -> {
+                    val mouse = input.mousePosition()
+                    Hsp3RuntimeValue.IntegerValue(when (parameter) {
+                        0 -> mouse.first
+                        1 -> mouse.second
+                        else -> graphics.info(parameter)
+                    })
+                }
+                0x0102 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter))
+                0x0103 -> Hsp3RuntimeValue.IntegerValue(0)
+                else -> {
+                    vmDiagnostics += "Unsupported HSP external system function 0x${commandId.toString(16)}; defaulted to 0."
+                    Hsp3RuntimeValue.IntegerValue(0)
+                }
+            }
+        }
+        val import = when (commandType) {
+            Hsp3BytecodeDecoder.TYPE_DLLFUNC -> externalLibraries.functionAt(commandId)
+                ?.let { it.libraryName to it.name }
+                ?: ("<FINFO #$commandId>" to "<unknown function>")
+            Hsp3BytecodeDecoder.TYPE_MODCMD -> externalLibraries.functionAt(commandId)
+                ?.let { "<HSP module>" to it.name }
+                ?: ("<module #$commandId>" to "<unknown module function>")
+            else -> externalLibraries.plugins.getOrNull(commandId)
+                ?.let { it.libraryName to it.functionName }
+                ?: ("<HPIDAT #$commandId>" to "<unknown plugin function>")
+        }
+        val result = externalCallShim.invoke(import.first, import.second, arguments.size)
+        val key = "$commandType:${import.first}!${import.second}"
+        if (handledExternalCallKeys.add(key)) vmDiagnostics += result.diagnostic
+        hspStat = result.returnValue.toInt()
+        statValue = result.returnValue.toInt()
+        return Hsp3RuntimeValue.IntegerValue(result.returnValue.toInt())
+    }
+
+    /** Executes the common built-ins defined by OpenHSP's TYPE_INTFUNC table. */
+    private fun evaluateFunction(
+        functionId: Int,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Hsp3RuntimeValue {
+        fun value(index: Int): Hsp3RuntimeValue =
+            arguments.getOrNull(index)
+                ?: throw IOException("HSP function $functionId is missing argument ${index + 1}.")
+        fun int(index: Int): Int = value(index).asInt()
+        fun intDefault(index: Int, default: Int): Int =
+            arguments.getOrNull(index)?.asInt() ?: default
+        fun double(index: Int): Double = value(index).asDouble()
+        fun doubleDefault(index: Int, default: Double): Double =
+            arguments.getOrNull(index)?.asDouble() ?: default
+        fun string(index: Int): String = value(index).asString()
+
+        return when (functionId) {
+            0x000 -> Hsp3RuntimeValue.IntegerValue(int(0)) // int()
+            0x001 -> {
+                val upperBound = int(0)
+                if (upperBound == 0) throw IOException("rnd() requires a non-zero upper bound.")
+                val bound = kotlin.math.abs(upperBound.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                Hsp3RuntimeValue.IntegerValue(randomGenerator.nextInt(bound))
+            }
+            0x002 -> Hsp3RuntimeValue.IntegerValue(string(0).toByteArray(Hsp3StringEncoding.WINDOWS_31J).size) // strlen()
+            0x00E -> {
+                val mode = intDefault(0, 0)
+                val lines = selectedNoteLines()
+                when (mode) {
+                    0 -> Hsp3RuntimeValue.IntegerValue(lines.size)
+                    1 -> Hsp3RuntimeValue.IntegerValue(
+                        selectedNoteText().toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
+                    )
+                    else -> throw IOException("noteinfo() mode must be 0 or 1.")
+                }
+            }
+            0x013 -> {
+                val needle = string(0)
+                val start = intDefault(1, 0).coerceAtLeast(0)
+                val lines = selectedNoteLines()
+                val found = (start until lines.size).firstOrNull { lines[it].contains(needle) } ?: -1
+                Hsp3RuntimeValue.IntegerValue(found)
+            }
+            0x00F -> {
+                val source = string(0).toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+                val start = intDefault(1, 0)
+                val target = string(2)
+                if (start < 0 || start > source.size) Hsp3RuntimeValue.IntegerValue(-1)
+                else {
+                    val suffix = String(source, start, source.size - start, Hsp3StringEncoding.WINDOWS_31J)
+                    val found = suffix.indexOf(target)
+                    val result = if (found < 0) -1
+                        else start + suffix.substring(0, found).toByteArray(Hsp3StringEncoding.WINDOWS_31J).size
+                    Hsp3RuntimeValue.IntegerValue(result)
+                }
+            }
+            0x008 -> Hsp3RuntimeValue.IntegerValue(readTimePart(int(0))) // gettime()
+            0x010 -> Hsp3RuntimeValue.IntegerValue(abs(int(0))) // abs()
+            0x011 -> {
+                val source = int(0)
+                val lower = intDefault(1, Int.MIN_VALUE)
+                val upper = intDefault(2, Int.MAX_VALUE)
+                // Match OpenHSP's ordered lower/upper checks. A reversed range is
+                // invalid as a mathematical interval, but must not throw at runtime.
+                val limited = when {
+                    source < lower -> lower
+                    source > upper -> upper
+                    else -> source
+                }
+                Hsp3RuntimeValue.IntegerValue(limited)
+            }
+            0x012 -> Hsp3RuntimeValue.IntegerValue(getEaseInt(int(0), intDefault(1, -1))) // getease()
+            0x100 -> Hsp3RuntimeValue.StringValue(string(0)) // str()
+            0x101 -> {
+                val source = string(0).toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+                var start = int(1)
+                val length = int(2)
+                if (start < 0) start = (source.size - length).coerceAtLeast(0)
+                if (start >= source.size || length <= 0) Hsp3RuntimeValue.StringValue("")
+                else {
+                    val end = (start.toLong() + length.toLong()).coerceAtMost(source.size.toLong()).toInt()
+                    Hsp3RuntimeValue.StringValue(String(source, start, end - start, Hsp3StringEncoding.WINDOWS_31J))
+                }
+            }
+            0x180 -> Hsp3RuntimeValue.DoubleValue(sin(doubleDefault(0, 0.0)))
+            0x181 -> Hsp3RuntimeValue.DoubleValue(cos(doubleDefault(0, 0.0)))
+            0x182 -> Hsp3RuntimeValue.DoubleValue(tan(doubleDefault(0, 0.0)))
+            0x183 -> Hsp3RuntimeValue.DoubleValue(
+                atan2(double(0), doubleDefault(1, 1.0))
+            )
+            0x184 -> {
+                val operand = doubleDefault(0, 0.0)
+                if (operand < 0.0) throw IOException("sqrt() cannot accept a negative value.")
+                Hsp3RuntimeValue.DoubleValue(sqrt(operand))
+            }
+            0x185 -> Hsp3RuntimeValue.DoubleValue(value(0).asDouble())
+            0x186 -> Hsp3RuntimeValue.DoubleValue(abs(double(0)))
+            0x187 -> Hsp3RuntimeValue.DoubleValue(exp(double(0)))
+            0x188 -> {
+                val operand = double(0)
+                if (operand <= 0.0) throw IOException("logf() requires a positive value.")
+                Hsp3RuntimeValue.DoubleValue(ln(operand))
+            }
+            0x189 -> {
+                val source = double(0)
+                val lower = doubleDefault(1, Double.NEGATIVE_INFINITY)
+                val upper = doubleDefault(2, Double.POSITIVE_INFINITY)
+                val limited = when {
+                    source < lower -> lower
+                    source > upper -> upper
+                    else -> source
+                }
+                Hsp3RuntimeValue.DoubleValue(limited)
+            }
+            0x18A -> Hsp3RuntimeValue.DoubleValue(double(0).pow(double(1)))
+            else -> throw IOException("Unsupported HSP built-in function ID $functionId.")
+        }
+    }
+
+    private fun evaluateFunctionWithReferences(
+        functionId: Int,
+        variableReferences: List<Hsp3VariableReference?>,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Hsp3RuntimeValue {
+        if (functionId == 0x00C) {
+            val reference = variableReferences.firstOrNull()
+                ?: throw IOException("HSP varptr() requires a variable reference.")
+            val indices = reference.indices.map { evaluate(it).asInt() }
+            val dimensions = arrayDimensions[reference.index]
+            val resolvedIndices = when {
+                indices.isNotEmpty() -> resolveArrayIndices(reference.index, indices)
+                dimensions != null -> List(dimensions.size) { 0 }
+                else -> emptyList()
+            }
+            val currentValue = if (dimensions == null && resolvedIndices.isEmpty()) {
+                valueOf(reference.index)
+            } else {
+                readVariable(reference.index, resolvedIndices)
+            }
+            val blockSize = variableElementByteSize(reference.index, resolvedIndices, currentValue)
+            stringSize = blockSize
+            return Hsp3RuntimeValue.IntegerValue(
+                virtualVariablePointer(reference.index, resolvedIndices, blockSize)
+            )
+        }
+        if (functionId in 0x003..0x006) {
+            val reference = variableReferences.firstOrNull()
+                ?: throw IOException("HSP length() requires a variable reference.")
+            if (reference.indices.isNotEmpty()) {
+                throw IOException("HSP length() requires an unindexed PVal variable.")
+            }
+            val dimensionIndex = functionId - 0x003
+            val length = arrayDimensions[reference.index]?.getOrNull(dimensionIndex) ?: 0
+            return Hsp3RuntimeValue.IntegerValue(length)
+        }
+        return evaluateFunction(functionId, arguments)
+    }
+
+    /**
+     * OpenHSP exposes a native PVal address. In this sandbox a deterministic
+     * virtual handle preserves varptr's value/strsize contract without leaking
+     * JVM pointers or allowing native code to dereference host memory.
+     */
+    private fun virtualVariablePointer(index: Int, indices: List<Int>, byteSize: Int): Int {
+        val key = index to indices.toList()
+        return variablePointerHandles.getOrPut(key) {
+            val address = nextVariablePointerHandle
+            val stride = maxOf(16L, ((byteSize.toLong() + 15L) / 16L) * 16L)
+            if (address.toLong() + stride > Int.MAX_VALUE.toLong()) {
+                throw IOException("HSP virtual varptr address space is exhausted.")
+            }
+            nextVariablePointerHandle = (address.toLong() + stride).toInt()
+            address
+        }
+    }
+
+    private fun variableElementByteSize(
+        index: Int,
+        indices: List<Int>,
+        value: Hsp3RuntimeValue
+    ): Int {
+        if (indices.isEmpty()) stringBuffers[index]?.let { return it.size }
+        val key = index to indices.toList()
+        stringArrayBuffers[key]?.let { return it.size }
+        stringArrayBufferSizes[index]?.let { return it }
+        return when (value) {
+            is Hsp3RuntimeValue.StringValue ->
+                value.value.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size + 1
+            is Hsp3RuntimeValue.DoubleValue -> java.lang.Double.BYTES
+            is Hsp3RuntimeValue.IntegerValue, is Hsp3RuntimeValue.LabelValue -> Int.SIZE_BYTES
+            is Hsp3RuntimeValue.ModuleValue ->
+                throw IOException("HSP varptr() does not expose module instances as byte buffers.")
+        }
+    }
+
+    private fun setEase(type: Int, start: Double, end: Double) {
+        easeType = type
+        easeReverse = 0
+        easeStartOriginal = start
+        easeStart = start
+        easeDiffOriginal = end - start
+        easeDiff = easeDiffOriginal
+    }
+
+    private fun getEaseInt(value: Int, maxValue: Int): Int {
+        val progress = if (maxValue > 0) {
+            value.toDouble() / maxValue.toDouble()
+        } else {
+            ease4096 * value.toDouble()
+        }
+        return getEaseValue(progress).toInt()
+    }
+
+    private fun getEaseValue(value: Double): Double {
+        var t = value
+        val type = easeType and (EASE_LOOP - 1)
+        val reverse = if ((easeType and EASE_LOOP) != 0) {
+            val integralPart = t.toInt()
+            t -= integralPart.toDouble()
+            integralPart and 1
+        } else {
+            t = t.coerceIn(0.0, 1.0)
+            0
+        }
+
+        if (easeReverse != reverse) {
+            easeReverse = reverse
+            if (reverse != 0) {
+                easeStart = easeStartOriginal + easeDiffOriginal
+                easeDiff = -easeDiffOriginal
+            } else {
+                easeStart = easeStartOriginal
+                easeDiff = easeDiffOriginal
+            }
+        }
+
+        return when (type) {
+            1 -> easeDiff * t * t + easeStart
+            2 -> -easeDiff * t * (t - 2.0) + easeStart
+            3 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    easeDiff * 0.5 * doubled * doubled + easeStart
+                } else {
+                    val adjusted = doubled - 1.0
+                    -easeDiff * 0.5 * (adjusted * (adjusted - 2.0) - 1.0) + easeStart
+                }
+            }
+            4 -> easeDiff * t * t * t + easeStart
+            5 -> {
+                val adjusted = t - 1.0
+                easeDiff * (adjusted * adjusted * adjusted + 1.0) + easeStart
+            }
+            6 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    easeDiff * 0.5 * doubled * doubled * doubled + easeStart
+                } else {
+                    val adjusted = doubled - 2.0
+                    easeDiff * 0.5 * (adjusted * adjusted * adjusted + 2.0) + easeStart
+                }
+            }
+            7 -> easeDiff * t * t * t * t + easeStart
+            8 -> {
+                val adjusted = t - 1.0
+                -easeDiff * (adjusted * adjusted * adjusted * adjusted - 1.0) + easeStart
+            }
+            9 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    easeDiff * 0.5 * doubled * doubled * doubled * doubled + easeStart
+                } else {
+                    val adjusted = doubled - 2.0
+                    -easeDiff * 0.5 * (adjusted * adjusted * adjusted * adjusted - 2.0) + easeStart
+                }
+            }
+            10 -> easeDiff - easeBounce(1.0 - t) + easeStart
+            11 -> easeBounce(t) + easeStart
+            12 -> if (t < 0.5) {
+                (easeDiff - easeBounce(1.0 - t * 2.0)) * 0.5 + easeStart
+            } else {
+                easeBounce(t * 2.0 - 1.0) * 0.5 + easeDiff * 0.5 + easeStart
+            }
+            13 -> {
+                val adjusted = 1.0 - t
+                (easeDiff * easeShake(adjusted)) * adjusted - easeDiff * 0.5 * adjusted + easeStart
+            }
+            14 -> (easeDiff * easeShake(t)) * t - easeDiff * 0.5 * t + easeStart
+            15 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    val adjusted = 1.0 - doubled
+                    (easeDiff * easeShake(adjusted)) * adjusted - easeDiff * 0.5 * adjusted + easeStart
+                } else {
+                    val adjusted = doubled - 1.0
+                    (easeDiff * easeShake(adjusted)) * adjusted - easeDiff * 0.5 * adjusted + easeStart
+                }
+            }
+            else -> easeDiff * t + easeStart
+        }
+    }
+
+    private fun easeBounce(progress: Double): Double {
+        var t = progress
+        return when {
+            t < (1.0 / 2.75) -> easeDiff * (7.5625 * t * t)
+            t < (2.0 / 2.75) -> {
+                t -= 1.5 / 2.75
+                easeDiff * (7.5625 * t * t + 0.75)
+            }
+            t < (2.5 / 2.75) -> {
+                t -= 2.25 / 2.75
+                easeDiff * (7.5625 * t * t + 0.9375)
+            }
+            else -> {
+                t -= 2.625 / 2.75
+                easeDiff * (7.5625 * t * t + 0.984375)
+            }
+        }
+    }
+
+    private fun easeShake(progress: Double): Double {
+        val scaled = progress * progress * 8.0
+        val pulse = scaled.toInt()
+        val fraction = scaled - pulse.toDouble()
+        return if ((pulse and 1) != 0) 1.0 - fraction else fraction
+    }
+
+    private fun readTimePart(index: Int): Int {
+        val now = Calendar.getInstance()
+        return when (index) {
+            0 -> now.get(Calendar.YEAR)
+            1 -> now.get(Calendar.MONTH) + 1
+            2 -> now.get(Calendar.DAY_OF_WEEK) - 1
+            3 -> now.get(Calendar.DAY_OF_MONTH)
+            4 -> now.get(Calendar.HOUR_OF_DAY)
+            5 -> now.get(Calendar.MINUTE)
+            6 -> now.get(Calendar.SECOND)
+            7 -> now.get(Calendar.MILLISECOND)
+            else -> throw IOException("gettime() type must be between 0 and 7.")
+        }
+    }
+
+    private fun valueOf(index: Int): Hsp3RuntimeValue {
+        val dimensions = arrayDimensions[index]
+        if (dimensions != null) {
+            if (dimensions.any { it <= 0 }) return defaultArrayValue(index)
+            val firstElement = List(dimensions.size) { 0 }
+            return arrayValues[index to firstElement] ?: defaultArrayValue(index)
+        }
+        return variables[index] ?: Hsp3RuntimeValue.IntegerValue(0)
+    }
+
+    private fun defaultArrayValue(index: Int): Hsp3RuntimeValue =
+        arrayDefaultValues[index] ?: if (stringArrayBufferSizes.containsKey(index)) {
+            Hsp3RuntimeValue.StringValue("")
+        } else {
+            Hsp3RuntimeValue.IntegerValue(0)
+        }
+
+    private fun arrayValueOf(index: Int, indices: List<Int>): Hsp3RuntimeValue =
+        readVariable(index, indices)
+
+    private fun readVariable(index: Int, indices: List<Int>): Hsp3RuntimeValue {
+        if (indices.isEmpty()) return valueOf(index)
+        val resolvedIndices = resolveArrayIndices(index, indices)
+        return arrayValues[index to resolvedIndices] ?: defaultArrayValue(index)
+    }
+
+    /**
+     * Mirrors OpenHSP's HSPVAR_SUPPORT_FLEXARRAY expansion in code_arrayint2:
+     * un-dimensioned scalar values can become arrays on indexed access, while
+     * only the final allocated axis may grow. Reallocation retains old elements.
+     */
+    private fun resolveArrayIndices(index: Int, requestedIndices: List<Int>): List<Int> {
+        if (requestedIndices.size > 5 ||
+            requestedIndices.any { it !in 0 until MAX_ARRAY_DIMENSION }
+        ) {
+            throw IOException("HSP array index exceeds the supported PVal dimensions.")
+        }
+
+        var indices = requestedIndices
+        val existingDimensions = arrayDimensions[index]
+        if (existingDimensions == null) {
+            if (indices.isEmpty()) return emptyList()
+            val initialValue = variables[index] ?: Hsp3RuntimeValue.IntegerValue(0)
+            if (initialValue is Hsp3RuntimeValue.ModuleValue ||
+                initialValue is Hsp3RuntimeValue.LabelValue
+            ) {
+                throw IOException("HSP variable $index does not support FLEXARRAY indexing.")
+            }
+        } else {
+            if (indices.isEmpty()) indices = List(existingDimensions.size) { 0 }
+            if (indices.size < existingDimensions.size) {
+                throw IOException("HSP array index count does not match its declared dimensions.")
+            }
+        }
+
+        val dimensions = existingDimensions?.toMutableList()
+            ?: MutableList(indices.size) { 0 }
+        if (indices.size > dimensions.size) {
+            dimensions.addAll(List(indices.size - dimensions.size) { 0 })
+        }
+
+        for (dimensionIndex in indices.indices) {
+            val requestedIndex = indices[dimensionIndex]
+            val lastAllocatedDimension = dimensions.indexOfLast { it > 0 }
+            if (requestedIndex >= dimensions[dimensionIndex]) {
+                // OpenHSP code_arrayint2 may extend this axis only if it is
+                // the last allocated axis or all following axes are unallocated.
+                if (dimensionIndex < lastAllocatedDimension) {
+                    throw IOException("HSP array index is outside the declared dimensions.")
+                }
+                dimensions[dimensionIndex] = requestedIndex + 1
+                var elementCount = 1L
+                for (dimension in dimensions) {
+                    if (dimension > 0) {
+                        if (elementCount > MAX_ARRAY_ELEMENTS / dimension.toLong()) {
+                            throw IOException("HSP array dimensions exceed the configured bounds.")
+                        }
+                        elementCount *= dimension.toLong()
+                    }
+                }
+            }
+        }
+
+        if (existingDimensions == null) {
+            val initialValue = variables[index] ?: Hsp3RuntimeValue.IntegerValue(0)
+            arrayDefaultValues[index] = zeroValueLike(initialValue)
+            val firstElement = List(indices.size) { 0 }
+            val scalarBuffer = stringBuffers.remove(index)
+            if (scalarBuffer != null) {
+                stringArrayBufferSizes[index] = scalarBuffer.size
+                stringArrayBuffers[index to firstElement] = scalarBuffer
+                arrayValues[index to firstElement] =
+                    Hsp3RuntimeValue.StringValue(decodeStringBuffer(scalarBuffer))
+            } else {
+                arrayValues[index to firstElement] = initialValue
+            }
+            variables.remove(index)
+        }
+        arrayDimensions[index] = dimensions
+        return indices.toList()
+    }
+
+    private fun zeroValueLike(value: Hsp3RuntimeValue): Hsp3RuntimeValue = when (value) {
+        is Hsp3RuntimeValue.StringValue -> Hsp3RuntimeValue.StringValue("")
+        is Hsp3RuntimeValue.DoubleValue -> Hsp3RuntimeValue.DoubleValue(0.0)
+        is Hsp3RuntimeValue.ModuleValue, is Hsp3RuntimeValue.LabelValue ->
+            Hsp3RuntimeValue.IntegerValue(0)
+        is Hsp3RuntimeValue.IntegerValue -> Hsp3RuntimeValue.IntegerValue(0)
+    }
+
+    private fun writeVariable(index: Int, indices: List<Int>, value: Hsp3RuntimeValue) {
+        if (indices.isEmpty() && arrayDimensions[index] == null) {
+            val scalarStringBuffer = stringBuffers[index]
+            variables[index] = if (scalarStringBuffer != null) {
+                writeStringBufferValue(index, emptyList(), value, scalarStringBuffer.size)
+            } else {
+                value
+            }
+            return
+        }
+        val resolvedIndices = resolveArrayIndices(index, indices)
+        val storedValue = stringArrayBufferSizes[index]?.let { initialCapacity ->
+            writeStringBufferValue(index, resolvedIndices, value, initialCapacity)
+        } ?: value
+        arrayValues[index to resolvedIndices.toList()] = storedValue
+    }
+
+    /**
+     * Copies binary input without treating embedded NUL bytes as the end of
+     * the stored buffer. OpenHSP's bload writes raw bytes into the selected
+     * flex buffer; the visible HSP string is still terminated at the first NUL.
+     */
+    private fun writeStringBufferBytes(
+        index: Int,
+        indices: List<Int>,
+        source: ByteArray,
+        count: Int,
+        initialCapacity: Int
+    ) {
+        val key = index to indices.toList()
+        val scalar = indices.isEmpty() && stringBuffers.containsKey(index)
+        val existing = if (scalar) stringBuffers[index] else stringArrayBuffers[key]
+        val capacity = existing?.size ?: initialCapacity
+        val target = existing ?: ByteArray(capacity)
+        target.fill(0)
+        source.copyInto(target, endIndex = minOf(count, target.size))
+        val value = Hsp3RuntimeValue.StringValue(decodeStringBuffer(target))
+        if (scalar) {
+            stringBuffers[index] = target
+            variables[index] = value
+        } else {
+            stringArrayBuffers[key] = target
+            arrayValues[key] = value
+        }
+    }
+
+    /**
+     * Mirrors OpenHSP's StrAlloc-backed string elements: each array slot has
+     * its own byte buffer, and assigning a longer value grows only that slot.
+     */
+    private fun writeStringBufferValue(
+        index: Int,
+        indices: List<Int>,
+        value: Hsp3RuntimeValue,
+        initialCapacity: Int
+    ): Hsp3RuntimeValue.StringValue {
+        val encoded = value.asString().toByteArray(Hsp3StringEncoding.WINDOWS_31J)
+        val requiredCapacity = encoded.size + 1
+        if (requiredCapacity > MAX_STRING_BUFFER_BYTES) {
+            throw IOException("HSP string element exceeds the configured buffer limit.")
+        }
+
+        val key = index to indices.toList()
+        val scalar = indices.isEmpty() && stringBuffers.containsKey(index)
+        val existing = if (scalar) stringBuffers[index] else stringArrayBuffers[key]
+        var capacity = (existing?.size ?: initialCapacity).coerceAtLeast(1)
+        while (capacity < requiredCapacity) {
+            capacity = (capacity.toLong() * 2L)
+                .coerceAtMost(MAX_STRING_BUFFER_BYTES.toLong()).toInt()
+            if (capacity < requiredCapacity && capacity == MAX_STRING_BUFFER_BYTES) {
+                throw IOException("HSP string element exceeds the configured buffer limit.")
+            }
+        }
+
+        val target = if (existing != null && existing.size == capacity) {
+            existing
+        } else {
+            existing?.copyOf(capacity) ?: ByteArray(capacity)
+        }
+        target.fill(0)
+        encoded.copyInto(target)
+        if (scalar) stringBuffers[index] = target else stringArrayBuffers[key] = target
+        return Hsp3RuntimeValue.StringValue(decodeStringBuffer(target))
+    }
+
+    private fun systemValue(index: Int): Hsp3RuntimeValue = when (index) {
+        0 -> Hsp3RuntimeValue.IntegerValue(0) // system
+        1 -> Hsp3RuntimeValue.IntegerValue(hspStat) // hspstat
+        2 -> Hsp3RuntimeValue.IntegerValue(0x301) // hspver
+        3 -> Hsp3RuntimeValue.IntegerValue(statValue) // stat
+        4 -> Hsp3RuntimeValue.IntegerValue(repeatStack.lastOrNull()?.current ?: 0) // cnt
+        5 -> Hsp3RuntimeValue.IntegerValue(hspError) // err
+        6 -> Hsp3RuntimeValue.IntegerValue(stringSize) // strsize
+        7 -> Hsp3RuntimeValue.IntegerValue(repeatStack.size) // looplev
+        8 -> Hsp3RuntimeValue.IntegerValue(callStack.size) // sublev
+        9, 10, 11 -> Hsp3RuntimeValue.IntegerValue(0)
+        12 -> Hsp3RuntimeValue.StringValue(referenceString) // refstr
+        13 -> Hsp3RuntimeValue.DoubleValue(referenceDouble) // refdval
+        else -> {
+            vmDiagnostics += "Unsupported HSP system variable ID $index; defaulted to 0."
+            Hsp3RuntimeValue.IntegerValue(0)
+        }
+    }
+
+    private fun externalSystemValue(index: Int): Hsp3RuntimeValue {
+        val p = input.mousePosition()
+        return when (index) {
+            0 -> Hsp3RuntimeValue.IntegerValue(p.first) // mousex
+            1 -> Hsp3RuntimeValue.IntegerValue(p.second) // mousey
+            else -> {
+                vmDiagnostics += "Unsupported HSP external system variable ID $index; defaulted to 0."
+                Hsp3RuntimeValue.IntegerValue(0)
+            }
+        }
+    }
+
+    private fun calculate(
+        operator: Int,
+        left: Hsp3RuntimeValue,
+        right: Hsp3RuntimeValue
+    ): Hsp3RuntimeValue {
+        val expr = Hsp3Expression(
+            Hsp3ExpressionNode.Binary(
+                operator,
+                Hsp3ExpressionNode.Literal(left),
+                Hsp3ExpressionNode.Literal(right)
+            )
+        )
+        return expr.evaluate({ Hsp3RuntimeValue.IntegerValue(0) }, { Hsp3RuntimeValue.IntegerValue(0) })
+    }
+
+    private fun checkedTarget(target: Int, instructionCount: Int): Int {
+        if (target !in 0..instructionCount) {
+            throw IOException("HSP branch target is outside the decoded instruction stream.")
+        }
+        return target
+    }
+
+    private fun findMatchingLoop(instructions: List<Hsp3Instruction>, start: Int): Int {
+        var depth = 0
+        for (index in start until instructions.size) {
+            when (instructions[index]) {
+                is Hsp3Instruction.Repeat -> depth += 1
+                Hsp3Instruction.Loop -> {
+                    if (depth == 0) return index
+                    depth -= 1
+                }
+                else -> Unit
+            }
+        }
+        throw IOException("HSP repeat block has no matching loop instruction.")
+    }
+
+    companion object {
+        private const val EASE_LOOP = 4096
+        private const val DEFAULT_MAX_CALL_DEPTH = 4096
+        private const val DEFAULT_MAX_LOOP_DEPTH = 4096
+        private const val DEFAULT_INSTRUCTION_BUDGET = 10_000
+        private const val DEFAULT_WAIT_MS = 100L
+        private const val BUDGET_YIELD_MS = 1L
+        private const val MAX_WAIT_MS = 60_000L
+        private const val MAX_ARRAY_DIMENSION = 65_536
+        private const val MAX_ARRAY_ELEMENTS = 1_000_000L
+        private const val DEFAULT_STRING_BUFFER_SIZE = 64
+        private const val MAX_STRING_BUFFER_BYTES = 16 * 1024 * 1024
+        private const val MAX_INLINE_FUNCTION_BUDGET = 100_000
+        private const val MPTYPE_STRING = 2
+        private const val MPTYPE_DNUM = 3
+        private const val MPTYPE_INUM = 4
+        private const val MPTYPE_STRUCTTAG = -5
+        private const val MPTYPE_MODULEVAR = -7
+        private const val STRUCTPRM_SUBID_STACK = -1
+        private const val STRUCTDAT_INDEX_FUNC = -1
+        private const val STRUCTDAT_INDEX_CFUNC = -2
+        private const val STRUCTDAT_INDEX_STRUCT = -3
+    }
+}
