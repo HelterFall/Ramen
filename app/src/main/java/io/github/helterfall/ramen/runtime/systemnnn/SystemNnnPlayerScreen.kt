@@ -33,6 +33,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import android.graphics.Bitmap
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.withFrameNanos
@@ -59,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
@@ -199,11 +204,61 @@ fun SystemNnnPlayerScreen(
     var screenEffectFrame by remember(screenEffectKey) { mutableIntStateOf(0) }
     var screenEffectCaptureTick by remember(screenEffectKey) { mutableIntStateOf(0) }
 
+    // API 33+ can apply GRADATION directly to the live pre-effect layer on the
+    // GPU. This avoids a viewport readback and CPU bitmap rebuild for every tick.
+    val gradationRuntimeShader = remember(screenEffectKey) {
+        if (Build.VERSION.SDK_INT >= 33 && state.screenEffectId == 50) {
+            runCatching { RuntimeShader(GRADATION_RUNTIME_SHADER_SOURCE) }.getOrNull()
+        } else null
+    }
+    val gradationLogicalHeight = state.logicalHeight.coerceAtLeast(1)
+    val gradationStartY = (state.screenEffectParameters.getOrNull(15) ?: 0)
+        .coerceIn(0, gradationLogicalHeight)
+    val gradationSpanY = (state.screenEffectParameters.getOrNull(16) ?: gradationLogicalHeight)
+        .coerceIn(0, gradationLogicalHeight - gradationStartY)
+    if (gradationRuntimeShader != null) {
+        val duration = (state.screenEffectParameters.firstOrNull() ?: 20).coerceIn(1, 9_999)
+        val (startColor, endColor) = SystemNnnNativeEffectRenderer.gradationEndpointColors(
+            screenEffectFrame, duration, state.screenEffectParameters
+        )
+        gradationRuntimeShader.setFloatUniform(
+            "startColor",
+            startColor.red.toFloat(), startColor.green.toFloat(), startColor.blue.toFloat()
+        )
+        gradationRuntimeShader.setFloatUniform(
+            "endColor",
+            endColor.red.toFloat(), endColor.green.toFloat(), endColor.blue.toFloat()
+        )
+        gradationRuntimeShader.setFloatUniform("startY", gradationStartY.toFloat())
+        gradationRuntimeShader.setFloatUniform("spanY", gradationSpanY.toFloat())
+        gradationRuntimeShader.setFloatUniform(
+            "scaleY",
+            viewportSizePx.height.toFloat() / gradationLogicalHeight.toFloat()
+        )
+    }
+    val gradationRenderEffect = remember(gradationRuntimeShader) {
+        gradationRuntimeShader?.let {
+            runCatching { AndroidRenderEffect.createRuntimeShaderEffect(it, "content") }.getOrNull()
+        }
+    }
+    val gradationRenderPaint = remember(gradationRenderEffect) {
+        gradationRenderEffect?.let { effect ->
+            AndroidPaint().apply {
+                isAntiAlias = false
+                isFilterBitmap = false
+                setRenderEffect(effect)
+            }
+        }
+    }
+    val gradationGpuActive = gradationRenderPaint != null
+
     // GRADATION keeps applying its terminal frame to the current framebuffer.
     // Its color clock stops at CountMax, but lower layers (notably CLOUD) keep
     // changing, so keep refreshing the pre-effect source until GRADATION clears.
-    LaunchedEffect(screenEffectKey, playbackFrameTimeMillis, viewportSizePx) {
-        if (state.screenEffectId != 50 || viewportSizePx == IntSize.Zero) {
+    LaunchedEffect(
+        screenEffectKey, playbackFrameTimeMillis, viewportSizePx, gradationGpuActive
+    ) {
+        if (state.screenEffectId != 50 || gradationGpuActive || viewportSizePx == IntSize.Zero) {
             return@LaunchedEffect
         }
         val captureIntervalMillis = playbackFrameTimeMillis.coerceAtLeast(1).toLong()
@@ -293,13 +348,13 @@ fun SystemNnnPlayerScreen(
         state.overrapProgress,
         viewportSizePx
     )
-    LaunchedEffect(screenEffectCaptureKey) {
+    LaunchedEffect(screenEffectCaptureKey, gradationGpuActive) {
         val effectId = state.screenEffectId
         val parameters = state.screenEffectParameters
         val needsCapturedScreen = SystemNnnVisualEffectMath.requiresNativeScreenBufferCapture(
             effectId, parameters
         )
-        if (!needsCapturedScreen || viewportSizePx == IntSize.Zero) {
+        if (!needsCapturedScreen || gradationGpuActive || viewportSizePx == IntSize.Zero) {
             screenEffectSourceBitmap = null
             screenEffectSourceBitmapKey = null
             return@LaunchedEffect
@@ -914,14 +969,29 @@ fun SystemNnnPlayerScreen(
                             (renderLayers + screenEffectLayerIndex).distinct().sorted(),
                             screenEffectLayerIndex
                         )
-                        Box(
+                        val screenEffectPrefixModifier = if (
+                            gradationGpuActive && gradationRenderPaint != null
+                        ) {
+                            Modifier.fillMaxSize().drawWithContent {
+                                val nativeCanvas = drawContext.canvas.nativeCanvas
+                                val saveCount = nativeCanvas.saveLayer(
+                                    0f, 0f, size.width, size.height, gradationRenderPaint
+                                )
+                                try {
+                                    drawContent()
+                                } finally {
+                                    nativeCanvas.restoreToCount(saveCount)
+                                }
+                            }
+                        } else {
                             Modifier.fillMaxSize().drawWithContent {
                                 screenEffectPrefixCaptureLayer.record {
                                     this@drawWithContent.drawContent()
                                 }
                                 drawContent()
                             }
-                        ) {
+                        }
+                        Box(screenEffectPrefixModifier) {
                             state.backgroundBitmap?.let { background ->
                                 DisposableEffect(background) {
                                     onDispose { onBitmapDisposed(background) }
@@ -953,16 +1023,18 @@ fun SystemNnnPlayerScreen(
                                 drawDrivenEffectFrame = null
                             )
                         }
-                        SystemNnnScreenEffectOverlay(
-                            effectId = checkNotNull(state.screenEffectId),
-                            parameters = state.screenEffectParameters,
-                            frame = screenEffectFrame,
-                            referenceWidth = referenceWidth,
-                            referenceHeight = referenceHeight,
-                            sourceBitmap = screenEffectSourceBitmap,
-                            savedGetBufferBitmap = state.savedGetScreenBufferBitmap,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (!gradationGpuActive) {
+                            SystemNnnScreenEffectOverlay(
+                                effectId = checkNotNull(state.screenEffectId),
+                                parameters = state.screenEffectParameters,
+                                frame = screenEffectFrame,
+                                referenceWidth = referenceWidth,
+                                referenceHeight = referenceHeight,
+                                sourceBitmap = screenEffectSourceBitmap,
+                                savedGetBufferBitmap = state.savedGetScreenBufferBitmap,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         SystemNnnNativeLayerStack(
                             orderedLayers = splitLayers.afterScreenEffect,
                             spritesByLayer = spritesByLayer,
@@ -1747,9 +1819,15 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     )
     LaunchedEffect(animationKey, nativeFrameMillis, cloudCanAdvance) {
         if (cloudCanAdvance) {
+            var firstFrameNanos = 0L
             while (true) {
-                delay(nativeFrameMillis.toLong())
-                cloudFrame = if (cloudFrame == Int.MAX_VALUE) 0 else cloudFrame + 1
+                val frameTimeNanos = withFrameNanos { it }
+                if (firstFrameNanos == 0L) firstFrameNanos = frameTimeNanos
+                val elapsedNanos = (frameTimeNanos - firstFrameNanos).coerceAtLeast(0L)
+                val elapsedFrame = SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(
+                    elapsedNanos, nativeFrameMillis
+                )
+                if (elapsedFrame != cloudFrame) cloudFrame = elapsedFrame
             }
         } else {
             cloudFrame = 0
@@ -2768,6 +2846,49 @@ private fun visualEffectRandom(value: Int): Int {
     mixed = mixed xor (mixed ushr 16)
     return mixed and Int.MAX_VALUE
 }
+
+private const val GRADATION_RUNTIME_SHADER_SOURCE = """
+uniform shader content;
+uniform float3 startColor;
+uniform float3 endColor;
+uniform float startY;
+uniform float spanY;
+uniform float scaleY;
+
+float truncZero(float value) {
+    return value < 0.0 ? ceil(value) : floor(value);
+}
+
+half4 main(float2 coord) {
+    half4 inputColor = content.eval(coord);
+    if (spanY <= 0.0 || scaleY <= 0.0 || inputColor.a <= 0.0) {
+        return inputColor;
+    }
+
+    float logicalRow = floor(coord.y / scaleY);
+    float rowIndex = logicalRow - startY;
+    if (rowIndex < 0.0 || rowIndex >= spanY) {
+        return inputColor;
+    }
+
+    // Match the native integer calculation: truncate the row delta toward zero
+    // before adding it to the left endpoint.
+    float3 delta = endColor - startColor;
+    float3 rowOffset = float3(
+        truncZero(delta.r * rowIndex / spanY),
+        truncZero(delta.g * rowIndex / spanY),
+        truncZero(delta.b * rowIndex / spanY)
+    );
+    float3 offset = startColor + rowOffset;
+
+    // RuntimeShader receives premultiplied pixels. Unpremultiply so the RGB
+    // addition matches the native CPU routine while preserving source alpha.
+    float alpha = float(inputColor.a);
+    float3 straightRgb = float3(inputColor.rgb) / alpha;
+    float3 adjustedRgb = clamp(straightRgb + offset / 255.0, 0.0, 1.0);
+    return half4(half3(adjustedRgb * alpha), inputColor.a);
+}
+"""
 
 private val NATIVE_SCREEN_BUFFER_RENDER_EFFECTS = setOf(2, 20, 22, 29, 31, 43, 50, 69, 71, 74, 100)
 
