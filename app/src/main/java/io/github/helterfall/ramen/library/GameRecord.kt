@@ -8,5 +8,7 @@ data class GameRecord(
     val engineLabel: String,
     val compatibilityStatus: String,
     val evidence: String,
-    val importedAtEpochMillis: Long
+    val importedAtEpochMillis: Long,
+    /** Absolute read-only source path for a game kept in shared external storage. */
+    val externalDirectory: String? = null
 )
