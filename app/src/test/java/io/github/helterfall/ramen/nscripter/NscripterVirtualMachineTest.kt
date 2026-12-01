@@ -949,6 +949,7 @@ class NscripterVirtualMachineTest {
     @Test
     fun textButtonWaitAcceptsLinkedTextSelection() {
         val result = runTextButtonMenuSelection(2)
+        System.err.println("TEXT_BUTTON_SELECTION_RESULT=" + result)
         assertTrue("linked text selection did not resume: $result", result is NscripterVmYield.Dialogue)
         assertEquals("selectedSecondItem\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
@@ -956,6 +957,7 @@ class NscripterVirtualMachineTest {
     @Test
     fun textButtonWaitAcceptsBlankTapAsZero() {
         val result = runTextButtonMenuSelection(0)
+        System.err.println("TEXT_BUTTON_BLANK_RESULT=" + result)
         assertTrue("blank tap did not resume: $result", result is NscripterVmYield.Dialogue)
         assertEquals("blankTap\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
