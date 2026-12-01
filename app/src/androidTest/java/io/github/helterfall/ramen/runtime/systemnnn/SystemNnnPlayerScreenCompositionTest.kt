@@ -307,14 +307,25 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
     @Test
-    fun fadeInOverlayCoversHigherNativeTextLayerAndRevealsItByDrawFrame() {
+    fun fadeInStaysAtNativeLayerPositionBelowHigherTextAndRevealsBackground() {
         composeRule.mainClock.autoAdvance = false
 
+        val backgroundBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.WHITE)
+            setHasAlpha(false)
+        }
         val textBitmap = Bitmap.createBitmap(800, 89, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.WHITE)
             setHasAlpha(true)
         }
         val sprites = mapOf(
+            0 to SystemNnnSpriteBitmap(
+                resourceId = "white-background",
+                bitmap = backgroundBitmap,
+                layerIndex = 0,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0
+            ),
             12 to SystemNnnSpriteBitmap(
                 resourceId = "taopmes01",
                 bitmap = textBitmap,
@@ -325,7 +336,6 @@ class SystemNnnPlayerScreenCompositionTest {
         )
         val drawFrame = mutableIntStateOf(0)
         val effects = listOf(
-            SystemNnnActiveLayerEffect(0, 54, emptyList()),
             SystemNnnActiveLayerEffect(11, 10, listOf(60, 0, 0, 0, 0))
         )
 
@@ -371,29 +381,38 @@ class SystemNnnPlayerScreenCompositionTest {
             }
         }
 
-        fun centerPixelRed(): Float {
+        fun redAtFraction(yFraction: Float): Float {
             val pixels = composeRule.onNodeWithTag("fade-in-scene").captureToImage().toPixelMap()
-            return pixels[pixels.width / 2, pixels.height / 2].red
+            return pixels[pixels.width / 2, (pixels.height * yFraction).toInt()].red
         }
 
         composeRule.waitForIdle()
         assertTrue(
-            "FADEIN frame 0 must cover the higher English text layer",
-            centerPixelRed() < 0.05f
+            "FADEIN at layer 11 darkens lower background at frame 0",
+            redAtFraction(0.25f) < 0.05f
+        )
+        assertTrue(
+            "Higher native text layer 12 is drawn after FADEIN layer 11",
+            redAtFraction(0.5f) > 0.95f
         )
 
         composeRule.runOnIdle { drawFrame.intValue = 30 }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
-        val midpoint = centerPixelRed()
-        assertTrue("FADEIN should reveal the text smoothly at frame 30; red=$midpoint",
-            midpoint in 0.35f..0.65f)
+        val midpointBackground = redAtFraction(0.25f)
+        assertTrue(
+            "FADEIN reveals the lower background smoothly at frame 30; red=$midpointBackground",
+            midpointBackground in 0.35f..0.65f
+        )
+        assertTrue("Higher text remains above FADEIN", redAtFraction(0.5f) > 0.95f)
 
         composeRule.runOnIdle { drawFrame.intValue = 60 }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
-        assertTrue("The English text should be fully visible at FADEIN CountMax",
-            centerPixelRed() > 0.95f)
+        assertTrue("The background is fully visible at FADEIN CountMax",
+            redAtFraction(0.25f) > 0.95f)
+        assertTrue("Higher text remains visible at FADEIN CountMax",
+            redAtFraction(0.5f) > 0.95f)
     }
 
     @Test
