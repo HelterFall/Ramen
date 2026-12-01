@@ -1,10 +1,11 @@
 package io.github.helterfall.ramen.runtime.systemnnn
 
 import android.content.Context
+import io.github.helterfall.ramen.library.GameStorage
 
 /**
  * Small process-independent snapshot shared by the library screen and the
- * foreground SCAN service. The actual report remains in private app storage.
+ * foreground SCAN service. The actual report remains in shared per-game storage.
  */
 internal object SystemNnnFullGameAuditStateStore {
     const val STATUS_IDLE = "idle"
@@ -70,10 +71,6 @@ internal object SystemNnnFullGameAuditStateStore {
             .apply()
     }
 
-    fun stagingFile(context: Context) = FilePaths.auditReport(context)
-}
-
-private object FilePaths {
-    fun auditReport(context: Context) =
-        java.io.File(context.applicationContext.filesDir, "reports/ramen-library-full-game-audit.json")
+    fun stagingFile(context: Context, gameName: String) =
+        java.io.File(GameStorage.dataDirectoryForName(context.applicationContext, gameName), "full-game-audit.json")
 }

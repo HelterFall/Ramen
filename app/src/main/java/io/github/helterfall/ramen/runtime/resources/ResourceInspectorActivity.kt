@@ -50,6 +50,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.helterfall.ramen.library.GameStorage
+import io.github.helterfall.ramen.library.LibraryRepository
 import io.github.helterfall.ramen.runtime.nativeaudio.AndroidGpkImageDecoder
 import io.github.helterfall.ramen.inspection.FileRandomAccessSource
 import io.github.helterfall.ramen.inspection.GpkGtbArchiveParser
@@ -209,7 +211,8 @@ class ResourceInspectorActivity : ComponentActivity() {
             )
         }
 
-        intent.getStringExtra(EXTRA_GAME_RELATIVE_DIRECTORY)?.let(::scanImportedGameFolder)
+        intent.getStringExtra(EXTRA_GAME_ID)?.takeIf { it.isNotBlank() }?.let(::scanGameById)
+            ?: intent.getStringExtra(EXTRA_GAME_RELATIVE_DIRECTORY)?.let(::scanImportedGameFolder)
     }
 
     override fun onStop() {
@@ -262,24 +265,32 @@ class ResourceInspectorActivity : ComponentActivity() {
         loadPair(ResourcePairKind.AUDIO, uris)
     }
 
-    /**
-     * Opens resources directly from a game that has already been imported into
-     * Ramen's private games/ directory. This avoids requiring the document picker
-     * to expose proprietary extensions as standalone import types.
-     */
+    private fun scanGameById(gameId: String) {
+        sourceFolderMessageState.value = "Ищу пары ресурсов в подключённой папке…"
+        worker.execute {
+            try {
+                val game = LibraryRepository(applicationContext).load().firstOrNull { it.id == gameId }
+                    ?: throw IOException("Игра больше не найдена в библиотеке.")
+                val gameRoot = GameStorage.resolveGameDirectory(applicationContext, game)
+                scanGameRoot(gameRoot, game.title)
+            } catch (error: Exception) {
+                publishGameScanFailure(error)
+            }
+        }
+    }
+
+    /** Legacy private-copy import remains supported for existing library records. */
     private fun scanImportedGameFolder(relativeDirectory: String) {
         sourceFolderMessageState.value = "Ищу пары ресурсов в импортированной папке…"
         worker.execute {
             try {
                 val segments = relativeDirectory.split('/')
-                if (!relativeDirectory.startsWith("games/") ||
-                    segments.size < 2 ||
+                if (!relativeDirectory.startsWith("games/") || segments.size < 2 ||
                     segments.any { it.isBlank() || it == "." || it == ".." } ||
                     File(relativeDirectory).isAbsolute
                 ) {
                     throw IOException("Некорректный путь к импортированной игре.")
                 }
-
                 val gamesRoot = File(filesDir, "games").canonicalFile
                 val gameRoot = File(filesDir, relativeDirectory).canonicalFile
                 if (!gameRoot.isDirectory ||
@@ -287,44 +298,51 @@ class ResourceInspectorActivity : ComponentActivity() {
                 ) {
                     throw IOException("Папка игры не найдена в приватном хранилище Ramen.")
                 }
-
-                importedGameRoot = gameRoot
-                val pairs = discoverResourcePairs(gameRoot)
-                val textModules = discoverScriptModules(gameRoot)
-                val projectFiles = discoverProjectCatalogFiles(gameRoot)
-                runOnUiThread {
-                    discoveredPairsState.value = pairs
-                    textState.value = TextInspectorState(
-                        modules = textModules,
-                        projectManifestCount = projectFiles.size,
-                        message = if (textModules.isEmpty()) {
-                            "В импортированной папке не найдены корректные SPT-модули."
-                        } else {
-                            "Найдено SPT-модулей: ${textModules.size}. Ниже показана структура пулов без текста сценария."
-                        }
-                    )
-                    sourceFolderMessageState.value = when {
-                        pairs.isNotEmpty() && textModules.isNotEmpty() ->
-                            "Найдено пар ресурсов: ${pairs.size}; SPT-модулей: ${textModules.size}."
-                        pairs.isNotEmpty() ->
-                            "Найдено пар ресурсов: ${pairs.size}. Выбери нужную пару ниже."
-                        textModules.isNotEmpty() ->
-                            "Пары GPK/GTB и VPK/VTB не найдены; SPT-модулей: ${textModules.size}."
-                        else ->
-                            "В импортированной папке не найдены пары ресурсов или корректные SPT-модули."
-                    }
-                }
+                scanGameRoot(gameRoot, gameRoot.name)
             } catch (error: Exception) {
-                importedGameRoot = null
-                runOnUiThread {
-                    discoveredPairsState.value = emptyList()
-                    textState.value = TextInspectorState(
-                        message = error.message ?: "Не удалось просканировать SPT-модули."
-                    )
-                    sourceFolderMessageState.value =
-                        error.message ?: "Не удалось просканировать папку игры."
-                }
+                publishGameScanFailure(error)
             }
+        }
+    }
+
+    private fun scanGameRoot(gameRoot: File, gameTitle: String) {
+        importedGameRoot = gameRoot
+        val pairs = discoverResourcePairs(gameRoot)
+        val textModules = discoverScriptModules(gameRoot)
+        val projectFiles = discoverProjectCatalogFiles(gameRoot)
+        runOnUiThread {
+            discoveredPairsState.value = pairs
+            textState.value = TextInspectorState(
+                modules = textModules,
+                projectManifestCount = projectFiles.size,
+                message = if (textModules.isEmpty()) {
+                    "В папке не найдены корректные SPT-модули."
+                } else {
+                    "Найдено SPT-модулей: ${textModules.size}. Ниже показана структура пулов без текста сценария."
+                }
+            )
+            sourceFolderMessageState.value = when {
+                pairs.isNotEmpty() && textModules.isNotEmpty() ->
+                    "$gameTitle: пары ресурсов: ${pairs.size}; SPT-модулей: ${textModules.size}."
+                pairs.isNotEmpty() ->
+                    "$gameTitle: найдено пар ресурсов: ${pairs.size}."
+                textModules.isNotEmpty() ->
+                    "$gameTitle: пары GPK/GTB и VPK/VTB не найдены; SPT-модулей: ${textModules.size}."
+                else ->
+                    "$gameTitle: не найдены пары ресурсов или корректные SPT-модули."
+            }
+        }
+    }
+
+    private fun publishGameScanFailure(error: Exception) {
+        importedGameRoot = null
+        runOnUiThread {
+            discoveredPairsState.value = emptyList()
+            textState.value = TextInspectorState(
+                message = error.message ?: "Не удалось просканировать SPT-модули."
+            )
+            sourceFolderMessageState.value =
+                error.message ?: "Не удалось просканировать папку игры."
         }
     }
 
@@ -1002,6 +1020,7 @@ class ResourceInspectorActivity : ComponentActivity() {
     companion object {
         const val EXTRA_GAME_RELATIVE_DIRECTORY =
             "io.github.helterfall.ramen.extra.GAME_RELATIVE_DIRECTORY"
+        const val EXTRA_GAME_ID = "io.github.helterfall.ramen.extra.RESOURCE_INSPECTOR_GAME_ID"
 
         private const val COPY_BUFFER_BYTES = 64 * 1024
         private const val MAX_SCRIPT_SCAN_DEPTH = 12

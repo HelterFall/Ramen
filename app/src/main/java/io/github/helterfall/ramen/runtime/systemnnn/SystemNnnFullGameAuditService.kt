@@ -15,6 +15,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import io.github.helterfall.ramen.MainActivity
+import io.github.helterfall.ramen.library.GameStorage
+import io.github.helterfall.ramen.library.LibraryRepository
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -36,6 +38,7 @@ class SystemNnnFullGameAuditService : Service() {
     private val operationRunning = AtomicBoolean(false)
     private var lastNotificationUpdateMillis = 0L
     private var lastNotificationPercent = -1
+    @Volatile private var activeGameDataTitle = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -48,9 +51,10 @@ class SystemNnnFullGameAuditService : Service() {
         latestStartId = startId
         when (intent?.action) {
             ACTION_START_SCAN -> {
+                val gameId = intent.getStringExtra(EXTRA_GAME_ID).orEmpty()
                 val relativeDirectory = intent.getStringExtra(EXTRA_RELATIVE_DIRECTORY).orEmpty()
                 val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "System-NNN" }
-                startScan(relativeDirectory, title, startId)
+                startScan(gameId, relativeDirectory, title, startId)
                 return START_REDELIVER_INTENT
             }
             ACTION_EXPORT_REPORT -> {
@@ -70,7 +74,8 @@ class SystemNnnFullGameAuditService : Service() {
         }
     }
 
-    private fun startScan(relativeDirectory: String, title: String, startId: Int) {
+    private fun startScan(gameId: String, relativeDirectory: String, title: String, startId: Int) {
+        activeGameDataTitle = title
         if (!operationRunning.compareAndSet(false, true)) {
             updateNotification(
                 title,
@@ -84,7 +89,19 @@ class SystemNnnFullGameAuditService : Service() {
         }
 
         timeLimitReached = false
-        val stagedBeforeScan = SystemNnnFullGameAuditStateStore.stagingFile(this)
+        val stagedBeforeScan = try {
+            SystemNnnFullGameAuditStateStore.stagingFile(this, title)
+        } catch (failure: Exception) {
+            operationRunning.set(false)
+            SystemNnnFullGameAuditStateStore.update(
+                this,
+                SystemNnnFullGameAuditStateStore.STATUS_FAILED,
+                title,
+                failure.message ?: "Нет доступа к общей папке RamenData."
+            )
+            stopSelfResult(startId)
+            return
+        }
         val stagedTemporary = File(stagedBeforeScan.parentFile, stagedBeforeScan.name + ".tmp")
         if ((stagedBeforeScan.exists() && !stagedBeforeScan.delete()) ||
             (stagedTemporary.exists() && !stagedTemporary.delete())
@@ -133,7 +150,15 @@ class SystemNnnFullGameAuditService : Service() {
         launchWorker("Ramen-SystemNnn-Scan") {
             try {
                 checkNotCancelled(token)
-                val root = resolveImportedGameDirectory(relativeDirectory)
+                val game = if (gameId.isNotBlank()) {
+                    LibraryRepository(applicationContext).load().firstOrNull { it.id == gameId }
+                        ?: throw IOException("Игра больше не найдена в библиотеке.")
+                } else null
+                val root = if (game != null) {
+                    GameStorage.resolveGameDirectory(this, game)
+                } else {
+                    resolveImportedGameDirectory(relativeDirectory)
+                }
                 val report = SystemNnnFullGameAuditor(
                     cacheDirectory = File(cacheDir, "ramen-full-game-audit-cache")
                 ).audit(root) { label, fraction ->
@@ -156,7 +181,7 @@ class SystemNnnFullGameAuditService : Service() {
                 }
                 checkNotCancelled(token)
 
-                val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+                val staged = SystemNnnFullGameAuditStateStore.stagingFile(this, title)
                 val stagedBytes = SystemNnnFullGameAuditExporter.stageReport(report, staged)
                 checkNotCancelled(token)
                 val scope = report["scope"] as? Map<*, *>
@@ -209,7 +234,7 @@ class SystemNnnFullGameAuditService : Service() {
                 updateNotification(title, summary, 1f, ongoing = false, showCancel = false, force = true)
             } catch (failure: Exception) {
                 if (timeLimitReached) {
-                    val stagedAfterTimeout = SystemNnnFullGameAuditStateStore.stagingFile(this)
+                    val stagedAfterTimeout = stagedReportFile()
                     val completedReportExists =
                         stagedAfterTimeout.isFile && stagedAfterTimeout.length() > 0L
                     val timeoutMessage = if (completedReportExists) {
@@ -231,7 +256,7 @@ class SystemNnnFullGameAuditService : Service() {
                 } else if (token.get() || Thread.currentThread().isInterrupted ||
                     failure is InterruptedException
                 ) {
-                    SystemNnnFullGameAuditStateStore.stagingFile(this).delete()
+                    stagedReportFile().delete()
                     SystemNnnFullGameAuditStateStore.update(
                         this,
                         SystemNnnFullGameAuditStateStore.STATUS_CANCELLED,
@@ -247,7 +272,7 @@ class SystemNnnFullGameAuditService : Service() {
                         force = true
                     )
                 } else {
-                    SystemNnnFullGameAuditStateStore.stagingFile(this).delete()
+                    stagedReportFile().delete()
                     val safeMessage = failure.message ?: failure.javaClass.simpleName
                     val message = "SCAN не завершён: " + safeMessage.take(240)
                     SystemNnnFullGameAuditStateStore.update(
@@ -263,10 +288,11 @@ class SystemNnnFullGameAuditService : Service() {
     }
 
     private fun startExport(destinationText: String, title: String, startId: Int) {
+        activeGameDataTitle = title
         if (!operationRunning.compareAndSet(false, true)) {
             return
         }
-        val stagedReport = SystemNnnFullGameAuditStateStore.stagingFile(this)
+        val stagedReport = stagedReportFile()
         if (!stagedReport.isFile || stagedReport.length() <= 0L) {
             operationRunning.set(false)
             SystemNnnFullGameAuditStateStore.update(
@@ -324,7 +350,7 @@ class SystemNnnFullGameAuditService : Service() {
         }
 
         launchWorker("Ramen-SystemNnn-Export") {
-            val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+            val staged = stagedReportFile()
             try {
                 checkNotCancelled(token)
                 if (!staged.isFile || staged.length() <= 0L) {
@@ -447,7 +473,7 @@ class SystemNnnFullGameAuditService : Service() {
             workerThread = null
             releaseCpuWakeLock()
             val snapshot = SystemNnnFullGameAuditStateStore.read(this)
-            val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+            val staged = stagedReportFile()
             val canRetryExport =
                 snapshot.status == SystemNnnFullGameAuditStateStore.STATUS_EXPORTING &&
                     staged.isFile && staged.length() > 0L
@@ -480,7 +506,7 @@ class SystemNnnFullGameAuditService : Service() {
         val snapshot = SystemNnnFullGameAuditStateStore.read(this)
         val token = cancellationToken
         if (token == null) {
-            val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+            val staged = stagedReportFile()
             if (snapshot.status == SystemNnnFullGameAuditStateStore.STATUS_RUNNING) {
                 staged.delete()
                 SystemNnnFullGameAuditStateStore.update(
@@ -553,6 +579,13 @@ class SystemNnnFullGameAuditService : Service() {
         if (wakeLock?.isHeld == true) {
             runCatching { wakeLock.release() }
         }
+    }
+
+    private fun stagedReportFile(title: String = activeGameDataTitle): File {
+        val resolvedTitle = title.ifBlank {
+            SystemNnnFullGameAuditStateStore.read(this).title.ifBlank { "System-NNN" }
+        }
+        return SystemNnnFullGameAuditStateStore.stagingFile(this, resolvedTitle)
     }
 
     private fun checkNotCancelled(token: AtomicBoolean) {
@@ -702,12 +735,14 @@ class SystemNnnFullGameAuditService : Service() {
         cancellationToken?.set(true)
         workerThread?.interrupt()
         val snapshot = SystemNnnFullGameAuditStateStore.read(this)
-        val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
-        val completedReportExists = staged.isFile && staged.length() > 0L
+        val staged = runCatching {
+            SystemNnnFullGameAuditStateStore.stagingFile(this, snapshot.title)
+        }.getOrNull()
+        val completedReportExists = staged?.isFile == true && staged.length() > 0L
         val timeoutMessage = if (completedReportExists) {
             "Android ограничил время фоновой операции после подготовки JSON. Готовый отчёт сохранён — экспорт можно повторить."
         } else {
-            staged.delete()
+            staged?.delete()
             "Android ограничил время фонового SCAN до подготовки JSON. Запусти анализ заново, когда приложение будет открыто."
         }
         SystemNnnFullGameAuditStateStore.update(
@@ -734,6 +769,7 @@ class SystemNnnFullGameAuditService : Service() {
         const val ACTION_START_SCAN = "io.github.helterfall.ramen.action.START_FULL_GAME_SCAN"
         const val ACTION_EXPORT_REPORT = "io.github.helterfall.ramen.action.EXPORT_FULL_GAME_SCAN"
         const val ACTION_CANCEL = "io.github.helterfall.ramen.action.CANCEL_FULL_GAME_SCAN"
+        const val EXTRA_GAME_ID = "game_id"
         const val EXTRA_RELATIVE_DIRECTORY = "relative_directory"
         const val EXTRA_DESTINATION_URI = "destination_uri"
         const val EXTRA_TITLE = "audit_title"
