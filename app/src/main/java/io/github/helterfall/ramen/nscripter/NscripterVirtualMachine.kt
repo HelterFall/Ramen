@@ -797,6 +797,10 @@ class NscripterVirtualMachine(
         return NscripterVmYield.Finished(scene)
     }
 
+    internal fun debugExecutionStateForTests(): String =
+        "pc=$pc/${program.instructions.size}, callStack=${callStack.toList()}, " +
+            "textGosubDepth=$textGosubCallStackDepth, wait=$waitState"
+
     fun acceptTap(): Boolean {
         // Button waits own the next input even if a stale typing flag remains
         // set on the displayed scene. A blank tap is button result 0, not a

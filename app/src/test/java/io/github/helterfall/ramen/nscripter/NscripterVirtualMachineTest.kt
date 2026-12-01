@@ -930,8 +930,15 @@ class NscripterVirtualMachineTest {
             return
             """.trimIndent()
         )
+        assertEquals(
+            listOf("textbtnwait", "texec", "return"),
+            program.instructions.takeLast(3).map { it.command }
+        )
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
-        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        val first = vm.resume()
+        assertTrue("first=$first; ${vm.debugExecutionStateForTests()}", first is NscripterVmYield.Dialogue)
+        assertEquals("pc=3/${program.instructions.size}, callStack=[], textGosubDepth=null, wait=TAP_CONTINUE",
+            vm.debugExecutionStateForTests())
         assertTrue(vm.acceptTap())
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ButtonWait)
@@ -943,7 +950,11 @@ class NscripterVirtualMachineTest {
             wait.scene.dialogue.substring(it.start, it.end)
         })
         if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
-        return vm.resume()
+        val result = vm.resume()
+        if (result !is NscripterVmYield.Dialogue) {
+            throw AssertionError("After textbtnwait: $result; ${vm.debugExecutionStateForTests()}")
+        }
+        return result
     }
 
     @Test
