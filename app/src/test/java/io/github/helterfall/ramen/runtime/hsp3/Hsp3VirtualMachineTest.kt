@@ -1103,6 +1103,168 @@ class Hsp3VirtualMachineTest {
         assertTrue(snapshot.diagnostics.any { it.contains("returned 0") })
     }
 
+
+    @Test
+    fun implicitPValArraysAutoExpandAndLengthReadsDimensionMetadata() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        fun length(functionId: Int, variableIndex: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Function(functionId, listOf(variable(variableIndex)))
+        )
+
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(20, Hsp3BytecodeDecoder.CALCCODE_EQ, integer(7)),
+                Hsp3Instruction.Assign(
+                    20, Hsp3BytecodeDecoder.CALCCODE_EQ, integer(11),
+                    arrayIndices = listOf(integer(2))
+                ),
+                Hsp3Instruction.Assign(
+                    20, Hsp3BytecodeDecoder.CALCCODE_EQ, integer(13),
+                    arrayIndices = listOf(integer(5))
+                ),
+                Hsp3Instruction.Assign(
+                    0, Hsp3BytecodeDecoder.CALCCODE_EQ, length(0x003, 20)
+                ),
+                Hsp3Instruction.Dimension(21, listOf(integer(2), integer(3))),
+                Hsp3Instruction.Assign(
+                    21, Hsp3BytecodeDecoder.CALCCODE_EQ, integer(99),
+                    arrayIndices = listOf(integer(1), integer(5))
+                ),
+                Hsp3Instruction.Assign(
+                    1, Hsp3BytecodeDecoder.CALCCODE_EQ, length(0x003, 21)
+                ),
+                Hsp3Instruction.Assign(
+                    2, Hsp3BytecodeDecoder.CALCCODE_EQ, length(0x004, 21)
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(6, snapshot.variables[0])
+        assertEquals(2, snapshot.variables[1])
+        assertEquals(6, snapshot.variables[2])
+        assertEquals(Hsp3RuntimeValue.IntegerValue(7), snapshot.arrayValues[20 to listOf(0)])
+        assertEquals(Hsp3RuntimeValue.IntegerValue(11), snapshot.arrayValues[20 to listOf(2)])
+        assertEquals(Hsp3RuntimeValue.IntegerValue(13), snapshot.arrayValues[20 to listOf(5)])
+        assertEquals(Hsp3RuntimeValue.IntegerValue(99), snapshot.arrayValues[21 to listOf(1, 5)])
+    }
+
+    @Test
+    fun seteaseAndGeteaseUseOpenHspEasingState() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun number(value: Double) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.DoubleValue(value))
+        )
+        fun function(value: Int, max: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Function(0x012, listOf(integer(value), integer(max)))
+        )
+        fun setEase(start: Double, end: Double, type: Int) = Hsp3Instruction.NativeCommand(
+            Hsp3BytecodeDecoder.TYPE_INTCMD,
+            Hsp3BytecodeDecoder.INTCMD_SETEASE,
+            listOf(number(start), number(end), integer(type))
+        )
+
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                setEase(0.0, 100.0, 1),
+                Hsp3Instruction.Assign(1, Hsp3BytecodeDecoder.CALCCODE_EQ, function(2048, 4096)),
+                setEase(10.0, 20.0, 4096),
+                Hsp3Instruction.Assign(2, Hsp3BytecodeDecoder.CALCCODE_EQ, function(4096, 0)),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(25, snapshot.variables[1])
+        assertEquals(20, snapshot.variables[2])
+    }
+
+    @Test
+    fun inlineDefcfuncExecutionSharesTheOuterInstructionBudget() {
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = emptyList(),
+            functions = listOf(
+                Hsp3ExternalFunctionInfo(
+                    index = 0, libraryIndex = -2, subId = 0, parameterIndex = 0,
+                    parameterCount = 0, nameIndex = 0, name = "run_forever",
+                    libraryName = "<HSP module>", stackBytes = 0, flags = 0
+                )
+            ),
+            plugins = emptyList(),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val call = Hsp3Expression(
+            Hsp3ExpressionNode.ExternalFunction(
+                Hsp3BytecodeDecoder.TYPE_MODCMD,
+                0,
+                emptyList(),
+                targetCodeOffsetBytes = 0x200
+            )
+        )
+        val functionLoop = Hsp3Instruction.Jump(2).also { it.sourceCodeOffset = 0x200 }
+        val vm = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            externalLibraries = manifest,
+            collectRuntimeDiagnostics = true
+        )
+
+        val snapshot = vm.runSlice(
+            listOf(
+                Hsp3Instruction.Assign(0, Hsp3BytecodeDecoder.CALCCODE_EQ, call),
+                Hsp3Instruction.End,
+                functionLoop
+            ),
+            instructionBudget = 5
+        )
+
+        assertEquals(Hsp3VmStatus.YIELDED, snapshot.status)
+        assertEquals(5L, snapshot.executedInstructions)
+        assertTrue(snapshot.runtimeDiagnostics.any {
+            it.message.contains("inline execution budget")
+        })
+    }
+
+    @Test
+    fun invalidScreenOperandsAreReportedAndPlaceholderDoesNotBecomeARealSurface() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun command(id: Int, vararg args: Hsp3Expression?) =
+            Hsp3Instruction.NativeCommand(Hsp3CommandIds.TYPE_EXTCMD, id, args.toList())
+
+        val graphics = Hsp3DiagnosticGraphics { null }
+        try {
+            val snapshot = Hsp3VirtualMachine(
+                graphics = graphics,
+                collectRuntimeDiagnostics = true
+            ).runSlice(
+                listOf(
+                    command(Hsp3CommandIds.SCREEN, integer(1), integer(0), integer(0)),
+                    command(Hsp3CommandIds.GSEL, integer(1)),
+                    command(Hsp3CommandIds.SCREEN, integer(1), integer(64), integer(64)),
+                    Hsp3Instruction.End
+                )
+            )
+
+            assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+            assertEquals(1, snapshot.runtimeDiagnostics.size)
+            assertTrue(snapshot.runtimeDiagnostics.single().message.contains("arg[1]=0"))
+            assertTrue(snapshot.runtimeDiagnostics.single().message.contains("arg[2]=0"))
+            assertEquals(64 to 64, graphics.surfaceSize(1))
+        } finally {
+            graphics.close()
+        }
+    }
+
     private class RecordingAudio : Hsp3AudioPlayer {
         val calls = mutableListOf<String>()
         override fun load(bank: Int, encodedAudio: ByteArray, mode: Int) {

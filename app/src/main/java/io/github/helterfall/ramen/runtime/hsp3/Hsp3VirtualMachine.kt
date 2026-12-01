@@ -280,6 +280,8 @@ class Hsp3VirtualMachine(
     /** Diagnostic-only execution records command failures and advances past the failed instruction. */
     private val collectRuntimeDiagnostics: Boolean = false
 ) {
+    private data class SharedInstructionBudget(var remaining: Int)
+
     private data class RepeatFrame(
         val bodyStart: Int,
         val exitInstruction: Int,
@@ -288,6 +290,7 @@ class Hsp3VirtualMachine(
     )
 
     private val variables = linkedMapOf<Int, Hsp3RuntimeValue>()
+    private val arrayDefaultValues = linkedMapOf<Int, Hsp3RuntimeValue>()
     private var selectedNoteReference: Hsp3VariableReference? = null
     private var previousNoteReference: Hsp3VariableReference? = null
     private val commandEventTargets = linkedMapOf<Int, Int>()
@@ -316,6 +319,14 @@ class Hsp3VirtualMachine(
     private var referenceString = ""
     private var referenceDouble = 0.0
     private var randomGenerator = java.util.Random()
+    private var activeInstructionBudget: SharedInstructionBudget? = null
+    private var easeType = 0
+    private var easeReverse = 0
+    private var easeStart = 0.0
+    private var easeDiff = 0.0
+    private var easeStartOriginal = 0.0
+    private var easeDiffOriginal = 0.0
+    private val ease4096 = 1.0 / 4096.0
     private val vmDiagnostics = mutableListOf<String>()
     private val runtimeDiagnosticRecords = linkedMapOf<String, Hsp3VmRuntimeDiagnostic>()
     private val handledExternalCallKeys = mutableSetOf<String>()
@@ -367,12 +378,16 @@ class Hsp3VirtualMachine(
         }.toMap()
         status = Hsp3VmStatus.READY
         yieldDelayMillis = 0L
-        var remainingBudget = instructionBudget
+        val inheritedBudget = activeInstructionBudget
+        val sharedBudget = inheritedBudget ?: SharedInstructionBudget(instructionBudget).also {
+            activeInstructionBudget = it
+        }
+        var remainingBudget = minOf(instructionBudget, sharedBudget.remaining)
         var currentInstructionIndex = -1
         var currentInstruction: Hsp3Instruction? = null
 
         try {
-            while (remainingBudget > 0) {
+            while (remainingBudget > 0 && sharedBudget.remaining > 0) {
                 if (programCounter !in instructions.indices) {
                     status = Hsp3VmStatus.ENDED
                     break
@@ -381,6 +396,7 @@ class Hsp3VirtualMachine(
                 currentInstructionIndex = programCounter
                 currentInstruction = instruction
                 remainingBudget -= 1
+                sharedBudget.remaining -= 1
                 executedInstructions += 1
 
                 try {
@@ -513,12 +529,14 @@ class Hsp3VirtualMachine(
                             if (stringDimensions.isEmpty()) {
                                 stringArrayBufferSizes.remove(instruction.variable)
                                 arrayDimensions.remove(instruction.variable)
+                                arrayDefaultValues.remove(instruction.variable)
                                 stringBuffers[instruction.variable] = ByteArray(size)
                                 variables[instruction.variable] = Hsp3RuntimeValue.StringValue("")
                             } else {
                                 // OpenHSP's string PVal owns one independent flexible buffer
                                 // for every element in the d1*d2*d3*d4 pointer array.
                                 stringArrayBufferSizes[instruction.variable] = size
+                                arrayDefaultValues[instruction.variable] = Hsp3RuntimeValue.StringValue("")
                                 arrayDimensions[instruction.variable] = stringDimensions
                                 variables.remove(instruction.variable)
                             }
@@ -526,6 +544,9 @@ class Hsp3VirtualMachine(
                             stringBuffers.remove(instruction.variable)
                             stringArrayBufferSizes.remove(instruction.variable)
                             stringArrayBuffers.keys.removeAll { it.first == instruction.variable }
+                            val previousValue = variables[instruction.variable]
+                                ?: arrayDefaultValues[instruction.variable]
+                                ?: Hsp3RuntimeValue.IntegerValue(0)
                             val requested = instruction.dimensions
                                 .mapNotNull { expression -> expression?.let { evaluate(it).asInt() } }
                                 .ifEmpty { listOf(1) }
@@ -546,6 +567,7 @@ class Hsp3VirtualMachine(
                                 throw IOException("HSP array dimensions exceed the configured bounds.")
                             }
                             arrayDimensions[instruction.variable] = requested
+                            arrayDefaultValues[instruction.variable] = zeroValueLike(previousValue)
                             arrayValues.keys.removeAll { it.first == instruction.variable }
                             variables.remove(instruction.variable)
                         }
@@ -856,7 +878,9 @@ class Hsp3VirtualMachine(
                     pendingAwaitDeadlineMillis = null
                 }
             }
-            if (remainingBudget == 0 && programCounter in instructions.indices) {
+            if ((remainingBudget == 0 || sharedBudget.remaining == 0) &&
+                programCounter in instructions.indices
+            ) {
                 status = Hsp3VmStatus.YIELDED
                 yieldDelayMillis = BUDGET_YIELD_MS
             }
@@ -895,6 +919,8 @@ class Hsp3VirtualMachine(
             recordRuntimeDiagnostic(currentInstructionIndex, currentInstruction, error)
             vmDiagnostics += "Runtime stopped: " + errorMessage
             return snapshot(includeState)
+        } finally {
+            if (inheritedBudget == null) activeInstructionBudget = null
         }
     }
 
@@ -1013,6 +1039,13 @@ class Hsp3VirtualMachine(
 
         if (command.commandType == Hsp3BytecodeDecoder.TYPE_INTCMD) {
             when (command.commandId) {
+                Hsp3BytecodeDecoder.INTCMD_SETEASE -> {
+                    val start = resolved(0)?.asDouble()
+                        ?: throw IOException("HSP setease requires a starting value.")
+                    val end = resolved(1)?.asDouble()
+                        ?: throw IOException("HSP setease requires an ending value.")
+                    setEase(intArg(2, easeType), start, end)
+                }
                 Hsp3BytecodeDecoder.INTCMD_NOTESEL -> {
                     val target = requiredVariable(args.getOrNull(0), "notesel destination")
                     previousNoteReference = selectedNoteReference
@@ -1220,9 +1253,25 @@ class Hsp3VirtualMachine(
                 Hsp3CommandIds.BUFFER -> graphics.buffer(
                     intArg(0), intArg(1, 640), intArg(2, 480)
                 )
-                Hsp3CommandIds.SCREEN -> graphics.screen(
-                    intArg(0), intArg(1, 640), intArg(2, 480)
-                )
+                Hsp3CommandIds.SCREEN -> {
+                    val screenId = intArg(0)
+                    val width = intArg(1, 640)
+                    val height = intArg(2, 480)
+                    try {
+                        graphics.screen(screenId, width, height)
+                    } catch (error: IllegalArgumentException) {
+                        val operandTrace = args.indices.take(8).joinToString(", ") { index ->
+                            val raw = args[index]
+                            val value = resolved(index)
+                            "arg[$index]=" + if (raw == null) "<omitted>" else value?.asString() ?: "<null>"
+                        }
+                        throw IllegalArgumentException(
+                            (error.message ?: "Invalid HSP screen dimensions.") +
+                                "; decoded operands: [$operandTrace]",
+                            error
+                        )
+                    }
+                }
                 Hsp3CommandIds.BGSCREEN -> graphics.buffer(intArg(0), intArg(1, 640), intArg(2, 480))
                 Hsp3CommandIds.BOXF -> if (args.isEmpty()) graphics.boxf()
                     else graphics.boxf(intArg(0), intArg(1), intArg(2), intArg(3))
@@ -1541,7 +1590,8 @@ class Hsp3VirtualMachine(
                 } else {
                     invokeModuleFunctionInline(functionIndex, arguments, targetOffset)
                 }
-            }
+            },
+            functionReference = ::evaluateFunctionWithReferences
         )
 
     private fun defaultModuleFieldValue(memberType: Int): Hsp3RuntimeValue = when (memberType) {
@@ -1797,6 +1847,7 @@ class Hsp3VirtualMachine(
                 val upper = intDefault(2, Int.MAX_VALUE)
                 Hsp3RuntimeValue.IntegerValue(source.coerceIn(lower, upper))
             }
+            0x012 -> Hsp3RuntimeValue.IntegerValue(getEaseInt(int(0), intDefault(1, -1))) // getease()
             0x100 -> Hsp3RuntimeValue.StringValue(string(0)) // str()
             0x101 -> {
                 val source = string(0).toByteArray(Hsp3StringEncoding.WINDOWS_31J)
@@ -1840,6 +1891,157 @@ class Hsp3VirtualMachine(
         }
     }
 
+    private fun evaluateFunctionWithReferences(
+        functionId: Int,
+        variableReferences: List<Hsp3VariableReference?>,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Hsp3RuntimeValue {
+        if (functionId in 0x003..0x006) {
+            val reference = variableReferences.firstOrNull()
+                ?: throw IOException("HSP length() requires a variable reference.")
+            if (reference.indices.isNotEmpty()) {
+                throw IOException("HSP length() requires an unindexed PVal variable.")
+            }
+            val dimensionIndex = functionId - 0x003
+            val length = arrayDimensions[reference.index]?.getOrNull(dimensionIndex) ?: 0
+            return Hsp3RuntimeValue.IntegerValue(length)
+        }
+        return evaluateFunction(functionId, arguments)
+    }
+
+    private fun setEase(type: Int, start: Double, end: Double) {
+        easeType = type
+        easeReverse = 0
+        easeStartOriginal = start
+        easeStart = start
+        easeDiffOriginal = end - start
+        easeDiff = easeDiffOriginal
+    }
+
+    private fun getEaseInt(value: Int, maxValue: Int): Int {
+        val progress = if (maxValue > 0) {
+            value.toDouble() / maxValue.toDouble()
+        } else {
+            ease4096 * value.toDouble()
+        }
+        return getEaseValue(progress).toInt()
+    }
+
+    private fun getEaseValue(value: Double): Double {
+        var t = value
+        val type = easeType and (EASE_LOOP - 1)
+        val reverse = if ((easeType and EASE_LOOP) != 0) {
+            val integralPart = t.toInt()
+            t -= integralPart.toDouble()
+            integralPart and 1
+        } else {
+            t = t.coerceIn(0.0, 1.0)
+            0
+        }
+
+        if (easeReverse != reverse) {
+            easeReverse = reverse
+            if (reverse != 0) {
+                easeStart = easeStartOriginal + easeDiffOriginal
+                easeDiff = -easeDiffOriginal
+            } else {
+                easeStart = easeStartOriginal
+                easeDiff = easeDiffOriginal
+            }
+        }
+
+        return when (type) {
+            1 -> easeDiff * t * t + easeStart
+            2 -> -easeDiff * t * (t - 2.0) + easeStart
+            3 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    easeDiff * 0.5 * doubled * doubled + easeStart
+                } else {
+                    val adjusted = doubled - 1.0
+                    -easeDiff * 0.5 * (adjusted * (adjusted - 2.0) - 1.0) + easeStart
+                }
+            }
+            4 -> easeDiff * t * t * t + easeStart
+            5 -> {
+                val adjusted = t - 1.0
+                easeDiff * (adjusted * adjusted * adjusted + 1.0) + easeStart
+            }
+            6 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    easeDiff * 0.5 * doubled * doubled * doubled + easeStart
+                } else {
+                    val adjusted = doubled - 2.0
+                    easeDiff * 0.5 * (adjusted * adjusted * adjusted + 2.0) + easeStart
+                }
+            }
+            7 -> easeDiff * t * t * t * t + easeStart
+            8 -> {
+                val adjusted = t - 1.0
+                -easeDiff * (adjusted * adjusted * adjusted * adjusted - 1.0) + easeStart
+            }
+            9 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    easeDiff * 0.5 * doubled * doubled * doubled * doubled + easeStart
+                } else {
+                    val adjusted = doubled - 2.0
+                    -easeDiff * 0.5 * (adjusted * adjusted * adjusted * adjusted - 2.0) + easeStart
+                }
+            }
+            10 -> easeDiff - easeBounce(1.0 - t) + easeStart
+            11 -> easeBounce(t) + easeStart
+            12 -> if (t < 0.5) {
+                (easeDiff - easeBounce(1.0 - t * 2.0)) * 0.5 + easeStart
+            } else {
+                easeBounce(t * 2.0 - 1.0) * 0.5 + easeDiff * 0.5 + easeStart
+            }
+            13 -> {
+                val adjusted = 1.0 - t
+                (easeDiff * easeShake(adjusted)) * adjusted - easeDiff * 0.5 * adjusted + easeStart
+            }
+            14 -> (easeDiff * easeShake(t)) * t - easeDiff * 0.5 * t + easeStart
+            15 -> {
+                val doubled = t * 2.0
+                if (doubled < 1.0) {
+                    val adjusted = 1.0 - doubled
+                    (easeDiff * easeShake(adjusted)) * adjusted - easeDiff * 0.5 * adjusted + easeStart
+                } else {
+                    val adjusted = doubled - 1.0
+                    (easeDiff * easeShake(adjusted)) * adjusted - easeDiff * 0.5 * adjusted + easeStart
+                }
+            }
+            else -> easeDiff * t + easeStart
+        }
+    }
+
+    private fun easeBounce(progress: Double): Double {
+        var t = progress
+        return when {
+            t < (1.0 / 2.75) -> easeDiff * (7.5625 * t * t)
+            t < (2.0 / 2.75) -> {
+                t -= 1.5 / 2.75
+                easeDiff * (7.5625 * t * t + 0.75)
+            }
+            t < (2.5 / 2.75) -> {
+                t -= 2.25 / 2.75
+                easeDiff * (7.5625 * t * t + 0.9375)
+            }
+            else -> {
+                t -= 2.625 / 2.75
+                easeDiff * (7.5625 * t * t + 0.984375)
+            }
+        }
+    }
+
+    private fun easeShake(progress: Double): Double {
+        val scaled = progress * progress * 8.0
+        val pulse = scaled.toInt()
+        val fraction = scaled - pulse.toDouble()
+        return if ((pulse and 1) != 0) 1.0 - fraction else fraction
+    }
+
     private fun readTimePart(index: Int): Int {
         val now = Calendar.getInstance()
         return when (index) {
@@ -1858,6 +2060,7 @@ class Hsp3VirtualMachine(
     private fun valueOf(index: Int): Hsp3RuntimeValue {
         val dimensions = arrayDimensions[index]
         if (dimensions != null) {
+            if (dimensions.any { it <= 0 }) return defaultArrayValue(index)
             val firstElement = List(dimensions.size) { 0 }
             return arrayValues[index to firstElement] ?: defaultArrayValue(index)
         }
@@ -1865,7 +2068,7 @@ class Hsp3VirtualMachine(
     }
 
     private fun defaultArrayValue(index: Int): Hsp3RuntimeValue =
-        if (stringArrayBufferSizes.containsKey(index)) {
+        arrayDefaultValues[index] ?: if (stringArrayBufferSizes.containsKey(index)) {
             Hsp3RuntimeValue.StringValue("")
         } else {
             Hsp3RuntimeValue.IntegerValue(0)
@@ -1875,31 +2078,97 @@ class Hsp3VirtualMachine(
         readVariable(index, indices)
 
     private fun readVariable(index: Int, indices: List<Int>): Hsp3RuntimeValue {
-        val dimensions = arrayDimensions[index]
-        if (dimensions == null) {
-            if (indices.isNotEmpty()) {
-                throw IOException("HSP variable $index has not been dimensioned as an array.")
-            }
-            return valueOf(index)
-        }
-        // OpenHSP resets an unindexed PVal to APTR 0. Therefore a bare array
-        // reference denotes the first element rather than a separate scalar.
-        val resolvedIndices = if (indices.isEmpty()) List(dimensions.size) { 0 } else indices
-        if (resolvedIndices.size != dimensions.size ||
-            resolvedIndices.indices.any { resolvedIndices[it] !in 0 until dimensions[it] }
+        if (indices.isEmpty()) return valueOf(index)
+        val resolvedIndices = resolveArrayIndices(index, indices)
+        return arrayValues[index to resolvedIndices] ?: defaultArrayValue(index)
+    }
+
+    /**
+     * Mirrors OpenHSP's HSPVAR_SUPPORT_FLEXARRAY expansion in code_arrayint2:
+     * un-dimensioned scalar values can become arrays on indexed access, while
+     * only the final allocated axis may grow. Reallocation retains old elements.
+     */
+    private fun resolveArrayIndices(index: Int, requestedIndices: List<Int>): List<Int> {
+        if (requestedIndices.size > 5 ||
+            requestedIndices.any { it !in 0 until MAX_ARRAY_DIMENSION }
         ) {
-            throw IOException("HSP array index is outside the declared dimensions.")
+            throw IOException("HSP array index exceeds the supported PVal dimensions.")
         }
-        return arrayValues[index to resolvedIndices]
-            ?: defaultArrayValue(index)
+
+        var indices = requestedIndices
+        val existingDimensions = arrayDimensions[index]
+        if (existingDimensions == null) {
+            if (indices.isEmpty()) return emptyList()
+            val initialValue = variables[index] ?: Hsp3RuntimeValue.IntegerValue(0)
+            if (initialValue is Hsp3RuntimeValue.ModuleValue ||
+                initialValue is Hsp3RuntimeValue.LabelValue
+            ) {
+                throw IOException("HSP variable $index does not support FLEXARRAY indexing.")
+            }
+        } else {
+            if (indices.isEmpty()) indices = List(existingDimensions.size) { 0 }
+            if (indices.size < existingDimensions.size) {
+                throw IOException("HSP array index count does not match its declared dimensions.")
+            }
+        }
+
+        val dimensions = existingDimensions?.toMutableList()
+            ?: MutableList(indices.size) { 0 }
+        if (indices.size > dimensions.size) {
+            dimensions.addAll(List(indices.size - dimensions.size) { 0 })
+        }
+
+        for (dimensionIndex in indices.indices) {
+            val requestedIndex = indices[dimensionIndex]
+            val lastAllocatedDimension = dimensions.indexOfLast { it > 0 }
+            if (requestedIndex >= dimensions[dimensionIndex]) {
+                // OpenHSP code_arrayint2 may extend this axis only if it is
+                // the last allocated axis or all following axes are unallocated.
+                if (dimensionIndex < lastAllocatedDimension) {
+                    throw IOException("HSP array index is outside the declared dimensions.")
+                }
+                dimensions[dimensionIndex] = requestedIndex + 1
+                var elementCount = 1L
+                for (dimension in dimensions) {
+                    if (dimension > 0) {
+                        if (elementCount > MAX_ARRAY_ELEMENTS / dimension.toLong()) {
+                            throw IOException("HSP array dimensions exceed the configured bounds.")
+                        }
+                        elementCount *= dimension.toLong()
+                    }
+                }
+            }
+        }
+
+        if (existingDimensions == null) {
+            val initialValue = variables[index] ?: Hsp3RuntimeValue.IntegerValue(0)
+            arrayDefaultValues[index] = zeroValueLike(initialValue)
+            val firstElement = List(indices.size) { 0 }
+            val scalarBuffer = stringBuffers.remove(index)
+            if (scalarBuffer != null) {
+                stringArrayBufferSizes[index] = scalarBuffer.size
+                stringArrayBuffers[index to firstElement] = scalarBuffer
+                arrayValues[index to firstElement] =
+                    Hsp3RuntimeValue.StringValue(decodeStringBuffer(scalarBuffer))
+            } else {
+                arrayValues[index to firstElement] = initialValue
+            }
+            variables.remove(index)
+        }
+        arrayDimensions[index] = dimensions
+        return indices.toList()
+    }
+
+    private fun zeroValueLike(value: Hsp3RuntimeValue): Hsp3RuntimeValue = when (value) {
+        is Hsp3RuntimeValue.StringValue -> Hsp3RuntimeValue.StringValue("")
+        is Hsp3RuntimeValue.DoubleValue -> Hsp3RuntimeValue.DoubleValue(0.0)
+        is Hsp3RuntimeValue.ModuleValue, is Hsp3RuntimeValue.LabelValue ->
+            Hsp3RuntimeValue.IntegerValue(0)
+        is Hsp3RuntimeValue.IntegerValue -> Hsp3RuntimeValue.IntegerValue(0)
     }
 
     private fun writeVariable(index: Int, indices: List<Int>, value: Hsp3RuntimeValue) {
-        val dimensions = arrayDimensions[index]
-        if (dimensions == null) {
-            if (indices.isNotEmpty()) {
-                throw IOException("HSP variable $index has not been dimensioned as an array.")
-            }
+        if (indices.isEmpty() && arrayDimensions[index] == null) {
             val scalarStringBuffer = stringBuffers[index]
             variables[index] = if (scalarStringBuffer != null) {
                 writeStringBufferValue(index, emptyList(), value, scalarStringBuffer.size)
@@ -1908,12 +2177,7 @@ class Hsp3VirtualMachine(
             }
             return
         }
-        val resolvedIndices = if (indices.isEmpty()) List(dimensions.size) { 0 } else indices
-        if (resolvedIndices.size != dimensions.size ||
-            resolvedIndices.indices.any { resolvedIndices[it] !in 0 until dimensions[it] }
-        ) {
-            throw IOException("HSP array index is outside the declared dimensions.")
-        }
+        val resolvedIndices = resolveArrayIndices(index, indices)
         val storedValue = stringArrayBufferSizes[index]?.let { initialCapacity ->
             writeStringBufferValue(index, resolvedIndices, value, initialCapacity)
         } ?: value
@@ -2057,6 +2321,7 @@ class Hsp3VirtualMachine(
     }
 
     companion object {
+        private const val EASE_LOOP = 4096
         private const val DEFAULT_MAX_CALL_DEPTH = 4096
         private const val DEFAULT_MAX_LOOP_DEPTH = 4096
         private const val DEFAULT_INSTRUCTION_BUDGET = 10_000

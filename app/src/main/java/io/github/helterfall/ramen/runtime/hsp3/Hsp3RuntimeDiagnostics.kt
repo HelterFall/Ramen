@@ -30,6 +30,7 @@ internal class Hsp3DiagnosticGraphics(
     private data class CellGrid(val width: Int, val height: Int, val baseX: Int, val baseY: Int)
 
     private val surfaces = linkedMapOf<Int, Surface>()
+    private val placeholderSurfaces = linkedMapOf<Int, Surface>()
     private val cellGrids = linkedMapOf<Int, CellGrid>()
     private var activeId = 0
     private var cursorX = 0
@@ -48,8 +49,11 @@ internal class Hsp3DiagnosticGraphics(
         val axisValid = width in 1..MAX_SURFACE_DIMENSION && height in 1..MAX_SURFACE_DIMENSION
         val pixels = width.toLong() * height.toLong()
         if (!axisValid || pixels !in 1L..MAX_SURFACE_PIXELS) {
-            // Placeholder avoids cascaded "unknown window" errors after one bad declaration.
-            surfaces[id] = Surface(Hsp3CanvasRenderer.DEFAULT_WIDTH, Hsp3CanvasRenderer.DEFAULT_HEIGHT)
+            // Keep a fallback for downstream diagnostics, but not in the valid-surface map.
+            surfaces.remove(id)
+            cellGrids.remove(id)
+            placeholderSurfaces[id] =
+                Surface(Hsp3CanvasRenderer.DEFAULT_WIDTH, Hsp3CanvasRenderer.DEFAULT_HEIGHT)
             activeId = id
             throw IllegalArgumentException(
                 "HSP $kind($id) requested " + width + "x" + height +
@@ -57,6 +61,7 @@ internal class Hsp3DiagnosticGraphics(
                     " per axis and " + MAX_SURFACE_PIXELS + " pixels total."
             )
         }
+        placeholderSurfaces.remove(id)
         surfaces[id] = Surface(width, height)
         cellGrids.remove(id)
         activeId = id
@@ -64,7 +69,9 @@ internal class Hsp3DiagnosticGraphics(
 
     override fun gsel(id: Int) {
         checkOpen()
-        if (!surfaces.containsKey(id)) throw IOException("HSP gsel selected window $id before it was created.")
+        if (!surfaces.containsKey(id) && !placeholderSurfaces.containsKey(id)) {
+            throw IOException("HSP gsel selected window $id before it was created.")
+        }
         activeId = id
     }
 
@@ -76,7 +83,9 @@ internal class Hsp3DiagnosticGraphics(
     override fun celload(name: String, id: Int, mode: Int): Int {
         checkOpen()
         val dimensions = readImageDimensions(name, "celload")
-        val target = if (id >= 0) id else generateSequence(1) { it + 1 }.first { !surfaces.containsKey(it) }
+        val target = if (id >= 0) id else generateSequence(1) { it + 1 }
+            .first { !surfaces.containsKey(it) && !placeholderSurfaces.containsKey(it) }
+        placeholderSurfaces.remove(target)
         surfaces[target] = Surface(dimensions.first, dimensions.second)
         cellGrids.remove(target)
         return target
@@ -226,11 +235,13 @@ internal class Hsp3DiagnosticGraphics(
 
     override fun currentPosition(): Pair<Int, Int> = cursorX to cursorY
     override fun currentSurfaceSize(): Pair<Int, Int> {
-        val surface = surfaces[activeId] ?: return Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT
+        val surface = placeholderSurfaces[activeId] ?: surfaces[activeId]
+            ?: return Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT
         return surface.width to surface.height
     }
     override fun surfaceSize(id: Int): Pair<Int, Int> {
-        val surface = surfaces[id] ?: return Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT
+        val surface = placeholderSurfaces[id] ?: surfaces[id]
+            ?: return Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT
         return surface.width to surface.height
     }
     override fun copySize(): Pair<Int, Int> = copyWidth to copyHeight
@@ -249,7 +260,8 @@ internal class Hsp3DiagnosticGraphics(
     }
 
     private fun activeSurface(): Surface =
-        surfaces[activeId] ?: throw IOException("HSP operation used window $activeId before screen/buffer created it.")
+        placeholderSurfaces[activeId] ?: surfaces[activeId]
+        ?: throw IOException("HSP operation used window $activeId before screen/buffer created it.")
 
     private fun checkOpen() {
         check(!closed) { "HSP diagnostic graphics validator is closed." }
@@ -258,6 +270,7 @@ internal class Hsp3DiagnosticGraphics(
     override fun close() {
         closed = true
         surfaces.clear()
+        placeholderSurfaces.clear()
         cellGrids.clear()
     }
 

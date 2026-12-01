@@ -1059,6 +1059,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         const val INTCMD_NOTEGET = 0x29
         const val INTCMD_GETKEY = 0x23
         const val INTCMD_RANDOMIZE = 0x27
+        const val INTCMD_SETEASE = 0x02C
         const val CMP_CMD_IF = 0
         const val CMP_CMD_ELSE = 1
         const val PROGCMD_GOTO = 0x00
@@ -1091,7 +1092,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             INTCMD_BLOAD, INTCMD_BSAVE, INTCMD_MEMCPY, INTCMD_MEMSET,
             INTCMD_NOTESEL, INTCMD_NOTEADD, INTCMD_NOTEDEL, INTCMD_NOTELOAD,
             INTCMD_NOTESAVE, INTCMD_NOTEUNSEL, INTCMD_NOTEGET,
-            INTCMD_RANDOMIZE
+            INTCMD_RANDOMIZE, INTCMD_SETEASE
         )
         private val SUPPORTED_EXT_COMMANDS = setOf(
             0x03, // dialog
@@ -1228,10 +1229,11 @@ class Hsp3Expression internal constructor(
         moduleField: (Int) -> Hsp3RuntimeValue = {
             throw IOException("HSP module field $it was evaluated without an active module frame.")
         },
-        moduleFunction: ((Int, Int, List<Hsp3RuntimeValue?>, Int) -> Hsp3RuntimeValue)? = null
+        moduleFunction: ((Int, Int, List<Hsp3RuntimeValue?>, Int) -> Hsp3RuntimeValue)? = null,
+        functionReference: ((Int, List<Hsp3VariableReference?>, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue)? = null
     ): Hsp3RuntimeValue = evaluateNode(
         root, variable, systemVariable, function, arrayVariable, externalSystemVariable,
-        externalFunction, moduleField, moduleFunction
+        externalFunction, moduleField, moduleFunction, functionReference
     )
 
     fun singleVariableReference(): Int? =
@@ -1257,7 +1259,8 @@ class Hsp3Expression internal constructor(
         externalSystemVariable: (Int) -> Hsp3RuntimeValue,
         externalFunction: (Int, Int, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue,
         moduleField: (Int) -> Hsp3RuntimeValue,
-        moduleFunction: ((Int, Int, List<Hsp3RuntimeValue?>, Int) -> Hsp3RuntimeValue)?
+        moduleFunction: ((Int, Int, List<Hsp3RuntimeValue?>, Int) -> Hsp3RuntimeValue)?,
+        functionReference: ((Int, List<Hsp3VariableReference?>, List<Hsp3RuntimeValue?>) -> Hsp3RuntimeValue)?
     ): Hsp3RuntimeValue = when (node) {
         is Hsp3ExpressionNode.Literal -> node.value
         is Hsp3ExpressionNode.Variable -> {
@@ -1268,7 +1271,9 @@ class Hsp3Expression internal constructor(
                     node.index,
                     node.indices.map { indexExpression ->
                         indexExpression.evaluate(
-                            variable, systemVariable, function, arrayVariable, externalSystemVariable, externalFunction, moduleField, moduleFunction
+                            variable, systemVariable, function, arrayVariable, externalSystemVariable,
+                            externalFunction, moduleField, moduleFunction,
+                            functionReference = functionReference
                         ).asInt()
                     }
                 )
@@ -1279,20 +1284,26 @@ class Hsp3Expression internal constructor(
         } else systemVariable(node.index)
         is Hsp3ExpressionNode.Opaque -> Hsp3RuntimeValue.IntegerValue(0)
         is Hsp3ExpressionNode.ModuleField -> moduleField(node.parameterIndex)
-        is Hsp3ExpressionNode.Function -> function(
-            node.id,
-            node.arguments.map { argument ->
+        is Hsp3ExpressionNode.Function -> {
+            val evaluatedArguments = node.arguments.map { argument ->
                 argument?.evaluate(
                     variable, systemVariable, function, arrayVariable, externalSystemVariable,
-                    externalFunction, moduleField, moduleFunction
+                    externalFunction, moduleField, moduleFunction,
+                    functionReference = functionReference
                 )
             }
-        )
+            functionReference?.invoke(
+                node.id,
+                node.arguments.map { argument -> argument?.variableReferenceOrNull() },
+                evaluatedArguments
+            ) ?: function(node.id, evaluatedArguments)
+        }
         is Hsp3ExpressionNode.ExternalFunction -> {
             val evaluatedArguments = node.arguments.map { argument ->
                 argument?.evaluate(
                     variable, systemVariable, function, arrayVariable, externalSystemVariable,
-                    externalFunction, moduleField, moduleFunction
+                    externalFunction, moduleField, moduleFunction,
+                    functionReference = functionReference
                 )
             }
             if (node.commandType == Hsp3BytecodeDecoder.TYPE_MODCMD &&
@@ -1309,11 +1320,13 @@ class Hsp3Expression internal constructor(
             node.operator,
             evaluateNode(
                 node.left, variable, systemVariable, function, arrayVariable,
-                externalSystemVariable, externalFunction, moduleField, moduleFunction
+                externalSystemVariable, externalFunction, moduleField, moduleFunction,
+                functionReference
             ),
             evaluateNode(
                 node.right, variable, systemVariable, function, arrayVariable,
-                externalSystemVariable, externalFunction, moduleField, moduleFunction
+                externalSystemVariable, externalFunction, moduleField, moduleFunction,
+                functionReference
             )
         )
     }
