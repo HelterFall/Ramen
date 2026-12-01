@@ -1105,7 +1105,7 @@ class NscripterVirtualMachineTest {
         assertTrue(vm.acceptTap())
         val next = vm.resume()
         assertTrue(next is NscripterVmYield.Dialogue)
-        assertEquals("after-text", (next as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Hello\nafter-text", (next as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
     @Test
@@ -1261,7 +1261,8 @@ class NscripterVirtualMachineTest {
             end
             *text_callback
             textclear
-            text-routine@
+            text-routine/
+            texec
             return
             *right_click_callback
             textclear
@@ -1289,7 +1290,7 @@ class NscripterVirtualMachineTest {
         assertTrue(vm.acceptTap()) // the original caller wait is restored
         val afterRightClick = vm.resume()
         assertTrue(afterRightClick is NscripterVmYield.Dialogue)
-        assertEquals("after-callback", (afterRightClick as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("text-routine\nafter-callback", (afterRightClick as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
     @Test

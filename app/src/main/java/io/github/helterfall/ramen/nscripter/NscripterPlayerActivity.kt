@@ -66,12 +66,13 @@ class NscripterPlayerActivity : ComponentActivity() {
                     onMenu = { action ->
                         val handled = vm?.performMenuAction(action) == true
                         if (action.equals("rmenu", ignoreCase = true) && handled) {
-                            // ONScripter's rmenu system call re-enters the menu.
                             menuVisible = true
-                        } else {
+                        } else if (handled) {
                             menuVisible = false
                             advance()
                         }
+                        // Keep an unavailable action's menu open so another
+                        // item can be selected instead of falling through.
                     },
                     menuVisible = menuVisible,
                     onToggleMenu = { menuVisible = !menuVisible },
@@ -236,23 +237,29 @@ class NscripterPlayerActivity : ComponentActivity() {
             return
         }
         val engine = vm ?: return
-        if (fromRightClick && engine.acceptRightClickButtonInput()) {
+        // Android BACK is mapped to NScripter's right-click input. During a
+        // button wait ONScripter reports -1, regardless of rmode/roff.
+        if (engine.acceptRightClickButtonInput()) {
             timedWait = null
             timedWaitToken++
             advance()
             return
         }
-        // ONScripter accepts right-click during btnwait even when rmode is off.
-        // During text click-waits, roff/rmode disable the context-menu gesture.
+        // Mouse/right-click and two-finger gestures obey rmode/roff. Android
+        // BACK remains an explicit navigation gesture and is never delegated
+        // to the platform's default Japanese system menu.
         if (fromRightClick && !engine.isRightClickEnabled()) return
+
         when {
-            scene.menu.isNotEmpty() -> menuVisible = true
+            // rgosub is the script's explicit right-click handler and takes
+            // precedence over the native rmenu list.
             engine.invokeRightClickGosub() -> continueAfterMenuCallback()
-            // A number of game scripts use textgosub as their only custom
-            // pause-menu entry point. Keep it as a compatibility fallback.
+            scene.menu.isNotEmpty() -> menuVisible = true
+            // Some games implement their pause menu in textgosub only.
             engine.invokeTextGosub() -> continueAfterMenuCallback()
             else -> {
-                // ONScripter's fallback when no rmenu exists is window erase.
+                // No default ONScripter menu on Android: erase the text window
+                // as the native engine does when no custom menu is available.
                 engine.performMenuAction("windowerase")
                 continueAfterMenuCallback()
             }

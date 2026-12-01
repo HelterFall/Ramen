@@ -621,7 +621,7 @@ class NscripterVirtualMachine(
                             dialogue = "", textButtons = emptyList(),
                             clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0
                         )
-                        WaitState.TAP -> scene = scene.copy(
+                        WaitState.TAP, WaitState.TAP_CONTINUE -> scene = scene.copy(
                             dialogue = scene.dialogue + "\n",
                             textButtons = emptyList(),
                             clickIndicatorVisible = false, clickIndicatorX = 0, clickIndicatorY = 0
@@ -798,6 +798,25 @@ class NscripterVirtualMachine(
     }
 
     fun acceptTap(): Boolean {
+        // Button waits own the next input even if a stale typing flag remains
+        // set on the displayed scene. A blank tap is button result 0, not a
+        // request to fast-forward and leave textbtnwait permanently active.
+        if (waitState == WaitState.BUTTON || waitState == WaitState.TEXT_BUTTON) {
+            if (pendingTextSteps != null) fastForwardPendingText()
+            if (waitState == WaitState.BUTTON || waitState == WaitState.TEXT_BUTTON) {
+                val wasImageButtonWait = waitState == WaitState.BUTTON
+                buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
+                buttonResultVariable = null
+                waitState = WaitState.NONE
+                deleteButtonsAfterWait = false
+                scene = scene.copy(
+                    buttonWaitActive = false,
+                    textButtonWaitActive = false,
+                    textButtonsEnabled = if (wasImageButtonWait) true else scene.textButtonsEnabled
+                )
+                return true
+            }
+        }
         if (scene.isTyping) {
             if (waitState == WaitState.TYPEWRITER && !currentPrintPauseSkippable) return false
             fastForwardPendingText()
@@ -833,24 +852,6 @@ class NscripterVirtualMachine(
                     true
                 }
             }
-            // ONScripter returns button number 0 when the user taps outside
-            // every registered image/text button. This is especially important
-            // for textbtnwait: an ordinary tap is still a valid input event.
-            WaitState.BUTTON, WaitState.TEXT_BUTTON -> {
-                val wasImageButtonWait = waitState == WaitState.BUTTON
-                buttonResultVariable?.let { setInteger(normalizeVariable(it), 0) }
-                buttonResultVariable = null
-                waitState = WaitState.NONE
-                deleteButtonsAfterWait = false
-                // A miss (0) keeps image-button definitions so the script can
-                // loop back into btnwait without rebuilding its hit targets.
-                scene = scene.copy(
-                    buttonWaitActive = false,
-                    textButtonWaitActive = false,
-                    textButtonsEnabled = if (wasImageButtonWait) true else scene.textButtonsEnabled
-                )
-                true
-            }
             WaitState.TIMER -> {
                 autoMode = false
                 waitState = WaitState.NONE
@@ -859,7 +860,6 @@ class NscripterVirtualMachine(
             else -> false
         }
     }
-
     fun completeTimedWait() {
         if (waitState == WaitState.TIMER || waitState == WaitState.TYPEWRITER) {
             waitState = WaitState.NONE
@@ -970,10 +970,12 @@ class NscripterVirtualMachine(
             "save" -> {
                 if (!saveEnabled) return false
                 saveStore.save(safeSlot, createSave())
+                return true // keep the caller's click/button wait active
             }
             "load" -> {
                 val saved = saveStore.load(safeSlot) ?: return false
                 restoreSave(saved)
+                return true
             }
             "lookback" -> return true
             "auto", "automode" -> {

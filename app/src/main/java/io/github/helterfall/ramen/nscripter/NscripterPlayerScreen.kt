@@ -1,6 +1,7 @@
 package io.github.helterfall.ramen.nscripter
 
 import android.graphics.Bitmap
+import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.snap
@@ -112,7 +113,13 @@ fun NscripterPlayerScreen(
                     }
                 }
                 .pointerInteropFilter { event ->
-                    if (scene.useWheel && event.action == MotionEvent.ACTION_SCROLL) {
+                    val isMouse = (event.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                    val isStylus = (event.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+                    if (!isMouse && !isStylus) {
+                        // Do not route touchscreen ACTION_DOWN/UP through the
+                        // Android View bridge; Compose clickable must own taps.
+                        false
+                    } else if (scene.useWheel && event.action == MotionEvent.ACTION_SCROLL) {
                         val wheel = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                         if (wheel != 0f) {
                             onWheel(if (wheel > 0f) -2 else -3)
@@ -136,8 +143,11 @@ fun NscripterPlayerScreen(
                     indication = null,
                     // Button definitions are not active hit targets until btnwait.
                     // Do not let a predeclared btn list disable ordinary text taps.
+                    // Text remains a valid tap target during typewriter and
+                    // timed waits; the VM decides whether the tap fast-forwards,
+                    // advances, cancels auto mode, or is ignored by !w.
                     enabled = (scene.buttonWaitActive || scene.textButtonWaitActive ||
-                        (scene.choices.isEmpty() && (scene.isTyping || timedWaitMillis == null))) && !isEnded,
+                        scene.choices.isEmpty()) && !isEnded,
                     onClick = onTap
                 )
         ) {
