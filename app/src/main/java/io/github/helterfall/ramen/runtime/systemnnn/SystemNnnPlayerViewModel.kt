@@ -13,7 +13,9 @@ import io.github.helterfall.ramen.parser.SystemNnnCommandStreamReader
 import io.github.helterfall.ramen.parser.SystemNnnSceneRoute
 import java.io.Closeable
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import org.json.JSONArray
 import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -526,6 +528,8 @@ class SystemNnnPlayerViewModel : ViewModel() {
     private val retainedLayerBufferStore = SystemNnnRetainedLayerBufferStore()
     private var suspendedPendingSceneVisuals: SystemNnnSuspendedPendingSceneVisuals? = null
     private var diagnosticLog: SystemNnnDiagnosticLog? = null
+    private var persistentSystemFlagsFile: File? = null
+    private var persistedCgFlags: Set<Pair<Int, Int>> = emptySet()
 
     private data class ModuleCallFrame(
         val moduleName: String,
@@ -586,6 +590,61 @@ class SystemNnnPlayerViewModel : ViewModel() {
     fun setDiagnosticLog(log: SystemNnnDiagnosticLog) {
         diagnosticLog = log
         diagnosticLog?.record("player", "diagnostic recorder attached")
+    }
+
+    /** Configure the per-game shared flag file before the native script starts. */
+    fun setPersistentSystemFlagsFile(file: File) {
+        persistentSystemFlagsFile = file
+        persistedCgFlags = runCatching {
+            if (!file.isFile) {
+                emptySet()
+            } else {
+                val array = JSONArray(file.readText(Charsets.UTF_8))
+                buildSet {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONArray(index) ?: continue
+                        val player = item.optInt(0, -1)
+                        val cgNumber = item.optInt(1, -1)
+                        if (player >= 0 && cgNumber >= 0) add(player to cgNumber)
+                    }
+                }
+            }
+        }.onFailure { failure ->
+            diagnosticLog?.recordException("persistent_system_flags_read_failure", failure)
+        }.getOrDefault(emptySet())
+        nativeRuntimeState = nativeRuntimeState.copy(cgFlags = persistedCgFlags)
+        uiState = uiState.copy(nativeRuntime = nativeRuntimeState)
+    }
+
+    private fun persistSystemFlags(flags: Set<Pair<Int, Int>>) {
+        val destination = persistentSystemFlagsFile ?: return
+        runCatching {
+            val parent = destination.parentFile
+                ?: throw IOException("System flag file has no parent directory.")
+            if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                throw IOException("Could not create the shared game-data folder.")
+            }
+            val array = JSONArray().apply {
+                flags.sortedWith(compareBy<Pair<Int, Int>> { it.first }.thenBy { it.second })
+                    .forEach { (player, cgNumber) ->
+                        put(JSONArray().put(player).put(cgNumber))
+                    }
+            }
+            val temporary = File(parent, destination.name + ".tmp")
+            FileOutputStream(temporary, false).use { output ->
+                output.write(array.toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            if (destination.exists() && !destination.delete()) {
+                throw IOException("Could not replace the persistent system flags.")
+            }
+            if (!temporary.renameTo(destination)) {
+                throw IOException("Could not finalize the persistent system flags.")
+            }
+            persistedCgFlags = flags
+        }.onFailure { failure ->
+            diagnosticLog?.recordException("persistent_system_flags_write_failure", failure)
+        }
     }
 
     private fun traceParameters16(parameters: List<Int>): List<Int?> =
@@ -1027,7 +1086,8 @@ class SystemNnnPlayerViewModel : ViewModel() {
             frameTimeMillis = initialGameConfig.frameTimeMillis,
             maxSkipFrame = initialGameConfig.maxSkipFrame,
             maxSkipFrameBackScript = initialGameConfig.maxSkipFrameBackScript,
-            skipAdjustFrame = initialGameConfig.skipAdjustFrame
+            skipAdjustFrame = initialGameConfig.skipAdjustFrame,
+            cgFlags = persistedCgFlags
         )
         visualLayerConfigurationStore.clear()
         retainedLayerBufferStore.clear()
@@ -1855,6 +1915,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
             else -> return false
         }
 
+        if (nativeRuntimeState.cgFlags != current.cgFlags) {
+            persistSystemFlags(nativeRuntimeState.cgFlags)
+        }
         uiState = uiState.copy(nativeRuntime = nativeRuntimeState)
         return true
     }
