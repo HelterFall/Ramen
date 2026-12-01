@@ -372,6 +372,10 @@ fun RamenApp() {
                 val gameId = action.substringAfter("launch:")
                 games.firstOrNull { it.id == gameId }?.let(::launchLibraryGame)
             }
+            action.startsWith("scan:") -> {
+                val gameId = action.substringAfter("scan:")
+                games.firstOrNull { it.id == gameId }?.let(::startFullGameAudit)
+            }
         }
     }
 
@@ -590,6 +594,10 @@ fun RamenApp() {
         }
         if (game.engineId != "system-nnn-spt") {
             statusMessage = "Полный SCAN доступен только для игр System-NNN."
+            return
+        }
+        if (!GameStorage.hasExternalStorageAccess(context)) {
+            requestExternalStorageAccess("scan:${game.id}")
             return
         }
         try {
@@ -841,6 +849,82 @@ fun RamenApp() {
                 }
                 item { ComingNextSection() }
                 item { BuildFooter() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExternalGamesCard(
+    hasAccess: Boolean,
+    isBusy: Boolean,
+    onGrantAccess: () -> Unit,
+    onDiscover: () -> Unit,
+    onPickFolder: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = RamenSurfaceRaised,
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "ОБЩАЯ ПАПКА С ИГРАМИ",
+                color = RamenAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "/storage/emulated/0/RamenGames/",
+                color = RamenText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = if (hasAccess) {
+                    "Игры подключаются напрямую. Исходные папки остаются только для чтения; данные Ramen хранятся в Documents/RamenData."
+                } else {
+                    "Для прямого подключения Android запросит доступ ко всем файлам. ZIP и резервный импорт папки ниже работают отдельно."
+                },
+                color = RamenMuted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+            if (!hasAccess) {
+                Button(
+                    onClick = onGrantAccess,
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Разрешить доступ к общей памяти")
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDiscover,
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Найти игры")
+                    }
+                    Button(
+                        onClick = onPickFolder,
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Выбрать папку")
+                    }
+                }
             }
         }
     }
@@ -1145,7 +1229,8 @@ private fun GameCard(
     onExportStructure: () -> Unit,
     onFullGameAudit: () -> Unit,
     onInspectResources: () -> Unit,
-    onLaunch: () -> Unit
+    onLaunch: () -> Unit,
+    onRemoveFromLibrary: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1162,6 +1247,17 @@ private fun GameCard(
                 color = RamenText,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = if (game.externalDirectory != null) {
+                    "ОБЩАЯ ПАМЯТЬ · ПРЯМОЕ ПОДКЛЮЧЕНИЕ · ТОЛЬКО ЧТЕНИЕ"
+                } else {
+                    "КОПИЯ В ПАМЯТИ ПРИЛОЖЕНИЯ"
+                },
+                color = RamenMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp
             )
             Text(
                 text = game.engineLabel,
@@ -1238,6 +1334,14 @@ private fun GameCard(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+            OutlinedButton(
+                onClick = onRemoveFromLibrary,
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(13.dp)
+            ) {
+                Text("Убрать карточку из библиотеки")
             }
         }
     }
