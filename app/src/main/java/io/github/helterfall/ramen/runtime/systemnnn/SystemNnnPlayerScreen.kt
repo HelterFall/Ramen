@@ -700,7 +700,7 @@ fun SystemNnnPlayerScreen(
     LaunchedEffect(
         state.drawEventId,
         state.pendingDrawFrameCount,
-        playbackFrameTimeMillis,
+        state.nativeRuntime.frameTimeMillis,
         state.screenEffectId,
         state.screenEffectParameters,
         inlineHaikeiYureLayerEffect?.layerIndex,
