@@ -1620,15 +1620,6 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                 drawDrivenEffectFrame = drawDrivenEffectFrame
             )
         }
-        fadeOverlays.forEach { effect ->
-            key("top-fade-" + effect.layerIndex + "-" + effect.effectId + "-" + (effect.commandOffset ?: 0L)) {
-                SystemNnnStandaloneLayerFade(
-                    effect = effect,
-                    frameTimeMillis = frameTimeMillis,
-                    drawDrivenFrame = drawDrivenEffectFrame
-                )
-            }
-        }
     }
 }
 
