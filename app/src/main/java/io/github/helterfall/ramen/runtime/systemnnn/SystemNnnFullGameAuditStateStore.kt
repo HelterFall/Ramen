@@ -1,10 +1,11 @@
 package io.github.helterfall.ramen.runtime.systemnnn
 
 import android.content.Context
+import io.github.helterfall.ramen.library.GameStorage
 
 /**
  * Small process-independent snapshot shared by the library screen and the
- * foreground SCAN service. The actual report remains in private app storage.
+ * foreground SCAN service. The actual report remains in shared per-game storage.
  */
 internal object SystemNnnFullGameAuditStateStore {
     const val STATUS_IDLE = "idle"
