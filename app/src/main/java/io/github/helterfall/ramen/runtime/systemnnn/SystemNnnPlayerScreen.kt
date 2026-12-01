@@ -33,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import android.graphics.Bitmap
-import android.graphics.Paint as AndroidPaint
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
@@ -63,7 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
@@ -241,16 +240,10 @@ fun SystemNnnPlayerScreen(
             runCatching { AndroidRenderEffect.createRuntimeShaderEffect(it, "content") }.getOrNull()
         }
     }
-    val gradationRenderPaint = remember(gradationRenderEffect) {
-        gradationRenderEffect?.let { effect ->
-            AndroidPaint().apply {
-                isAntiAlias = false
-                isFilterBitmap = false
-                setRenderEffect(effect)
-            }
-        }
+    val gradationComposeRenderEffect = remember(gradationRenderEffect) {
+        gradationRenderEffect?.asComposeRenderEffect()
     }
-    val gradationGpuActive = gradationRenderPaint != null
+    val gradationGpuActive = gradationComposeRenderEffect != null
 
     // GRADATION keeps applying its terminal frame to the current framebuffer.
     // Its color clock stops at CountMax, but lower layers (notably CLOUD) keep
@@ -970,18 +963,11 @@ fun SystemNnnPlayerScreen(
                             screenEffectLayerIndex
                         )
                         val screenEffectPrefixModifier = if (
-                            gradationGpuActive && gradationRenderPaint != null
+                            gradationGpuActive && gradationComposeRenderEffect != null
                         ) {
-                            Modifier.fillMaxSize().drawWithContent {
-                                val nativeCanvas = drawContext.canvas.nativeCanvas
-                                val saveCount = nativeCanvas.saveLayer(
-                                    0f, 0f, size.width, size.height, gradationRenderPaint
-                                )
-                                try {
-                                    drawContent()
-                                } finally {
-                                    nativeCanvas.restoreToCount(saveCount)
-                                }
+                            Modifier.fillMaxSize().graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                renderEffect = gradationComposeRenderEffect
                             }
                         } else {
                             Modifier.fillMaxSize().drawWithContent {
