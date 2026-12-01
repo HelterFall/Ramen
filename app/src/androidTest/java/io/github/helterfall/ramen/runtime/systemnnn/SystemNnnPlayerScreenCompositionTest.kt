@@ -301,8 +301,8 @@ class SystemNnnPlayerScreenCompositionTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue(
-            "FLASH must stop pulsing after CountMax; it must not leave a terminal black fill",
-            centerPixelRed() > 0.95f
+            "Native FLASH CountMax changes the effect to a persistent black FILL",
+            centerPixelRed() < 0.05f
         )
     }
 
