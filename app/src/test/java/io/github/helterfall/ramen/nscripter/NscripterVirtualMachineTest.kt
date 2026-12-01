@@ -903,57 +903,61 @@ class NscripterVirtualMachineTest {
         assertEquals(listOf(50, -1, 0), volumeActions.map { it.channel })
     }
 
+    private fun runTextButtonMenuSelection(selection: Int): NscripterVmYield {
+        val program = NscripterScriptProgram.parse(
+            """
+            *define
+            textgosub *native_menu
+            game
+            *start
+            Open menu@
+            textclear
+            if %menu_result == 2 goto *selected
+            if %menu_result == 0 goto *blank
+            wrongResult
+            end
+            *selected
+            selectedSecondItem@
+            end
+            *blank
+            blankTap@
+            end
+            *native_menu
+            textclear
+            <1Save> <2Load>
+            textbtnwait %menu_result
+            texec
+            return
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+        assertTrue(vm.acceptTap())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        assertTrue((wait as NscripterVmYield.ButtonWait).textButton)
+        assertTrue(wait.scene.textButtonWaitActive)
+        assertEquals("Save Load", wait.scene.dialogue)
+        assertEquals(listOf(1, 2), wait.scene.textButtons.map { it.number })
+        assertEquals(listOf("Save", "Load"), wait.scene.textButtons.map {
+            wait.scene.dialogue.substring(it.start, it.end)
+        })
+        if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
+        return vm.resume()
+    }
+
     @Test
-    fun textButtonWaitAcceptsLinkedTextAndBlankTapAsZero() {
-        fun runWithSelection(selection: Int): String {
-            val program = NscripterScriptProgram.parse(
-                """
-                *define
-                textgosub *native_menu
-                game
-                *start
-                Open menu@
-                textclear
-                if %menu_result == 2 goto *selected
-                if %menu_result == 0 goto *blank
-                wrongResult
-                end
-                *selected
-                selectedSecondItem@
-                end
-                *blank
-                blankTap@
-                end
-                *native_menu
-                textclear
-                <1Save> <2Load>
-                textbtnwait %menu_result
-                texec
-                return
-                """.trimIndent()
-            )
-            val vm = NscripterVirtualMachine(program, MemorySaveStore())
-            assertTrue(vm.resume() is NscripterVmYield.Dialogue)
-            assertTrue(vm.acceptTap())
-            val wait = vm.resume()
-            assertTrue(wait is NscripterVmYield.ButtonWait)
-            assertTrue((wait as NscripterVmYield.ButtonWait).textButton)
-            assertTrue((wait as NscripterVmYield.ButtonWait).scene.textButtonWaitActive)
-            assertEquals("Save Load", (wait as NscripterVmYield.ButtonWait).scene.dialogue)
-            assertEquals(listOf(1, 2), (wait as NscripterVmYield.ButtonWait).scene.textButtons.map { it.number })
-            assertEquals(listOf("Save", "Load"), (wait as NscripterVmYield.ButtonWait).scene.textButtons.map {
-                (wait as NscripterVmYield.ButtonWait).scene.dialogue.substring(it.start, it.end)
-            })
-            if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
-            val result = vm.resume()
-            assertTrue(
-                "selection=$selection yielded $result; scene=${vm.snapshot()}",
-                result is NscripterVmYield.Dialogue
-            )
-            return (result as NscripterVmYield.Dialogue).scene.dialogue
-        }
-        assertEquals("selectedSecondItem\n", runWithSelection(2))
-        assertEquals("blankTap\n", runWithSelection(0))
+    fun textButtonWaitAcceptsLinkedTextSelection() {
+        val result = runTextButtonMenuSelection(2)
+        assertTrue("linked text selection did not resume: $result", result is NscripterVmYield.Dialogue)
+        assertEquals("selectedSecondItem\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun textButtonWaitAcceptsBlankTapAsZero() {
+        val result = runTextButtonMenuSelection(0)
+        assertTrue("blank tap did not resume: $result", result is NscripterVmYield.Dialogue)
+        assertEquals("blankTap\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
     @Test
