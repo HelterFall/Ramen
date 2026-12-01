@@ -171,6 +171,23 @@ class SystemNnnNativeEffectRendererTest {
     }
 
     @Test
+    fun gradationEndpointColorsExposeNativeStartAndEndRgbValues() {
+        val parameters = listOf(10, 100, 50, 20, 200, 150, 100, 0, 0, 0, 0, 0, 10, 20, 30)
+
+        val start = SystemNnnNativeEffectRenderer.gradationEndpointColors(
+            frame = 0, duration = 10, parameters = parameters
+        )
+        val end = SystemNnnNativeEffectRenderer.gradationEndpointColors(
+            frame = 10, duration = 10, parameters = parameters
+        )
+
+        assertEquals(SystemNnnVisualColor(0, 0, 0), start.first)
+        assertEquals(SystemNnnVisualColor(10, 20, 30), start.second)
+        assertEquals(SystemNnnVisualColor(100, 50, 20), end.first)
+        assertEquals(SystemNnnVisualColor(200, 150, 100), end.second)
+    }
+
+    @Test
     fun gradationAppliesNativeVerticalAdditiveRgbRampInsideP15P16Region() {
         val source = IntArray(8) { 0xFF000000.toInt() }
         val parameters = listOf(10, 100, 50, 20, 200, 150, 100, 0, 0, 0, 0, 0, 10, 20, 30)
