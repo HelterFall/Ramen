@@ -908,9 +908,7 @@ class Hsp3VirtualMachine(
             } else {
                 "CS+unknown"
             }
-            val runtimeFrame = error.stackTrace.firstOrNull {
-                it.className.startsWith("io.github.helterfall.ramen.")
-            }
+            val runtimeFrame = runtimeHostFrame(error)
             val hostLocation = runtimeFrame?.let {
                 it.className.substringAfterLast('.') + "." + it.methodName +
                     "(" + it.fileName + ":" + it.lineNumber + ")"
@@ -926,6 +924,18 @@ class Hsp3VirtualMachine(
             if (inheritedBudget == null) activeInstructionBudget = null
         }
     }
+
+    /**
+     * Prefer the originating application frame over a VM wrapper frame. Some
+     * diagnostics enrich/rethrow host exceptions to add decoded operand context.
+     */
+    private fun runtimeHostFrame(error: Throwable): StackTraceElement? =
+        generateSequence(error) { it.cause }
+            .toList()
+            .asReversed()
+            .asSequence()
+            .flatMap { it.stackTrace.asSequence() }
+            .firstOrNull { it.className.startsWith("io.github.helterfall.ramen.") }
 
     private fun recordRuntimeDiagnostic(
         programCounter: Int,
@@ -948,9 +958,7 @@ class Hsp3VirtualMachine(
             is Hsp3Instruction.Unsupported -> "unsupported"
             else -> instruction.javaClass.simpleName
         }
-        val runtimeFrame = error.stackTrace.firstOrNull {
-            it.className.startsWith("io.github.helterfall.ramen.")
-        }
+        val runtimeFrame = runtimeHostFrame(error)
         val hostLocation = runtimeFrame?.let {
             it.className.substringAfterLast('.') + "." + it.methodName +
                 "(" + it.fileName + ":" + it.lineNumber + ")"
