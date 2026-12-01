@@ -153,6 +153,9 @@ class SystemNnnPlayerActivity : ComponentActivity() {
 
         playerViewModel = ViewModelProvider(this)[SystemNnnPlayerViewModel::class.java]
         playerViewModel.setDiagnosticLog(diagnosticLog)
+        playerViewModel.setPersistentSystemFlagsFile(
+            File(gameDataDirectory, "system-flags.json")
+        )
         playerViewModel.showStartupLoading()
 
         setContent {
