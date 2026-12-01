@@ -1260,7 +1260,6 @@ class SystemNnnVisualEffectMathTest {
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
     }
-
     @Test
     fun softwareCloudWithZeroCountMaxKeepsAnIndependentAnimationClock() {
         assertTrue(SystemNnnVisualEffectMath.cloudShouldAdvance(0))
@@ -1268,6 +1267,16 @@ class SystemNnnVisualEffectMathTest {
         assertFalse(SystemNnnVisualEffectMath.cloudShouldAdvance(9_999))
     }
 
+
+    @Test
+    fun cloudFrameUsesElapsedTimeAndCatchesUpAfterDelayedWakeups() {
+        assertEquals(0, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(0L, 17))
+        assertEquals(1, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(17_000_000L, 17))
+        assertEquals(3, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(60_000_000L, 17))
+        assertEquals(60, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(1_020_000_000L, 17))
+        assertEquals(0, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(-1L, 17))
+        assertEquals(1, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(1L, 0))
+    }
     @Test
     fun cloudWarpPixelsReusesTheProvidedOutputBufferWithoutChangingItsPixelMap() {
         val parameters = listOf(0, 24, 13, 4, 9_999, 200, 1_362, 200, 0, 1, 255, 160, 110, 50)
