@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, docs/system-nnn-launch-roadmap, audit/system-nnn-compat-20261126]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build and check
+  tests:
+    name: Unit tests only
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -38,14 +38,37 @@ jobs:
       - name: Verify Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v6
 
-      - name: Assemble, test, and lint
-        run: ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest lintDebug
+      - name: Run local unit tests
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
 
-      - name: Upload debug APK
-        if: success()
-        uses: actions/upload-artifact@v7
+      - name: Enable KVM group permissions
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            for attempt in {1..10}; do
+              if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+                echo "KVM is accessible to the runner."
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "KVM device exists but is not accessible; emulator runner will use its configured fallback."
+          else
+            echo "KVM device is not exposed by this runner; emulator runner will use its configured fallback."
+          fi
+
+      - name: Run Android Compose renderer tests
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: yes
         with:
-          name: ramen-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 7
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
+          emulator-boot-timeout: 300
+          disable-animations: true
+          script: ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest

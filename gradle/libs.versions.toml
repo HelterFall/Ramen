@@ -22,5 +22,9 @@ androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 androidx-lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycle" }
 junit = { module = "junit:junit", version.ref = "junit" }
+android-test-junit = { module = "androidx.test.ext:junit", version = "1.2.1" }
+android-test-runner = { module = "androidx.test:runner", version = "1.6.2" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 androidx-documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentFile" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
