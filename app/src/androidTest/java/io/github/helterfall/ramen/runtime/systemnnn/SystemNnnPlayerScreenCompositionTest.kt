@@ -560,6 +560,7 @@ class SystemNnnPlayerScreenCompositionTest {
 
     @Test
     fun colorAddSubUsesFullByteOffsetsForTheRoadSceneCharacter() {
+        composeRule.mainClock.autoAdvance = false
         val parameters = listOf(60, -130, -255, -255, -130, -255, -255, 1, 0, 0)
         val characterBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.WHITE)
