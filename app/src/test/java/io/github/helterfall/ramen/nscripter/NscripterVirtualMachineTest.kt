@@ -937,7 +937,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
         assertTrue("first=$first", first is NscripterVmYield.Dialogue)
-        assertEquals("Open menu", (first as NscripterVmYield.Dialogue).scene.dialogue)
+        assertEquals("Open menu\n", (first as NscripterVmYield.Dialogue).scene.dialogue)
         assertTrue(vm.acceptTap())
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ButtonWait)
