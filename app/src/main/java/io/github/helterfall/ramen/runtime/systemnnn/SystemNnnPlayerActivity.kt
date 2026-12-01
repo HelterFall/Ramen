@@ -16,6 +16,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import io.github.helterfall.ramen.library.GameStorage
+import io.github.helterfall.ramen.library.LibraryRepository
 import io.github.helterfall.ramen.parser.SystemNnnScriptLoader
 import io.github.helterfall.ramen.parser.SystemNnnProjectCatalog
 import io.github.helterfall.ramen.parser.SystemNnnScript
@@ -115,9 +117,32 @@ class SystemNnnPlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val gameId = intent.getStringExtra(EXTRA_GAME_ID)
+        val game = gameId?.let { id ->
+            LibraryRepository(applicationContext).load().firstOrNull { it.id == id }
+        }
+        if (game == null) {
+            finish()
+            return
+        }
+        val gameDirectory: File
+        val gameDataDirectory: File
+        try {
+            gameDirectory = GameStorage.resolveGameDirectory(this, game)
+            gameDataDirectory = GameStorage.dataDirectory(this, game)
+        } catch (failure: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                failure.message ?: "Нет доступа к папке игры или RamenData.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
+        val debugLogFile = File(gameDataDirectory, "ramen_debug.log")
         diagnosticLog = SystemNnnDiagnosticLog(
-            directory = File(filesDir, "system-nnn-diagnostics"),
-            decoderLogFile = File(filesDir, "ramen_debug.log")
+            directory = gameDataDirectory,
+            decoderLogFile = debugLogFile
         )
         diagnosticLog.record(
             "session_start",
@@ -175,16 +200,9 @@ class SystemNnnPlayerActivity : ComponentActivity() {
         }
 
         startupExecutor = Executors.newSingleThreadExecutor()
-        val gameId = intent.getStringExtra(EXTRA_GAME_ID)
-        if (gameId.isNullOrBlank()) {
-            playerViewModel.showStartupError("Не передан идентификатор игры из библиотеки.")
-            return
-        }
-
         startupExecutor.execute {
             var assetResolver: SystemNnnAssetManager? = null
             try {
-                val gameDirectory = resolvePrivateGameDirectory(gameId)
                 val commandStreamReader = SystemNnnCommandStreamReader()
                 val launch = prepareScriptLaunch(
                     gameDirectory = gameDirectory,
@@ -217,7 +235,7 @@ class SystemNnnPlayerActivity : ComponentActivity() {
                                 gtbResourceCount = assetManagerToTransfer.resourceCount,
                                 streamReader = commandStreamReader,
                                 variables = projectVariables,
-                                debugLogFile = File(filesDir, "ramen_debug.log")
+                                debugLogFile = debugLogFile
                             )
                         }
                         if (launch.projectModules != null) {
@@ -236,7 +254,7 @@ class SystemNnnPlayerActivity : ComponentActivity() {
                                 commandDecoder = SystemNnnCommandDecoderImpl(
                                     gtbResourceCount = assetManagerToTransfer.resourceCount,
                                     streamReader = commandStreamReader,
-                                    debugLogFile = File(filesDir, "ramen_debug.log")
+                                    debugLogFile = debugLogFile
                                 ),
                                 assetResolver = assetManagerToTransfer,
                                 initialCommandOffset = launch.initialCommandOffset,
@@ -258,21 +276,6 @@ class SystemNnnPlayerActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    private fun resolvePrivateGameDirectory(gameId: String): File {
-        if (gameId.any { it.isISOControl() || it == '/' || it == '\\' }) {
-            throw IOException("Некорректный идентификатор игры.")
-        }
-        val gamesRoot = File(filesDir, "games").canonicalFile
-        val gameDirectory = File(gamesRoot, gameId).canonicalFile
-        if (gameDirectory == gamesRoot ||
-            !gameDirectory.toPath().startsWith(gamesRoot.toPath()) ||
-            !gameDirectory.isDirectory
-        ) {
-            throw IOException("Папка игры отсутствует в приватной библиотеке Ramen.")
-        }
-        return gameDirectory
     }
 
     private fun prepareScriptLaunch(
