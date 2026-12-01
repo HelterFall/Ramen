@@ -1269,6 +1269,47 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun cloudWarpPixelsReusesTheProvidedOutputBufferWithoutChangingItsPixelMap() {
+        val parameters = listOf(0, 24, 13, 4, 9_999, 200, 1_362, 200, 0, 1, 255, 160, 110, 50)
+        val sourceWidth = 128
+        val sourceHeight = 96
+        val screenWidth = 80
+        val screenHeight = 32
+        val sourcePixels = IntArray(sourceWidth * sourceHeight) { index ->
+            val red = index and 0xff
+            val green = (index ushr 3) and 0xff
+            val blue = (index ushr 7) and 0xff
+            -0x1000000 or (red shl 16) or (green shl 8) or blue
+        }
+
+        val expected = checkNotNull(SystemNnnVisualEffectMath.cloudWarpPixels(
+            frame = 37L,
+            parameters = parameters,
+            sourcePixels = sourcePixels,
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        ))
+        val reusable = IntArray(expected.width * expected.height)
+        val actual = checkNotNull(SystemNnnVisualEffectMath.cloudWarpPixels(
+            frame = 37L,
+            parameters = parameters,
+            sourcePixels = sourcePixels,
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            reusableOutput = reusable
+        ))
+
+        assertTrue(actual.pixels === reusable)
+        assertEquals(expected.width, actual.width)
+        assertEquals(expected.height, actual.height)
+        assertTrue(expected.pixels.contentEquals(actual.pixels))
+    }
+
+    @Test
     fun gradationUsesAVisibleFallbackOnlyWhileItsViewportCaptureIsMissing() {
         assertTrue(SystemNnnVisualEffectMath.shouldDrawGradationCaptureFallback(50, false))
         assertFalse(SystemNnnVisualEffectMath.shouldDrawGradationCaptureFallback(50, true))
