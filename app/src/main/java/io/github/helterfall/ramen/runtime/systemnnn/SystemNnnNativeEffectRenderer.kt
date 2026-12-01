@@ -320,6 +320,46 @@ internal object SystemNnnNativeEffectRenderer {
         }
     }
 
+    /**
+     * GRADATION (50) row endpoint offsets. This is also used by the live GPU
+     * path so the shader and the CPU reference renderer share native timing.
+     */
+    fun gradationEndpointColors(
+        frame: Int,
+        duration: Int,
+        parameters: List<Int>
+    ): Pair<SystemNnnVisualColor, SystemNnnVisualColor> {
+        val speedType = parameters.getOrNull(7) ?: 0
+        val subFrame = parameters.getOrNull(8) ?: 0
+        val boundedFrame = frame.coerceIn(0, duration.coerceAtLeast(1))
+
+        // effectGradation.cpp calculates two independently animated RGB
+        // endpoints: p9..11 -> p1..3 and p12..14 -> p4..6.
+        fun endpoint(startIndex: Int, endIndex: Int): SystemNnnVisualColor =
+            SystemNnnVisualColor(
+                SystemNnnVisualEffectMath.nativeSpeedValue(
+                    boundedFrame, duration.coerceAtLeast(1),
+                    parameters.getOrNull(startIndex) ?: 0,
+                    parameters.getOrNull(endIndex) ?: 0,
+                    subFrame, speedType
+                ),
+                SystemNnnVisualEffectMath.nativeSpeedValue(
+                    boundedFrame, duration.coerceAtLeast(1),
+                    parameters.getOrNull(startIndex + 1) ?: 0,
+                    parameters.getOrNull(endIndex + 1) ?: 0,
+                    subFrame, speedType
+                ),
+                SystemNnnVisualEffectMath.nativeSpeedValue(
+                    boundedFrame, duration.coerceAtLeast(1),
+                    parameters.getOrNull(startIndex + 2) ?: 0,
+                    parameters.getOrNull(endIndex + 2) ?: 0,
+                    subFrame, speedType
+                )
+            )
+
+        return endpoint(9, 1) to endpoint(12, 4)
+    }
+
     /** GRADATION (50): two native endpoint colours with a scanline progression. */
     fun gradation(
         source: IntArray,
@@ -330,35 +370,7 @@ internal object SystemNnnNativeEffectRenderer {
         parameters: List<Int>
     ): IntArray {
         if (!validFrame(source, width, height)) return source.copyOf()
-        val speedType = parameters.getOrNull(7) ?: 0
-        val subFrame = parameters.getOrNull(8) ?: 0
-
-        // effectGradation.cpp calculates two independently animated RGB
-        // endpoints: p9..11 -> p1..3 and p12..14 -> p4..6.
-        fun endpoint(startIndex: Int, endIndex: Int): SystemNnnVisualColor =
-            SystemNnnVisualColor(
-                SystemNnnVisualEffectMath.nativeSpeedValue(
-                    frame, duration.coerceAtLeast(1),
-                    parameters.getOrNull(startIndex) ?: 0,
-                    parameters.getOrNull(endIndex) ?: 0,
-                    subFrame, speedType
-                ),
-                SystemNnnVisualEffectMath.nativeSpeedValue(
-                    frame, duration.coerceAtLeast(1),
-                    parameters.getOrNull(startIndex + 1) ?: 0,
-                    parameters.getOrNull(endIndex + 1) ?: 0,
-                    subFrame, speedType
-                ),
-                SystemNnnVisualEffectMath.nativeSpeedValue(
-                    frame, duration.coerceAtLeast(1),
-                    parameters.getOrNull(startIndex + 2) ?: 0,
-                    parameters.getOrNull(endIndex + 2) ?: 0,
-                    subFrame, speedType
-                )
-            )
-
-        val left = endpoint(9, 1)
-        val right = endpoint(12, 4)
+        val (left, right) = gradationEndpointColors(frame, duration, parameters)
         val startY = (parameters.getOrNull(15) ?: 0).coerceIn(0, height)
         val spanY = (parameters.getOrNull(16) ?: height).coerceIn(0, height - startY)
         val result = source.copyOf()
