@@ -210,13 +210,15 @@ internal fun SystemNnnPlayerUiState.advanceOverrapForNativeDrawFrame(): SystemNn
     )
 }
 
-/** Native CBackExecClass::SetDrawMode leaves OVERAP mode and releases its snapshots. */
+/**
+ * A DRAW can follow the OVERRAP boundary while its transition is still active.
+ * Keep both captured endpoints until native DRAW frames reach the transition duration;
+ * advanceOverrapForNativeDrawFrame() releases them at that exact boundary.
+ */
 internal fun SystemNnnPlayerUiState.applyNativeDrawMode(
     startsPreparedOverrap: Boolean
 ): SystemNnnPlayerUiState {
-    if (startsPreparedOverrap || (overrapTransitionDurationFrames <= 0 &&
-        overrapFromBitmap == null && overrapToBitmap == null)
-    ) return this
+    if (startsPreparedOverrap || overrapTransitionDurationFrames > 0) return this
     return copy(
         overrapFromBitmap = null,
         overrapToBitmap = null,
