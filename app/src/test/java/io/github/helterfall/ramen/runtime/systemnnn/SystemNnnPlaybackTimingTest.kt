@@ -12,6 +12,8 @@ class SystemNnnPlaybackTimingTest {
 
     @Test
     fun sixteenTimesScalesEveryDelayWithoutDroppingBelowOneMillisecond() {
+        assertEquals(6L, systemNnnScaledPlaybackDelayMillis(24L, 4))
+        assertEquals(15L, systemNnnScaledPlaybackDelayMillis(60L, 4))
         assertEquals(2L, systemNnnScaledPlaybackDelayMillis(24L, 16))
         assertEquals(4L, systemNnnScaledPlaybackDelayMillis(60L, 16))
         assertEquals(85L, systemNnnScaledPlaybackDelayMillis(1_350L, 16))

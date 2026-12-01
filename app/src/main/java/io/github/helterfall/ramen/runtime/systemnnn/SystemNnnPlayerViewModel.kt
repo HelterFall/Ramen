@@ -1308,6 +1308,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
             summary = "rewound to step=" + uiState.sceneStepNumber
         )
         releaseUnpinnedTransientBitmaps()
+        releaseUnpublishedBitmaps()
     }
 
     /** Applies the optional native init/Overrap.xtx button flags to the current player. */
@@ -1442,7 +1443,10 @@ class SystemNnnPlayerViewModel : ViewModel() {
      * becomes collectible once those rendering references are released.
      */
     fun onBitmapDisposed(bitmap: Bitmap) {
-        bitmapOwners.remove(bitmap)
+        // A scene leaving composition may still be referenced by a rewind checkpoint.
+        if (!isBitmapRetainedForPlayback(bitmap)) {
+            bitmapOwners.remove(bitmap)
+        }
     }
 
     /**
@@ -3076,11 +3080,15 @@ class SystemNnnPlayerViewModel : ViewModel() {
             pendingOverrapType = pendingOverrapType,
             pendingOverrapLengthFrames = pendingOverrapLengthFrames
         )
-        if (playbackHistory.size > MAX_PLAYBACK_HISTORY) {
+        while (
+            playbackHistory.size > MAX_PLAYBACK_HISTORY ||
+            playbackHistoryBitmapPixels() > MAX_PLAYBACK_HISTORY_PIXELS
+        ) {
             playbackHistory.removeAt(0)
         }
         uiState = uiState.copy(canStepBack = playbackHistory.isNotEmpty())
         releaseUnpinnedTransientBitmaps()
+        releaseUnpublishedBitmaps()
     }
 
     private fun restorePlaybackCheckpoint(checkpoint: PlaybackCheckpoint) {
@@ -3146,6 +3154,35 @@ class SystemNnnPlayerViewModel : ViewModel() {
                         suspended.sceneBufferedSprites.any { it.bitmap === bitmap }
                 } == true
         }
+    }
+
+    /** Pixel cost of unique image buffers pinned solely by the rewind timeline. */
+    private fun playbackHistoryBitmapPixels(): Long {
+        val seen = IdentityHashMap<Bitmap, Boolean>()
+        var total = 0L
+        fun add(bitmap: Bitmap?) {
+            if (bitmap == null || bitmap.isRecycled || seen.put(bitmap, true) != null) return
+            total += bitmap.width.toLong() * bitmap.height.toLong()
+        }
+        fun addState(state: SystemNnnPlayerUiState) {
+            add(state.backgroundBitmap)
+            state.sprites.forEach { add(it.bitmap) }
+            state.bufferedSprites.forEach { add(it.bitmap) }
+            add(state.savedGetScreenBufferBitmap)
+            add(state.overrapFromBitmap)
+            add(state.overrapToBitmap)
+        }
+        playbackHistory.forEach { checkpoint ->
+            addState(checkpoint.uiState)
+            add(checkpoint.savedGetScreenBufferBitmap)
+            add(checkpoint.preparedOverrapBitmap)
+            checkpoint.suspendedPendingSceneVisuals?.let { suspended ->
+                add(suspended.sceneBackground)
+                suspended.sceneSprites.forEach { add(it.bitmap) }
+                suspended.sceneBufferedSprites.forEach { add(it.bitmap) }
+            }
+        }
+        return total
     }
 
     /** Compose releases these transition bitmaps when their scene subtree is disposed. */
@@ -3455,6 +3492,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
         private const val DEFAULT_OVERRAP_LENGTH_FRAMES = 18
         private const val MAX_ACTIVE_SPRITE_PIXELS = 24_000_000L
         private const val MAX_PLAYBACK_HISTORY = 240
+        private const val MAX_PLAYBACK_HISTORY_PIXELS = 16_000_000L
         // Native gss.exe exposes run-mode slots 0..2: sys/controller, main,
         // and one nested SPT executor. A direct scene starts in slot 1.
         private const val MAX_NESTED_MODULE_CALL_DEPTH = 2

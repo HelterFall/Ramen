@@ -6,6 +6,10 @@ internal fun systemNnnScaledPlaybackDelayMillis(
     speedMultiplier: Int
 ): Long {
     val base = baseDelayMillis.coerceAtLeast(1L)
-    val multiplier = if (speedMultiplier >= 16) 16L else 1L
+    val multiplier = when {
+        speedMultiplier >= 16 -> 16L
+        speedMultiplier >= 4 -> 4L
+        else -> 1L
+    }
     return (base + multiplier - 1L) / multiplier
 }
