@@ -778,7 +778,7 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun flashUsesNativeOnOffCycleWithoutInventingFillWhenOnTimeIsZero() {
+    fun flashUsesNativeOnOffCycleAndConvertsToFillAtCountMax() {
         val parameters = listOf(20, 2, 3, 20, 30, 40)
 
         assertEquals(SystemNnnVisualColor(20, 30, 40),
@@ -788,22 +788,34 @@ class SystemNnnVisualEffectMathTest {
         assertFalse(SystemNnnVisualEffectMath.flashState(2, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(5, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(15, parameters).drawsFill)
-        assertFalse(
-            "The CountMax frame must not freeze a pulse that restarts at period 5",
+        assertTrue(
+            "CountMax switches native FLASH to a persistent FILL",
             SystemNnnVisualEffectMath.flashState(20, parameters).drawsFill
         )
-        assertFalse(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(21, parameters).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
     }
 
     @Test
-    fun flashUsesTheIntroVectorAndStopsAtCountMaxWithoutTerminalFill() {
+    fun flashUsesTheIntroVectorAndKeepsItsTerminalFill() {
         val parameters = listOf(40, 2, 21, 0, 0, 0)
         assertTrue(SystemNnnVisualEffectMath.flashState(0, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(1, parameters).drawsFill)
         assertFalse(SystemNnnVisualEffectMath.flashState(2, parameters).drawsFill)
         assertFalse(SystemNnnVisualEffectMath.flashState(22, parameters).drawsFill)
         assertTrue(SystemNnnVisualEffectMath.flashState(23, parameters).drawsFill)
-        assertFalse(SystemNnnVisualEffectMath.flashState(40, parameters).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(40, parameters).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(41, parameters).drawsFill)
+    }
+
+    @Test
+    fun flashCountMaxTerminalFillUsesTheNativeFinalRgbValues() {
+        val state = SystemNnnVisualEffectMath.flashState(
+            frame = 20,
+            parameters = listOf(20, 1, 5, 255, 0, 0)
+        )
+        assertTrue(state.drawsFill)
+        assertEquals(SystemNnnVisualColor(255, 0, 0), state.color)
     }
 
     @Test
@@ -1261,19 +1273,19 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun flash40TwoOnTwentyOneOffStopsWithoutAContinuousTerminalFill() {
+    fun flash40TwoOnTwentyOneOffConvertsToTerminalFillAtCountMax() {
         val parameters = listOf(40, 2, 21, 0, 0, 0)
         for (frame in listOf(0, 1, 23, 24)) {
             assertTrue("expected FLASH pulse at frame $frame",
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
-        for (frame in listOf(2, 22, 25, 39, 40)) {
+        for (frame in listOf(2, 22, 25, 39)) {
             assertFalse("expected FLASH off interval at frame $frame",
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
+        assertTrue(SystemNnnVisualEffectMath.flashState(40, parameters).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(41, parameters).drawsFill)
 
-        // The intro's independent FADEIN (10) still provides its native black
-        // opening frame; FLASH must not replace it with a terminal FILL.
         val fadeIn = checkNotNull(SystemNnnVisualEffectMath.screenFade(
             10, 0, listOf(60, 0, 0, 0, 0)
         ))
@@ -1281,27 +1293,29 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
-    fun flashDoesNotFreezeWhenCountMaxCoincidesWithAnOnPulse() {
-        val parameters = listOf(46, 2, 21, 0, 0, 0)
+    fun flashDoesNotResumeItsPulseAfterCountMaxConvertsItToFill() {
+        val parameters = listOf(46, 2, 21, 255, 0, 0)
 
         assertTrue(SystemNnnVisualEffectMath.flashState(23, parameters).drawsFill)
-        assertFalse(
-            "Frame 46 is CountMax and would otherwise restart the 2-on pulse",
-            SystemNnnVisualEffectMath.flashState(46, parameters).drawsFill
-        )
+        val terminal = SystemNnnVisualEffectMath.flashState(46, parameters)
+        assertTrue(terminal.drawsFill)
+        assertEquals(SystemNnnVisualColor(255, 0, 0), terminal.color)
+        assertTrue(SystemNnnVisualEffectMath.flashState(47, parameters).drawsFill)
     }
 
     @Test
-    fun flash60TwoOnNineOffRemainsPeriodicAtCountMaxWithoutPersistentFill() {
+    fun flash60TwoOnNineOffConvertsToTerminalFillAtCountMax() {
         val parameters = listOf(60, 2, 9, 0, 0, 0)
         for (frame in listOf(0, 1, 11, 12, 22, 23, 33, 34, 44, 45, 55, 56)) {
             assertTrue("expected FLASH pulse at frame $frame",
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
-        for (frame in listOf(2, 3, 10, 13, 21, 24, 32, 35, 43, 46, 54, 57, 59, 60)) {
+        for (frame in listOf(2, 3, 10, 13, 21, 24, 32, 35, 43, 46, 54, 57, 59)) {
             assertFalse("expected FLASH off interval at frame $frame",
                 SystemNnnVisualEffectMath.flashState(frame, parameters).drawsFill)
         }
+        assertTrue(SystemNnnVisualEffectMath.flashState(60, parameters).drawsFill)
+        assertTrue(SystemNnnVisualEffectMath.flashState(61, parameters).drawsFill)
     }
     @Test
     fun softwareCloudWithZeroCountMaxKeepsAnIndependentAnimationClock() {
