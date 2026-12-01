@@ -178,6 +178,25 @@ fun SystemNnnPlayerScreen(
         inlineHaikeiYureLayerEffect?.commandOffset
     )
     var screenEffectFrame by remember(screenEffectKey) { mutableIntStateOf(0) }
+    var screenEffectCaptureTick by remember(screenEffectKey) { mutableIntStateOf(0) }
+
+    // GRADATION keeps applying its terminal frame to the current framebuffer.
+    // Its color clock stops at CountMax, but lower layers (notably CLOUD) keep
+    // changing, so keep refreshing the pre-effect source until GRADATION clears.
+    LaunchedEffect(screenEffectKey, state.nativeRuntime.frameTimeMillis, viewportSizePx) {
+        if (state.screenEffectId != 50 || viewportSizePx == IntSize.Zero) {
+            return@LaunchedEffect
+        }
+        val captureIntervalMillis = state.nativeRuntime.frameTimeMillis.coerceAtLeast(1).toLong()
+        while (true) {
+            delay(captureIntervalMillis)
+            screenEffectCaptureTick = if (screenEffectCaptureTick == Int.MAX_VALUE) {
+                0
+            } else {
+                screenEffectCaptureTick + 1
+            }
+        }
+    }
 
     // The recorder writes on its own thread. Poll the immutable tail slowly so
     // per-animation-frame trace events cannot trigger a recomposition storm.
@@ -275,7 +294,11 @@ fun SystemNnnPlayerScreen(
         }
         collectSystemNnnScreenEffectPrefixFrames(
             layer = screenEffectPrefixCaptureLayer,
-            frames = snapshotFlow { screenEffectFrame },
+            frames = if (effectId == 50) {
+                snapshotFlow { screenEffectCaptureTick }
+            } else {
+                snapshotFlow { screenEffectFrame }
+            },
             targetWidth = state.logicalWidth.coerceAtLeast(1),
             targetHeight = state.logicalHeight.coerceAtLeast(1)
         ) { requestedFrame, captured, failure ->
@@ -283,7 +306,7 @@ fun SystemNnnPlayerScreen(
                 SystemNnnDiagnosticLog.active?.recordException(
                     "screen_effect_capture_failure",
                     it,
-                    "effectId=$effectId requestedFrame=$requestedFrame currentFrame=$screenEffectFrame"
+                    "effectId=$effectId captureTick=$requestedFrame currentFrame=$screenEffectFrame"
                 )
             }
             val capturedFrame = screenEffectFrame
@@ -295,7 +318,8 @@ fun SystemNnnPlayerScreen(
                     mapOf(
                         "effectId" to effectId,
                         "frame" to capturedFrame,
-                        "requestedFrame" to requestedFrame,
+                        "requestedFrame" to if (effectId == 50) capturedFrame else requestedFrame,
+                        "captureTick" to if (effectId == 50) requestedFrame else null,
                         "sourceWidth" to captured.width,
                         "sourceHeight" to captured.height
                     )
@@ -306,7 +330,8 @@ fun SystemNnnPlayerScreen(
                     mapOf(
                         "effectId" to effectId,
                         "frame" to capturedFrame,
-                        "requestedFrame" to requestedFrame,
+                        "requestedFrame" to if (effectId == 50) capturedFrame else requestedFrame,
+                        "captureTick" to if (effectId == 50) requestedFrame else null,
                         "viewportSize" to mapOf("width" to viewportSizePx.width, "height" to viewportSizePx.height),
                         "attempts" to 1
                     )
@@ -2580,9 +2605,9 @@ private fun additiveColorFilter(
     ColorFilter.colorMatrix(
         ColorMatrix(
             floatArrayOf(
-                1f, 0f, 0f, 0f, red.coerceIn(-255, 255) / 255f,
-                0f, 1f, 0f, 0f, green.coerceIn(-255, 255) / 255f,
-                0f, 0f, 1f, 0f, blue.coerceIn(-255, 255) / 255f,
+                1f, 0f, 0f, 0f, red.coerceIn(-255, 255).toFloat(),
+                0f, 1f, 0f, 0f, green.coerceIn(-255, 255).toFloat(),
+                0f, 0f, 1f, 0f, blue.coerceIn(-255, 255).toFloat(),
                 0f, 0f, 0f, if (forceOpaque) 0f else 1f, if (forceOpaque) 1f else 0f
             )
         )

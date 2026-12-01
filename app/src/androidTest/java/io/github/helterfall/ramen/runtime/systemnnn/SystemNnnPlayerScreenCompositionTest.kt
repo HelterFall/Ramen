@@ -504,6 +504,113 @@ class SystemNnnPlayerScreenCompositionTest {
 
 
     @Test
+    fun gradationKeepsCapturingLiveCloudPixelsAfterItsColorClockCompletes() {
+        composeRule.mainClock.autoAdvance = false
+        val gradationFrame = mutableIntStateOf(120)
+        val cloudFrame = mutableIntStateOf(0)
+        val captureTick = mutableIntStateOf(0)
+        val capturedPixels = mutableListOf<Pair<Int, Int>>()
+        val captureFailures = mutableListOf<Throwable>()
+
+        composeRule.setContent {
+            val prefixCapture = rememberGraphicsLayer()
+            LaunchedEffect(prefixCapture) {
+                collectSystemNnnScreenEffectPrefixFrames(
+                    layer = prefixCapture,
+                    frames = snapshotFlow { captureTick.intValue },
+                    targetWidth = 1,
+                    targetHeight = 1
+                ) { _, bitmap, failure ->
+                    failure?.let(captureFailures::add)
+                    bitmap?.let {
+                        capturedPixels += gradationFrame.intValue to it.getPixel(0, 0)
+                        it.recycle()
+                    }
+                }
+            }
+            Box(
+                Modifier.fillMaxSize().drawWithContent {
+                    prefixCapture.record {
+                        drawRect(if (cloudFrame.intValue == 0) Color.Red else Color.Blue)
+                    }
+                    drawContent()
+                }
+            )
+        }
+
+        composeRule.mainClock.advanceTimeByFrame()
+        repeat(6) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.waitForIdle()
+        assertTrue("The last GRADATION color frame should be captured initially",
+            capturedPixels.any { it.first == 120 && it.second == AndroidColor.RED })
+
+        // GRADATION is already at CountMax=120. Only the animated CLOUD source
+        // changes; a live screen-buffer effect must still refresh its prefix.
+        composeRule.runOnIdle {
+            cloudFrame.intValue = 1
+            captureTick.intValue = 1
+        }
+        repeat(8) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.waitForIdle()
+
+        assertTrue("A new capture must contain the moved CLOUD even after GRADATION stops",
+            capturedPixels.any { it.first == 120 && it.second == AndroidColor.BLUE })
+        assertTrue("Screen-prefix captures should not fail", captureFailures.isEmpty())
+    }
+
+    @Test
+    fun colorAddSubUsesFullByteOffsetsForTheRoadSceneCharacter() {
+        val parameters = listOf(60, -130, -255, -255, -130, -255, -255, 1, 0, 0)
+        val characterBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.WHITE)
+            setHasAlpha(false)
+        }
+        val sprites = mapOf(
+            7 to SystemNnnSpriteBitmap(
+                resourceId = "road-scene-character",
+                bitmap = characterBitmap,
+                layerIndex = 7,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 99,
+                nativeEffectParameters = parameters
+            )
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(800.dp, 600.dp).testTag("color-add-sub-character")) {
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = listOf(7),
+                        spritesByLayer = sprites,
+                        hiddenPartnerLayers = emptySet(),
+                        changePartners = emptyMap(),
+                        standaloneLayerEffects = emptyList(),
+                        stepNumber = 1_018L,
+                        viewportWidth = 800.dp,
+                        viewportHeight = 600.dp,
+                        referenceWidth = 800f,
+                        referenceHeight = 600f,
+                        frameTimeMillis = 60_000,
+                        onBitmapDisposed = {},
+                        inlineHaikeiYure = false,
+                        screenEffectLayerIndex = 5,
+                        inlineHaikeiYureParameters = emptyList()
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val center = composeRule.onNodeWithTag("color-add-sub-character")
+            .captureToImage().toPixelMap()[400, 300]
+        assertEquals(
+            "Native COLORADDSUB must subtract 130/255/255 from white RGB channels",
+            AndroidColor.rgb(125, 0, 0),
+            center.toArgb()
+        )
+    }
+
+    @Test
     fun layerTwoFillClearsTheFramebufferBeforeSubsequentImageLayerReplay() {
         val redBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.RED)

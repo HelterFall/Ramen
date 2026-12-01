@@ -860,6 +860,45 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun roadSceneCloudBitmapChangesWhenCloudClockAdvances() {
+        val sourceWidth = 32
+        val sourceHeight = 24
+        val source = IntArray(sourceWidth * sourceHeight) { index ->
+            val x = index % sourceWidth
+            val y = index / sourceWidth
+            -0x1000000 or ((x * 7) shl 16) or ((y * 9) shl 8) or ((x + y) * 3)
+        }
+        val parameters = listOf(0, 300, 13, 4, 9_999, 200, 1_362, 200, 0, 1, 255, 160, 110, 50)
+        val initial = checkNotNull(
+            SystemNnnVisualEffectMath.cloudWarpPixels(
+                frame = 0L,
+                parameters = parameters,
+                sourcePixels = source,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                screenWidth = 16,
+                screenHeight = 12
+            )
+        )
+        val advanced = checkNotNull(
+            SystemNnnVisualEffectMath.cloudWarpPixels(
+                frame = 1_000L,
+                parameters = parameters,
+                sourcePixels = source,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                screenWidth = 16,
+                screenHeight = 12
+            )
+        )
+
+        assertFalse(
+            "The road-scene CLOUD bitmap must move while its independent clock advances",
+            initial.pixels.contentEquals(advanced.pixels)
+        )
+    }
+
+    @Test
     fun cloudAppliesNativePerRowSaturatingRgbAddAfterTheStartRow() {
         val source = IntArray(12) { 0xff112233.toInt() }
         val parameters = listOf(0, 3, 0, 0, 100, 1, 2, 100, 0, 1, 10, 0, 0, 1)
