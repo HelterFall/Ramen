@@ -1858,9 +1858,11 @@ class Hsp3VirtualMachine(
                 val upper = intDefault(2, Int.MAX_VALUE)
                 // Match OpenHSP's ordered lower/upper checks. A reversed range is
                 // invalid as a mathematical interval, but must not throw at runtime.
-                var limited = source
-                if (limited < lower) limited = lower
-                if (limited > upper) limited = upper
+                val limited = when {
+                    source < lower -> lower
+                    source > upper -> upper
+                    else -> source
+                }
                 Hsp3RuntimeValue.IntegerValue(limited)
             }
             0x012 -> Hsp3RuntimeValue.IntegerValue(getEaseInt(int(0), intDefault(1, -1))) // getease()
@@ -1899,9 +1901,11 @@ class Hsp3VirtualMachine(
                 val source = double(0)
                 val lower = doubleDefault(1, Double.NEGATIVE_INFINITY)
                 val upper = doubleDefault(2, Double.POSITIVE_INFINITY)
-                var limited = source
-                if (limited < lower) limited = lower
-                if (limited > upper) limited = upper
+                val limited = when {
+                    source < lower -> lower
+                    source > upper -> upper
+                    else -> source
+                }
                 Hsp3RuntimeValue.DoubleValue(limited)
             }
             0x18A -> Hsp3RuntimeValue.DoubleValue(double(0).pow(double(1)))
