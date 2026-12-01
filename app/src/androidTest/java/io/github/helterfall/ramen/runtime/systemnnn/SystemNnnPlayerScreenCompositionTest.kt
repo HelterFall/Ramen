@@ -757,4 +757,142 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
 
+
+    @Test
+    fun sameLayerFillPainterCoversItsBitmapAtNativeLayerPosition() {
+        val blueBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.BLUE)
+            setHasAlpha(false)
+        }
+        val sprite = SystemNnnSpriteBitmap(
+            resourceId = "red-fill-background",
+            bitmap = blueBitmap,
+            layerIndex = 0,
+            nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+            nativeEffectId = 54,
+            nativeEffectParameters = listOf(20, 255, 0, 0),
+            nativeEffectCommandOffset = 100L
+        )
+        val sprites = mapOf(0 to sprite)
+        val effects = listOf(
+            SystemNnnActiveLayerEffect(
+                layerIndex = 0,
+                effectId = 54,
+                parameters = listOf(20, 255, 0, 0),
+                commandOffset = 100L
+            )
+        ).filter { effect ->
+            SystemNnnVisualEffectMath.shouldRenderStandaloneLayerPainter(
+                effect.effectId, sprites[effect.layerIndex]?.nativeEffectId
+            )
+        }
+        val orderedLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = sprites.keys,
+            effectLayers = effects.map { it.layerIndex to it.effectId }
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(800.dp, 600.dp).testTag("same-layer-fill-scene")) {
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = orderedLayers,
+                        spritesByLayer = sprites,
+                        hiddenPartnerLayers = emptySet(),
+                        changePartners = emptyMap(),
+                        standaloneLayerEffects = effects,
+                        stepNumber = 1_373L,
+                        viewportWidth = 800.dp,
+                        viewportHeight = 600.dp,
+                        referenceWidth = 800f,
+                        referenceHeight = 600f,
+                        frameTimeMillis = 60_000,
+                        onBitmapDisposed = {},
+                        inlineHaikeiYure = false,
+                        screenEffectLayerIndex = 10,
+                        inlineHaikeiYureParameters = emptyList()
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val center = composeRule.onNodeWithTag("same-layer-fill-scene")
+            .captureToImage().toPixelMap()[400, 300].toArgb()
+        assertEquals(
+            "Layer-0 FILL must be painted after its bitmap, before higher native layers",
+            AndroidColor.RED,
+            center
+        )
+    }
+
+    @Test
+    fun lowerLayerFadeRunsBeforeHigherCharacterLayer() {
+        val whiteBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.WHITE)
+            setHasAlpha(false)
+        }
+        val redCharacterBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.RED)
+            setHasAlpha(false)
+        }
+        val sprites = mapOf(
+            0 to SystemNnnSpriteBitmap(
+                resourceId = "white-background",
+                bitmap = whiteBitmap,
+                layerIndex = 0,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0
+            ),
+            7 to SystemNnnSpriteBitmap(
+                resourceId = "character-above-fade",
+                bitmap = redCharacterBitmap,
+                layerIndex = 7,
+                nativeRect = SystemNnnNativeRect(0, 0, 800, 600),
+                nativeEffectId = 0
+            )
+        )
+        val effects = listOf(SystemNnnActiveLayerEffect(
+            layerIndex = 5,
+            effectId = 10,
+            parameters = listOf(20, 0, 0, 0),
+            commandOffset = 150L
+        ))
+        val orderedLayers = SystemNnnVisualEffectMath.nativeLayerRenderOrder(
+            bitmapLayerIndices = sprites.keys,
+            effectLayers = effects.map { it.layerIndex to it.effectId }
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.size(800.dp, 600.dp).testTag("ordered-fade-scene")) {
+                    SystemNnnNativeLayerStack(
+                        orderedLayers = orderedLayers,
+                        spritesByLayer = sprites,
+                        hiddenPartnerLayers = emptySet(),
+                        changePartners = emptyMap(),
+                        standaloneLayerEffects = effects,
+                        stepNumber = 1_540L,
+                        viewportWidth = 800.dp,
+                        viewportHeight = 600.dp,
+                        referenceWidth = 800f,
+                        referenceHeight = 600f,
+                        frameTimeMillis = 60_000,
+                        onBitmapDisposed = {},
+                        inlineHaikeiYure = false,
+                        screenEffectLayerIndex = 10,
+                        inlineHaikeiYureParameters = emptyList()
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val center = composeRule.onNodeWithTag("ordered-fade-scene")
+            .captureToImage().toPixelMap()[400, 300].toArgb()
+        assertEquals(
+            "A layer-5 fade must not be moved above the higher layer-7 character",
+            AndroidColor.RED,
+            center
+        )
+    }
 }
