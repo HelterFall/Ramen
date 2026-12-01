@@ -1809,6 +1809,9 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     var cloudBitmap by remember(
         animationKey, sprite.bitmap, parameters, cloudScreenWidth, cloudScreenHeight, isCloud
     ) { mutableStateOf<Bitmap?>(null) }
+    var cloudRenderFailed by remember(
+        animationKey, sprite.bitmap, parameters, cloudScreenWidth, cloudScreenHeight, isCloud
+    ) { mutableStateOf(false) }
     LaunchedEffect(
         animationKey, sprite.bitmap, parameters, cloudScreenWidth, cloudScreenHeight,
         isCloud, cloudSourcePixels, cloudOutputPixels
@@ -1816,6 +1819,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         val sourcePixels = cloudSourcePixels
         if (!isCloud || sourcePixels == null || cloudOutputPixels.isEmpty()) {
             cloudBitmap = null
+            cloudRenderFailed = isCloud && sourcePixels != null && cloudOutputPixels.isEmpty()
             return@LaunchedEffect
         }
 
@@ -1877,6 +1881,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
             }
             if (requestedCloudFrame == cloudFrame) {
                 cloudBitmap = renderedBitmap
+                cloudRenderFailed = renderedBitmap == null
             } else {
                 // Do not publish a frame that has already been superseded.
                 renderedBitmap?.takeUnless { it.isRecycled }?.recycle()
@@ -1888,8 +1893,8 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
             if (cloudBitmap != null && !cloudBitmap.isRecycled) cloudBitmap.recycle()
         }
     }
-    LaunchedEffect(isCloud, cloudBitmap, cloudSourcePixels) {
-        if (isCloud && cloudSourcePixels != null && cloudBitmap == null) {
+    LaunchedEffect(isCloud, cloudBitmap, cloudSourcePixels, cloudRenderFailed) {
+        if (isCloud && cloudRenderFailed && cloudSourcePixels != null && cloudBitmap == null) {
             SystemNnnDiagnosticLog.active?.recordTrace(
                 "scene_fallback",
                 mapOf(
