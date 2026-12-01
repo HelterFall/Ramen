@@ -59,6 +59,49 @@ class SystemNnnVisualEffectMathTest {
     }
 
     @Test
+    fun framebufferLayerPaintersRemainAfterTheirOwnBitmapBlit() {
+        for (effectId in listOf(10, 11, 17, 54, 55)) {
+            assertTrue(
+                "Framebuffer effect $effectId must still paint when its layer has a bitmap",
+                SystemNnnVisualEffectMath.shouldRenderStandaloneLayerPainter(
+                    effectId = effectId,
+                    spriteEffectId = effectId
+                )
+            )
+        }
+
+        assertFalse(
+            "Bitmap-local SUNA must not be painted a second time",
+            SystemNnnVisualEffectMath.shouldRenderStandaloneLayerPainter(
+                effectId = 29,
+                spriteEffectId = 29
+            )
+        )
+        assertTrue(
+            "A bitmapless framebuffer layer still needs its standalone painter",
+            SystemNnnVisualEffectMath.shouldRenderStandaloneLayerPainter(
+                effectId = 54,
+                spriteEffectId = null
+            )
+        )
+    }
+
+    @Test
+    fun nativeDialogueRequiresTheMessageWindowPrintFlag() {
+        val previousDialogue = "？？？\\r\\n“Когда ты будешь в моем животе!”"
+
+        assertTrue(
+            SystemNnnVisualEffectMath.shouldRenderNativeDialogue(true, previousDialogue)
+        )
+        assertFalse(
+            SystemNnnVisualEffectMath.shouldRenderNativeDialogue(false, previousDialogue)
+        )
+        assertFalse(
+            SystemNnnVisualEffectMath.shouldRenderNativeDialogue(true, "")
+        )
+    }
+
+    @Test
     fun nativeKeUsesTheRuntimeCountMaximumInsteadOfScriptParameterZero() {
         val introParameters = listOf(1, 32, 32, 16, 0, 10, 5, 1, 12, 81, 4, 120)
 
