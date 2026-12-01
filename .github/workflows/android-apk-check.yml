@@ -8,6 +8,7 @@ on:
       - effects/audit-flash-cloud-haikeiyure-20261107
       - audit/system-nnn-compat-20261126
       - feat/external-games-dir
+      - feat/system-nnn-prologue-finale
     paths:
       - ".github/workflows/android-apk-check.yml"
       - "app/src/main/java/io/github/helterfall/ramen/runtime/systemnnn/**"
