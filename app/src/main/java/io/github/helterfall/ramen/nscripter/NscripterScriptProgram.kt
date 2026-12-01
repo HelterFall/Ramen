@@ -152,9 +152,10 @@ data class NscripterScriptProgram(
                         .matchEntire(statement)
                     val command = match?.groupValues?.get(1)?.lowercase()
                     val arguments = match?.groupValues?.getOrElse(2) { "" }?.trim().orEmpty()
-                    if (command != null && command in supportedCommands) {
+                    val recognizedCommand = command != null && (commandLine || forced)
+                    if (recognizedCommand && command in supportedCommands) {
                         instructions += NscripterInstruction(command, arguments, lineIndex + 1, speaker)
-                    } else if (command != null && command in knownCommands) {
+                    } else if (recognizedCommand && command in knownCommands) {
                         instructions += NscripterInstruction(command, arguments, lineIndex + 1, speaker)
                     } else if (forced) {
                         throw IOException("Unsupported NScripter command at line " + (lineIndex + 1) + ": " + statement)
