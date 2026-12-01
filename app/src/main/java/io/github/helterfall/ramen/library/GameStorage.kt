@@ -44,11 +44,21 @@ object GameStorage {
     fun libraryIndexFile(context: Context): File =
         File(dataRootDirectory(context), LIBRARY_INDEX)
 
-    fun dataDirectory(context: Context, game: GameRecord): File =
-        dataDirectoryForName(context, game.title)
+    fun dataDirectory(context: Context, game: GameRecord): File {
+        if (game.externalDirectory != null && !hasExternalStorageAccess(context)) {
+            throw IOException("Для внешней игры требуется доступ к общей памяти.")
+        }
+        return dataDirectoryForName(context, game.title)
+    }
 
     fun dataDirectoryForName(context: Context, gameName: String): File {
-        val root = dataRootDirectory(context)
+        // Android 10 does not offer MANAGE_EXTERNAL_STORAGE. Preserve legacy private imports
+        // there; on Android 11+ all game-owned writes go to shared Documents/RamenData.
+        val root = if (hasExternalStorageAccess(context)) {
+            dataRootDirectory(context)
+        } else {
+            ensureDirectory(File(context.filesDir, "ramen-data"))
+        }
         val child = File(root, safeGameDataDirectoryName(gameName))
         if (Files.isSymbolicLink(child.toPath())) {
             throw IOException("Папка данных игры не может быть символической ссылкой.")
