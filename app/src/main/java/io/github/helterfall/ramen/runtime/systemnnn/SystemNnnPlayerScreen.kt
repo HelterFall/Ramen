@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1178,7 +1177,7 @@ fun SystemNnnPlayerScreen(
                 border = BorderStroke(1.dp, Color(0x885C718C)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 132.dp, end = 14.dp)
+                    .padding(top = 160.dp, end = 14.dp)
                     .width(340.dp)
                     .height(220.dp)
             ) {
@@ -2925,26 +2924,20 @@ private fun QuickMenu(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                QuickMenuButton(
-                    label = "LOG", selected = false, onClick = onExportDiagnostics, compact = true
-                )
-                QuickMenuButton(
-                    label = "TRACE", selected = false, onClick = onExportTrace, compact = true
-                )
-                QuickMenuButton(
-                    label = "DBG", selected = debugVisible, onClick = onDebugToggle, compact = true
-                )
+                QuickMenuButton(label = "LOG", selected = false, onClick = onExportDiagnostics)
+                QuickMenuButton(label = "TRACE", selected = false, onClick = onExportTrace)
+                QuickMenuButton(label = "DBG", selected = debugVisible, onClick = onDebugToggle)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 QuickMenuButton(
                     label = if (traceRecording) "СТОП" else "ЗАПИСЬ",
                     selected = traceRecording,
-                    onClick = onTraceToggle,
-                    compact = true
+                    onClick = onTraceToggle
                 )
                 QuickMenuButton(
                     label = if (playbackSpeedMultiplier == 4) "СКОР. 4×" else "СКОР. 1×",
                     selected = playbackSpeedMultiplier == 4,
-                    onClick = onPlaybackSpeedToggle,
-                    compact = true
+                    onClick = onPlaybackSpeedToggle
                 )
             }
         }
@@ -2956,8 +2949,7 @@ private fun QuickMenuButton(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    enabled: Boolean = true,
-    compact: Boolean = false
+    enabled: Boolean = true
 ) {
     Button(
         onClick = onClick,
@@ -2966,10 +2958,6 @@ private fun QuickMenuButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) Color(0xFFB8793D) else Color(0xFF303741),
             contentColor = Color.White
-        ),
-        contentPadding = PaddingValues(
-            horizontal = if (compact) 7.dp else 24.dp,
-            vertical = 6.dp
         )
     ) {
         Text(
