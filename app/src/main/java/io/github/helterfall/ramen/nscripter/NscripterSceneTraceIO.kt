@@ -1,6 +1,5 @@
 package io.github.helterfall.ramen.nscripter
 
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.OutputStream
@@ -89,11 +88,11 @@ internal class NscripterSceneTraceIO(private val directory: java.io.File) {
         data: Map<String, Any?>,
         summary: String? = null
     ) {
-        val safeEvent = sanitize(event).take(MAX_EVENT_CHARS)
-        val payload = LinkedHashMap(data)
-        if (!summary.isNullOrBlank()) payload["summary"] = sanitize(summary).take(MAX_SUMMARY_CHARS)
         synchronized(traceControlLock) {
             if (!recording) return
+            val safeEvent = sanitize(event).take(MAX_EVENT_CHARS)
+            val payload = LinkedHashMap(data)
+            if (!summary.isNullOrBlank()) payload["summary"] = sanitize(summary).take(MAX_SUMMARY_CHARS)
             enqueueWrite("recordTrace:$safeEvent") {
                 appendTraceLocked(safeEvent, payload)
             }

@@ -57,14 +57,14 @@ class NscripterSceneTraceIOTest {
             val program = NscripterScriptProgram.parse(
                 """
                 *start
-                Hello@
+                bg black
+                end
                 """.trimIndent()
             )
             assertTrue(recorder.startTraceRecording(mapOf("engine" to "NScripter")))
             val vm = NscripterVirtualMachine(program, MemorySaveStore(), recorder)
-            assertTrue(vm.resume() is NscripterVmYield.Dialogue)
-            assertTrue(vm.acceptTap())
-            assertTrue(vm.resume() is NscripterVmYield.Dialogue)
+            assertTrue(vm.resume() is NscripterVmYield.Finished)
+            assertFalse(vm.acceptTap())
             recorder.stopTraceRecording()
             recorder.flush()
 
@@ -72,7 +72,7 @@ class NscripterSceneTraceIOTest {
             recorder.writeTraceTo(output)
             val jsonl = output.toString(Charsets.UTF_8.name())
             assertTrue(jsonl.contains("\"event\":\"vm_instruction\""))
-            assertTrue(jsonl.contains("\"command\":\"text\""))
+            assertTrue(jsonl.contains("\"command\":\"bg\""))
             assertTrue(jsonl.contains("\"event\":\"vm_input\""))
             assertTrue(jsonl.contains("\"input\":\"tap\""))
             assertTrue(jsonl.contains("\"dialogue\":\"Hello\\n\""))

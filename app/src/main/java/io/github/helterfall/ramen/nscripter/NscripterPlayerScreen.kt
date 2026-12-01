@@ -519,7 +519,6 @@ fun NscripterPlayerScreen(
         }
             }
         }
-            }
             if (!isLoading && errorMessage == null) {
                 Column(
                     modifier = Modifier
@@ -567,7 +566,6 @@ fun NscripterPlayerScreen(
             }
         }
     }
-}
 
 private fun parseSceneColor(value: String): Int =
     runCatching { android.graphics.Color.parseColor(value) }.getOrDefault(android.graphics.Color.BLACK)

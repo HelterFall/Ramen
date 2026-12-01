@@ -204,22 +204,24 @@ class NscripterVirtualMachine(
             val instructionPc = pc
             val instruction = program.instructions[pc++]
             val args = splitNscripterArguments(instruction.arguments)
-            traceRecorder?.recordTrace(
-                "vm_instruction",
-                linkedMapOf(
-                    "pc" to instructionPc,
-                    "nextPc" to pc,
-                    "sourceLine" to instruction.sourceLine,
-                    "command" to instruction.command,
-                    "arguments" to instruction.arguments.take(4_000),
-                    "speaker" to instruction.speaker,
-                    "waitState" to waitState.name,
-                    "callStack" to callStack.toList(),
-                    "integerVariables" to integerVariables.toSortedMap(),
-                    "stringVariables" to stringVariables.toSortedMap().mapValues { it.value.take(2_000) },
-                    "scene" to scene.toTraceSnapshot()
+            if (traceRecorder?.isTraceRecording == true) {
+                traceRecorder.recordTrace(
+                    "vm_instruction",
+                    linkedMapOf(
+                        "pc" to instructionPc,
+                        "nextPc" to pc,
+                        "sourceLine" to instruction.sourceLine,
+                        "command" to instruction.command,
+                        "arguments" to instruction.arguments.take(4_000),
+                        "speaker" to instruction.speaker,
+                        "waitState" to waitState.name,
+                        "callStack" to callStack.toList(),
+                        "integerVariables" to integerVariables.toSortedMap(),
+                        "stringVariables" to stringVariables.toSortedMap().mapValues { it.value.take(2_000) },
+                        "scene" to scene.toTraceSnapshot()
+                    )
                 )
-            )
+            }
             when (instruction.command) {
                 "text" -> {
                     if (pendingTextClearAfterLine) {
@@ -1049,7 +1051,9 @@ class NscripterVirtualMachine(
     }
 
     private fun recordVmInput(input: String, details: Map<String, Any?> = emptyMap()) {
-        traceRecorder?.recordTrace(
+        val recorder = traceRecorder ?: return
+        if (!recorder.isTraceRecording) return
+        recorder.recordTrace(
             "vm_input",
             linkedMapOf(
                 "input" to input,

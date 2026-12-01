@@ -32,6 +32,7 @@ class NscripterPlayerActivity : ComponentActivity() {
     private var transitionDuration by mutableStateOf(0)
     private var menuVisible by mutableStateOf(false)
     private var traceRecorder: NscripterSceneTraceIO? = null
+    private var activeGameId: String? = null
     private var traceRecording by mutableStateOf(false)
     private var tracePanelVisible by mutableStateOf(false)
 
@@ -154,7 +155,7 @@ class NscripterPlayerActivity : ComponentActivity() {
                             recorder?.startTraceRecording(
                                 mapOf(
                                     "engine" to "NScripter",
-                                    "gameId" to gameId,
+                                    "gameId" to activeGameId,
                                     "sdk" to android.os.Build.VERSION.SDK_INT,
                                     "screenWidth" to screenWidth,
                                     "screenHeight" to screenHeight
@@ -181,6 +182,7 @@ class NscripterPlayerActivity : ComponentActivity() {
             fail("Не передан идентификатор игры.")
             return
         }
+        activeGameId = gameId
         traceRecorder = NscripterSceneTraceIO(
             File(filesDir, "diagnostics/nscripter/$gameId")
         )
