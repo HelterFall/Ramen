@@ -1748,16 +1748,12 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     val isSuna = effectId == 29
     val isRain2 = effectId == 56
     val isRain4 = effectId == 102
-    val isFlash = effectId == 17
     val isCloud = effectId == 82 &&
         (parameters.getOrNull(0) ?: 9_999) == 0 &&
         (parameters.getOrNull(8) ?: 0) == 0
     val haikeiOffset = if (isHaikeiYure) {
         SystemNnnVisualEffectMath.haikeiYureOffset(frame, parameters)
     } else SystemNnnVisualOffset(0f, 0f)
-    val flashState = if (isFlash) {
-        SystemNnnVisualEffectMath.flashState(frame, parameters)
-    } else null
     val sunaFrameBitmap = remember(sprite.bitmap, parameters, frame, isSuna) {
         if (isSuna && !sprite.bitmap.isRecycled) {
             runCatching {
@@ -2489,21 +2485,6 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                 }
             }
         }
-    }
-
-    // FLASH (17) overlays only periodic on-pulses. Persistent FILL is a
-    // separate native layer effect (54), never an implicit FLASH terminal state.
-    flashState?.takeIf { it.drawsFill }?.let { state ->
-        Box(
-            Modifier.fillMaxSize().background(
-                Color(
-                    state.color.red / 255f,
-                    state.color.green / 255f,
-                    state.color.blue / 255f,
-                    1f
-                )
-            )
-        )
     }
 
     // HAIKEIYURE (100), native layer-local mode only. The original layer picture
