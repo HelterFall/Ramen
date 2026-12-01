@@ -1344,7 +1344,7 @@ class SystemNnnPlayerViewModelTest {
 
 
     @Test
-    fun ordinaryDrawModeClearsAnIncompleteOverrapTransitionButKeepsMonotonicId() {
+    fun ordinaryDrawModeKeepsAnIncompleteOverrapTransitionUntilItsDuration() {
         val active = SystemNnnPlayerUiState(
             overrapTransitionId = 7L,
             overrapTransitionType = 0,
@@ -1353,14 +1353,14 @@ class SystemNnnPlayerViewModelTest {
             overrapProgress = 38f / 60f
         )
 
-        val cleared = active.applyNativeDrawMode(startsPreparedOverrap = false)
+        val retained = active.applyNativeDrawMode(startsPreparedOverrap = false)
 
-        assertEquals(7L, cleared.overrapTransitionId)
-        assertEquals(0, cleared.overrapTransitionDurationFrames)
-        assertEquals(0, cleared.overrapFramesElapsed)
-        assertEquals(1f, cleared.overrapProgress, 0f)
-        assertNull(cleared.overrapFromBitmap)
-        assertNull(cleared.overrapToBitmap)
+        assertEquals(7L, retained.overrapTransitionId)
+        assertEquals(60, retained.overrapTransitionDurationFrames)
+        assertEquals(38, retained.overrapFramesElapsed)
+        assertEquals(38f / 60f, retained.overrapProgress, 0.0001f)
+        assertNull(retained.overrapFromBitmap)
+        assertNull(retained.overrapToBitmap)
     }
 
     @Test
