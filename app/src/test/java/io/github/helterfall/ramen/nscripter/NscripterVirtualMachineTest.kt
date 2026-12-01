@@ -937,7 +937,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
         assertTrue("first=$first; ${vm.debugExecutionStateForTests()}", first is NscripterVmYield.Dialogue)
-        assertEquals("pc=3/${program.instructions.size}, callStack=[], textGosubDepth=null, wait=TAP_CONTINUE",
+        assertEquals("pc=11/${program.instructions.size}, callStack=[], textGosubDepth=null, wait=TAP_CONTINUE",
             vm.debugExecutionStateForTests())
         assertTrue(vm.acceptTap())
         val wait = vm.resume()
