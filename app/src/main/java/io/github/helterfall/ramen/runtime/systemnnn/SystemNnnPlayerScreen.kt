@@ -1812,7 +1812,7 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     ) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(
         animationKey, sprite.bitmap, parameters, cloudScreenWidth, cloudScreenHeight,
-        isCloud, cloudFrame, cloudSourcePixels, cloudOutputPixels
+        isCloud, cloudSourcePixels, cloudOutputPixels
     ) {
         val sourcePixels = cloudSourcePixels
         if (!isCloud || sourcePixels == null || cloudOutputPixels.isEmpty()) {
@@ -1820,57 +1820,66 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
             return@LaunchedEffect
         }
 
-        val renderedBitmap = try {
-            cloudRenderMutex.withLock {
-                withContext(Dispatchers.Default) {
-                    val workerContext = currentCoroutineContext()
-                    var createdBitmap: Bitmap? = null
-                    try {
-                        val warped = SystemNnnVisualEffectMath.cloudWarpPixels(
-                            frame = cloudFrame.toLong(),
-                            parameters = parameters,
-                            sourcePixels = sourcePixels,
-                            sourceWidth = sprite.bitmap.width,
-                            sourceHeight = sprite.bitmap.height,
-                            screenWidth = cloudScreenWidth,
-                            screenHeight = cloudScreenHeight,
-                            reusableOutput = cloudOutputPixels,
-                            shouldAbort = { !workerContext.job.isActive }
-                        )
-                        workerContext.ensureActive()
-                        if (warped == null) {
-                            null
-                        } else {
-                            createdBitmap = Bitmap.createBitmap(
-                                warped.pixels, warped.width, warped.height, Bitmap.Config.ARGB_8888
+        // Keep one worker active. While it renders, conflated frame requests retain
+        // only the newest frame instead of canceling useful CPU work or building a queue.
+        snapshotFlow { cloudFrame }.conflate().collect { requestedCloudFrame ->
+            val renderedBitmap = try {
+                cloudRenderMutex.withLock {
+                    withContext(Dispatchers.Default) {
+                        val workerContext = currentCoroutineContext()
+                        var createdBitmap: Bitmap? = null
+                        try {
+                            val warped = SystemNnnVisualEffectMath.cloudWarpPixels(
+                                frame = requestedCloudFrame.toLong(),
+                                parameters = parameters,
+                                sourcePixels = sourcePixels,
+                                sourceWidth = sprite.bitmap.width,
+                                sourceHeight = sprite.bitmap.height,
+                                screenWidth = cloudScreenWidth,
+                                screenHeight = cloudScreenHeight,
+                                reusableOutput = cloudOutputPixels,
+                                shouldAbort = { !workerContext.job.isActive }
                             )
                             workerContext.ensureActive()
-                            createdBitmap
+                            if (warped == null) {
+                                null
+                            } else {
+                                createdBitmap = Bitmap.createBitmap(
+                                    warped.pixels, warped.width, warped.height, Bitmap.Config.ARGB_8888
+                                )
+                                workerContext.ensureActive()
+                                createdBitmap
+                            }
+                        } catch (cancellation: CancellationException) {
+                            createdBitmap?.takeUnless { it.isRecycled }?.recycle()
+                            throw cancellation
                         }
-                    } catch (cancellation: CancellationException) {
-                        createdBitmap?.takeUnless { it.isRecycled }?.recycle()
-                        throw cancellation
                     }
                 }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                SystemNnnDiagnosticLog.active?.recordException(
+                    "cloud_layer_render_failure",
+                    failure,
+                    "layer=${sprite.layerIndex} resource=${sprite.resourceId} params=$parameters"
+                )
+                null
             }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Exception) {
-            SystemNnnDiagnosticLog.active?.recordException(
-                "cloud_layer_render_failure",
-                failure,
-                "layer=${sprite.layerIndex} resource=${sprite.resourceId} params=$parameters"
-            )
-            null
-        }
 
-        try {
-            currentCoroutineContext().ensureActive()
-        } catch (cancellation: CancellationException) {
-            renderedBitmap?.takeUnless { it.isRecycled }?.recycle()
-            throw cancellation
+            try {
+                currentCoroutineContext().ensureActive()
+            } catch (cancellation: CancellationException) {
+                renderedBitmap?.takeUnless { it.isRecycled }?.recycle()
+                throw cancellation
+            }
+            if (requestedCloudFrame == cloudFrame) {
+                cloudBitmap = renderedBitmap
+            } else {
+                // Do not publish a frame that has already been superseded.
+                renderedBitmap?.takeUnless { it.isRecycled }?.recycle()
+            }
         }
-        cloudBitmap = renderedBitmap
     }
     DisposableEffect(cloudBitmap) {
         onDispose {
