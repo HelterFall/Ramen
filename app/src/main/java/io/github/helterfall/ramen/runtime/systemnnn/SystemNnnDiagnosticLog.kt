@@ -30,7 +30,13 @@ class SystemNnnDiagnosticLog(
     private val decoderLogFile: File? = null
 ) {
     private val lock = Any()
+    private val traceControlLock = Any()
     private val recentEntriesLock = Any()
+    @Volatile
+    private var traceRecording = false
+
+    val isTraceRecording: Boolean
+        get() = traceRecording
     private val rejectedWriteCount = AtomicLong(0L)
     private val writer = ThreadPoolExecutor(
         1,
@@ -61,15 +67,20 @@ class SystemNnnDiagnosticLog(
         val safeDetails = sanitize(details).take(MAX_DETAILS_CHARS)
         val line = "${timestamp()} [$safeEvent] $safeDetails"
         rememberEntry(line)
-        enqueueWrite("record") {
-            appendBoundedLog(line)
-            appendTraceLocked(
-                mapOf(
-                    "event" to "log",
-                    "sourceEvent" to safeEvent,
-                    "details" to safeDetails
-                )
-            )
+        synchronized(traceControlLock) {
+            val captureTrace = traceRecording
+            enqueueWrite("record") {
+                appendBoundedLog(line)
+                if (captureTrace) {
+                    appendTraceLocked(
+                        mapOf(
+                            "event" to "log",
+                            "sourceEvent" to safeEvent,
+                            "details" to safeDetails
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -86,15 +97,51 @@ class SystemNnnDiagnosticLog(
         val safeSummary = sanitize(summary).take(MAX_DETAILS_CHARS)
         val line = "${timestamp()} [TRACE:$safeEvent] $safeSummary"
         rememberEntry(line)
-        enqueueWrite("recordTrace") {
+        synchronized(traceControlLock) {
+            if (!traceRecording) return
+            enqueueWrite("recordTrace") {
+                appendTraceLocked(
+                    linkedMapOf(
+                        "event" to safeEvent,
+                        "data" to data
+                    )
+                )
+                appendBoundedLog(line)
+            }
+        }
+    }
+
+    /** Starts a fresh, user-requested capture; stale trace files are not mixed into it. */
+    fun startTraceRecording(): Boolean = synchronized(traceControlLock) {
+        if (traceRecording) return false
+        traceRecording = true
+        enqueueWrite("startTraceRecording") {
+            traceFile.writeText("", Charsets.UTF_8)
+            previousTraceFile.delete()
+            traceSequence = 0L
             appendTraceLocked(
-                linkedMapOf(
-                    "event" to safeEvent,
-                    "data" to data
+                mapOf(
+                    "event" to "trace_recording_started",
+                    "data" to mapOf("source" to "player_controls")
                 )
             )
-            appendBoundedLog(line)
         }
+        true
+    }
+
+    /** Stops accepting trace events after placing the final boundary in the write queue. */
+    fun stopTraceRecording(): Boolean = synchronized(traceControlLock) {
+        if (!traceRecording) return false
+        enqueueWrite("stopTraceRecording") {
+            appendTraceLocked(
+                mapOf(
+                    "event" to "trace_recording_stopped",
+                    "data" to mapOf("source" to "player_controls")
+                )
+            )
+        }
+        traceRecording = false
+        true
     }
 
     fun updateRuntimeSnapshot(snapshot: String) {
