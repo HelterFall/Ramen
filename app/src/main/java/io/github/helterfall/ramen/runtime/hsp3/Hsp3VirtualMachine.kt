@@ -1856,7 +1856,12 @@ class Hsp3VirtualMachine(
                 val source = int(0)
                 val lower = intDefault(1, Int.MIN_VALUE)
                 val upper = intDefault(2, Int.MAX_VALUE)
-                Hsp3RuntimeValue.IntegerValue(source.coerceIn(lower, upper))
+                // Match OpenHSP's ordered lower/upper checks. A reversed range is
+                // invalid as a mathematical interval, but must not throw at runtime.
+                var limited = source
+                if (limited < lower) limited = lower
+                if (limited > upper) limited = upper
+                Hsp3RuntimeValue.IntegerValue(limited)
             }
             0x012 -> Hsp3RuntimeValue.IntegerValue(getEaseInt(int(0), intDefault(1, -1))) // getease()
             0x100 -> Hsp3RuntimeValue.StringValue(string(0)) // str()
@@ -1892,10 +1897,12 @@ class Hsp3VirtualMachine(
             }
             0x189 -> {
                 val source = double(0)
-                Hsp3RuntimeValue.DoubleValue(
-                    source.coerceIn(doubleDefault(1, Double.NEGATIVE_INFINITY),
-                        doubleDefault(2, Double.POSITIVE_INFINITY))
-                )
+                val lower = doubleDefault(1, Double.NEGATIVE_INFINITY)
+                val upper = doubleDefault(2, Double.POSITIVE_INFINITY)
+                var limited = source
+                if (limited < lower) limited = lower
+                if (limited > upper) limited = upper
+                Hsp3RuntimeValue.DoubleValue(limited)
             }
             0x18A -> Hsp3RuntimeValue.DoubleValue(double(0).pow(double(1)))
             else -> throw IOException("Unsupported HSP built-in function ID $functionId.")
