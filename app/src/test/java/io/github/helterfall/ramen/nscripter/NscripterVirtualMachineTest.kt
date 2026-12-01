@@ -947,8 +947,8 @@ class NscripterVirtualMachineTest {
             if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
             val result = vm.resume()
             assertTrue(
-                result is NscripterVmYield.Dialogue,
-                "selection=$selection yielded $result; scene=${vm.snapshot()}"
+                "selection=$selection yielded $result; scene=${vm.snapshot()}",
+                result is NscripterVmYield.Dialogue
             )
             return (result as NscripterVmYield.Dialogue).scene.dialogue
         }
@@ -1147,6 +1147,7 @@ class NscripterVirtualMachineTest {
         assertTrue(vm.acceptTap())
         val result = vm.resume()
         assertTrue(result is NscripterVmYield.Dialogue)
+        System.err.println("NSCRIPTER_CURSOR_DIAGNOSTIC=" + (result as NscripterVmYield.Dialogue).scene.dialogue)
         assertEquals("Hello\ncursor-12-36", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
