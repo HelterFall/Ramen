@@ -50,6 +50,7 @@ import androidx.webkit.WebViewClientCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.helterfall.ramen.library.GameRecord
+import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -71,16 +72,10 @@ class Html5PlayerActivity : ComponentActivity() {
             return
         }
 
-        val gameDirectory = File(filesDir, game.relativeDirectory)
-        val gamesRoot = File(filesDir, "games")
-        val safeDirectory = runCatching { gameDirectory.canonicalFile }.getOrNull()
-        val safeGamesRoot = runCatching { gamesRoot.canonicalFile }.getOrNull()
+        val safeDirectory = runCatching {
+            GameStorage.resolveGameDirectory(applicationContext, game)
+        }.getOrNull()
         val indexFile = safeDirectory?.let { File(it, "index.html") }
-
-        val directoryIsContained = safeDirectory != null &&
-            safeGamesRoot != null &&
-            safeDirectory.toPath().startsWith(safeGamesRoot.toPath()) &&
-            safeDirectory != safeGamesRoot
 
         val entryPointIsContained = safeDirectory != null &&
             indexFile != null &&
@@ -88,7 +83,7 @@ class Html5PlayerActivity : ComponentActivity() {
                 .getOrDefault(false) &&
             indexFile.isFile
 
-        if (!directoryIsContained || !entryPointIsContained) {
+        if (!entryPointIsContained) {
             finish()
             return
         }
