@@ -1275,7 +1275,7 @@ class SystemNnnVisualEffectMathTest {
         assertEquals(3, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(60_000_000L, 17))
         assertEquals(60, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(1_020_000_000L, 17))
         assertEquals(0, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(-1L, 17))
-        assertEquals(1, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(1L, 0))
+        assertEquals(1, SystemNnnVisualEffectMath.cloudFrameForElapsedNanos(1_000_000L, 0))
     }
     @Test
     fun cloudWarpPixelsReusesTheProvidedOutputBufferWithoutChangingItsPixelMap() {
