@@ -138,7 +138,7 @@ fun RamenApp() {
     }
     val isFullAuditBusy = auditSnapshot.isRunning
     val stagedAuditReady = auditSnapshot.hasStagedReport &&
-        fullGameAuditStagingFile?.isFile == true && (fullGameAuditStagingFile?.length() ?: 0L) > 0L
+        fullGameAuditStagingFile?.let { it.isFile && it.length() > 0L } == true
     // Do not let a second scan overwrite a completed report awaiting export.
     val isBusy = isImporting || isExportingStructure || isFullAuditBusy || stagedAuditReady
     var statusMessage by remember {
@@ -467,7 +467,7 @@ fun RamenApp() {
         if (uri == null) {
             // Cancelling the Android picker must not throw away a completed scan.
             val title = auditSnapshot.title.ifBlank { "System-NNN" }
-            val message = "Выбор места сохранения отменён. Готовый JSON остался внутри приложения."
+            val message = "Выбор места экспорта отменён. JSON остался в Documents/RamenData/${GameStorage.safeGameDataDirectoryName(title)}/."
             SystemNnnFullGameAuditStateStore.update(
                 context,
                 SystemNnnFullGameAuditStateStore.STATUS_READY,
@@ -512,7 +512,7 @@ fun RamenApp() {
                     title,
                     "Не удалось запустить сохранение: " +
                         (failure.message ?: failure.javaClass.simpleName) +
-                        ". Готовый JSON остался внутри приложения.",
+                        ". JSON остался в Documents/RamenData/${GameStorage.safeGameDataDirectoryName(title)}/.",
                     1f,
                     (fullGameAuditStagingFile?.length() ?: 0L)
                 )
