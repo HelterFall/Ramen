@@ -1387,6 +1387,31 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun nativeScreenBufferAndBgscrUsePrimarySizeForZeroDimensions() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun command(id: Int, vararg args: Int) = Hsp3Instruction.NativeCommand(
+            Hsp3BytecodeDecoder.TYPE_EXTCMD, id, args.map { integer(it) }
+        )
+
+        val graphics = RecordingGraphics()
+        val snapshot = Hsp3VirtualMachine(graphics).runSlice(
+            listOf(
+                command(Hsp3CommandIds.SCREEN, 1, 0, 0, 2, -100, -100),
+                command(Hsp3CommandIds.BUFFER, 2, 0, 0),
+                command(Hsp3CommandIds.BGSCREEN, 3, 0, 0),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(graphics.calls.contains("screen:1:800x600"))
+        assertTrue(graphics.calls.contains("buffer:2:800x600"))
+        assertTrue(graphics.calls.contains("buffer:3:800x600"))
+    }
+
+    @Test
     fun nativeWindowAndDrawingCommandsAcceptMultipleWindowIds() {
         fun integer(value: Int) = Hsp3Expression(Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value)))
         fun command(id: Int, vararg args: Int) = Hsp3Instruction.NativeCommand(
