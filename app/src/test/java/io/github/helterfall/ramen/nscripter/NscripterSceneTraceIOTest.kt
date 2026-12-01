@@ -75,7 +75,7 @@ class NscripterSceneTraceIOTest {
             assertTrue(jsonl.contains("\"command\":\"bg\""))
             assertTrue(jsonl.contains("\"event\":\"vm_input\""))
             assertTrue(jsonl.contains("\"input\":\"tap\""))
-            assertTrue(jsonl.contains("\"dialogue\":\"Hello\\n\""))
+            assertTrue(jsonl.contains("\"backgroundColor\":\"#000000\""))
         } finally {
             recorder.shutdownAfterPendingWrites()
             directory.deleteRecursively()

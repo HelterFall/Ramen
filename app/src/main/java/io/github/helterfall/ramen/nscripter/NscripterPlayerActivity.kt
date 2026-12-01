@@ -35,6 +35,8 @@ class NscripterPlayerActivity : ComponentActivity() {
     private var activeGameId: String? = null
     private var traceRecording by mutableStateOf(false)
     private var tracePanelVisible by mutableStateOf(false)
+    private var scriptInstructionCount = 0
+    private var scriptLabelCount = 0
 
     private val traceExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/x-ndjson")
@@ -158,7 +160,9 @@ class NscripterPlayerActivity : ComponentActivity() {
                                     "gameId" to activeGameId,
                                     "sdk" to android.os.Build.VERSION.SDK_INT,
                                     "screenWidth" to screenWidth,
-                                    "screenHeight" to screenHeight
+                                    "screenHeight" to screenHeight,
+                                    "instructionCount" to scriptInstructionCount,
+                                    "labelCount" to scriptLabelCount
                                 )
                             ) == true
                         } else {
@@ -219,6 +223,8 @@ class NscripterPlayerActivity : ComponentActivity() {
                         resources = resourceRepository
                         screenWidth = program.screenWidth
                         screenHeight = program.screenHeight
+                        scriptInstructionCount = program.instructions.size
+                        scriptLabelCount = program.labels.size
                         vm = virtualMachine
                         audioPlayer = audio
                         loading = false
@@ -300,7 +306,8 @@ class NscripterPlayerActivity : ComponentActivity() {
                     "timedWaitMillis" to (yield as? NscripterVmYield.TimedWait)?.milliseconds,
                     "effectDurationMillis" to (yield as? NscripterVmYield.Frame)?.effectDurationMillis,
                     "effectType" to (yield as? NscripterVmYield.Frame)?.effectType,
-                    "scene" to yield.sceneForTrace().toTraceSnapshot()
+                    "scene" to yield.sceneForTrace().toTraceSnapshot(),
+                    "execution" to engine.traceExecutionSnapshot()
                 )
             )
             when (yield) {
@@ -368,7 +375,8 @@ class NscripterPlayerActivity : ComponentActivity() {
             mapOf(
                 "type" to if (fromRightClick) "right_click_or_two_finger" else "back",
                 "menuVisible" to menuVisible,
-                "scene" to scene.toTraceSnapshot()
+                "scene" to scene.toTraceSnapshot(),
+                "execution" to engine.traceExecutionSnapshot()
             )
         )
         if (menuVisible) {
@@ -455,6 +463,7 @@ class NscripterPlayerActivity : ComponentActivity() {
     }
 
     private fun fail(message: String) {
+        traceRecorder?.recordTrace("startup_failure", mapOf("message" to message))
         mainHandler.post {
             loading = false
             error = message

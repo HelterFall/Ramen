@@ -42,7 +42,7 @@ internal class NscripterSceneTraceIO(private val directory: java.io.File) {
         1,
         0L,
         TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(MAX_PENDING_WRITES),
+        ArrayBlockingQueue<Runnable>(MAX_PENDING_WRITES),
         { runnable -> Thread(runnable, "RamenSceneTraceIO").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
@@ -129,7 +129,7 @@ internal class NscripterSceneTraceIO(private val directory: java.io.File) {
 
     fun flush() {
         try {
-            writer.submit { }.get()
+            writer.submit(Runnable { }).get()
         } catch (failure: Exception) {
             throw IOException("Could not flush pending NScripter trace writes.", failure)
         }

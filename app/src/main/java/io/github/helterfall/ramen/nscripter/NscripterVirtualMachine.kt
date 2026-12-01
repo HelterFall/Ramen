@@ -208,8 +208,8 @@ class NscripterVirtualMachine(
                 traceRecorder.recordTrace(
                     "vm_instruction",
                     linkedMapOf(
-                        "pc" to instructionPc,
-                        "nextPc" to pc,
+                        "pcBefore" to instructionPc,
+                        "pcAfterFetch" to pc,
                         "sourceLine" to instruction.sourceLine,
                         "command" to instruction.command,
                         "arguments" to instruction.arguments.take(4_000),
@@ -1070,6 +1070,23 @@ class NscripterVirtualMachine(
         audioActions.clear()
         return copy
     }
+
+    fun traceExecutionSnapshot(): Map<String, Any?> = linkedMapOf(
+        "programCounter" to pc,
+        "instructionCount" to program.instructions.size,
+        "waitState" to waitState.name,
+        "callStack" to callStack.toList(),
+        "integerVariables" to integerVariables.toSortedMap(),
+        "stringVariables" to stringVariables.toSortedMap().mapValues { it.value.take(2_000) },
+        "skipMode" to skipMode,
+        "autoMode" to autoMode,
+        "autoModeTimeMillis" to autoModeTimeMillis,
+        "selectedDefaultSpeed" to selectedDefaultSpeed,
+        "defaultSpeeds" to defaultSpeeds,
+        "archiveEnabled" to archiveEnabled,
+        "textGosubDestination" to textGosubDestination,
+        "rightClickGosubDestination" to rightClickGosubDestination
+    )
 
     fun snapshot(): NscripterSceneState = scene
     fun saveSlots(): Int = saveCapacity
