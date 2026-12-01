@@ -311,7 +311,9 @@ internal object SystemNnnVisualEffectMath {
         sourceWidth: Int,
         sourceHeight: Int,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        reusableOutput: IntArray? = null,
+        shouldAbort: () -> Boolean = { false }
     ): SystemNnnCloudPixels? {
         if (sourceWidth <= 0 || sourceHeight <= 0 || screenWidth <= 0 || screenHeight <= 0) return null
         if (sourcePixels.size.toLong() < sourceWidth.toLong() * sourceHeight.toLong()) return null
@@ -321,6 +323,8 @@ internal object SystemNnnVisualEffectMath {
         val rows = (parameters.getOrNull(1) ?: 200).coerceIn(1, screenHeight)
         val pixelCount = screenWidth.toLong() * rows.toLong()
         if (pixelCount <= 0L || pixelCount > 24_000_000L) return null
+        if (reusableOutput != null && reusableOutput.size < pixelCount.toInt()) return null
+        if (shouldAbort()) return null
 
         val height = (parameters.getOrNull(4) ?: 200).toDouble()
         val nearDistance = (parameters.getOrNull(5) ?: 100).coerceAtLeast(1).toDouble()
@@ -367,13 +371,16 @@ internal object SystemNnnVisualEffectMath {
         val subGreenValue = (-greenOperand.toLong()).coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val subBlueValue = (-blueOperand.toLong()).coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
-        val output = IntArray(pixelCount.toInt())
+        val output = reusableOutput ?: IntArray(pixelCount.toInt())
         val screenHalf = screenWidth / 2
         val sourceFixedWidth = sourceWidth.toLong() shl 16
         val startXHighBase = screenHalf.toLong() + movementX / 100L
         val startXLowBase = ((movementX % 100L) * 65_536L) / 100L
 
         for (row in 0 until rows) {
+            // The renderer runs on Dispatchers.Default; check once per row so a
+            // superseded animation frame releases its shared scratch buffer promptly.
+            if (shouldAbort()) return null
             val hk = (row + 1).toDouble() * h2 / rows.toDouble()
             val denominator = height - hk
             if (denominator <= 0.0) return null
