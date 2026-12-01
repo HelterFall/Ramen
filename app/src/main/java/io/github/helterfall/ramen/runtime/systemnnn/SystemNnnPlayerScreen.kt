@@ -68,6 +68,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
@@ -1734,9 +1741,8 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
     }
 
     var cloudFrame by remember(animationKey) { mutableIntStateOf(0) }
-    // CEffectCloud::Print only advances m_x/m_y after CAllEffect::CountUp
-    // has incremented count. With para[0] == countMax == 0, native count
-    // never advances and CLOUD is a static perspective layer.
+    // The original scene's CountMax=0 CLOUD mode is intentionally continuous:
+    // its software animation clock stays independent of DRAW and player input.
     val cloudCanAdvance = isCloud && SystemNnnVisualEffectMath.cloudShouldAdvance(
         parameters.firstOrNull() ?: 9_999
     )
@@ -1751,44 +1757,128 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         }
     }
 
-    val cloudBitmap = remember(
-        sprite.bitmap, parameters, referenceWidth, referenceHeight, isCloud, cloudFrame
+    // Source pixels are extracted once for this native bitmap, not once per cloud tick.
+    var cloudSourcePixels by remember(sprite.bitmap) { mutableStateOf<IntArray?>(null) }
+    LaunchedEffect(sprite.bitmap, isCloud) {
+        cloudSourcePixels = null
+        if (!isCloud) return@LaunchedEffect
+        val sourceBitmap = sprite.bitmap
+        cloudSourcePixels = try {
+            withContext(Dispatchers.Default) {
+                if (sourceBitmap.isRecycled) {
+                    null
+                } else {
+                    IntArray(sourceBitmap.width * sourceBitmap.height).also { pixels ->
+                        sourceBitmap.getPixels(
+                            pixels, 0, sourceBitmap.width,
+                            0, 0, sourceBitmap.width, sourceBitmap.height
+                        )
+                    }
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            SystemNnnDiagnosticLog.active?.recordException(
+                "cloud_layer_source_copy_failure",
+                failure,
+                "layer=${sprite.layerIndex} resource=${sprite.resourceId}"
+            )
+            null
+        }
+    }
+
+    val cloudScreenWidth = referenceWidth.roundToInt().coerceAtLeast(1)
+    val cloudScreenHeight = referenceHeight.roundToInt().coerceAtLeast(1)
+    val cloudOutputRows = (parameters.getOrNull(1) ?: 200).coerceIn(1, cloudScreenHeight)
+    val cloudOutputSize = cloudScreenWidth.toLong() * cloudOutputRows.toLong()
+    val cloudOutputPixels = remember(
+        sprite.bitmap, parameters, cloudScreenWidth, cloudOutputRows, isCloud
     ) {
-        if (isCloud && !sprite.bitmap.isRecycled) {
-            runCatching {
-                val sourcePixels = IntArray(sprite.bitmap.width * sprite.bitmap.height)
-                sprite.bitmap.getPixels(
-                    sourcePixels, 0, sprite.bitmap.width,
-                    0, 0, sprite.bitmap.width, sprite.bitmap.height
-                )
-                val warped = SystemNnnVisualEffectMath.cloudWarpPixels(
-                    frame = cloudFrame.toLong(),
-                    parameters = parameters,
-                    sourcePixels = sourcePixels,
-                    sourceWidth = sprite.bitmap.width,
-                    sourceHeight = sprite.bitmap.height,
-                    screenWidth = referenceWidth.roundToInt().coerceAtLeast(1),
-                    screenHeight = referenceHeight.roundToInt().coerceAtLeast(1)
-                ) ?: return@runCatching null
-                Bitmap.createBitmap(
-                    warped.pixels, warped.width, warped.height, Bitmap.Config.ARGB_8888
-                )
-            }.onFailure { failure ->
-                SystemNnnDiagnosticLog.active?.recordException(
-                    "cloud_layer_render_failure",
-                    failure,
-                    "layer=${sprite.layerIndex} resource=${sprite.resourceId} params=$parameters"
-                )
-            }.getOrNull()
-        } else null
+        if (isCloud && cloudOutputSize in 1L..24_000_000L) {
+            IntArray(cloudOutputSize.toInt())
+        } else {
+            IntArray(0)
+        }
+    }
+    // The same scratch array can be reused safely because canceled frames check
+    // their Job once per row and the mutex prevents overlapping writes.
+    val cloudRenderMutex = remember(
+        sprite.bitmap, parameters, cloudScreenWidth, cloudOutputRows, isCloud
+    ) { Mutex() }
+
+    var cloudBitmap by remember(
+        animationKey, sprite.bitmap, parameters, cloudScreenWidth, cloudScreenHeight, isCloud
+    ) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(
+        animationKey, sprite.bitmap, parameters, cloudScreenWidth, cloudScreenHeight,
+        isCloud, cloudFrame, cloudSourcePixels, cloudOutputPixels
+    ) {
+        val sourcePixels = cloudSourcePixels
+        if (!isCloud || sourcePixels == null || cloudOutputPixels.isEmpty()) {
+            cloudBitmap = null
+            return@LaunchedEffect
+        }
+
+        val renderedBitmap = try {
+            cloudRenderMutex.withLock {
+                withContext(Dispatchers.Default) {
+                    val workerContext = currentCoroutineContext()
+                    var createdBitmap: Bitmap? = null
+                    try {
+                        val warped = SystemNnnVisualEffectMath.cloudWarpPixels(
+                            frame = cloudFrame.toLong(),
+                            parameters = parameters,
+                            sourcePixels = sourcePixels,
+                            sourceWidth = sprite.bitmap.width,
+                            sourceHeight = sprite.bitmap.height,
+                            screenWidth = cloudScreenWidth,
+                            screenHeight = cloudScreenHeight,
+                            reusableOutput = cloudOutputPixels,
+                            shouldAbort = { !workerContext.job.isActive }
+                        )
+                        workerContext.ensureActive()
+                        if (warped == null) {
+                            null
+                        } else {
+                            createdBitmap = Bitmap.createBitmap(
+                                warped.pixels, warped.width, warped.height, Bitmap.Config.ARGB_8888
+                            )
+                            workerContext.ensureActive()
+                            createdBitmap
+                        }
+                    } catch (cancellation: CancellationException) {
+                        createdBitmap?.takeUnless { it.isRecycled }?.recycle()
+                        throw cancellation
+                    }
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            SystemNnnDiagnosticLog.active?.recordException(
+                "cloud_layer_render_failure",
+                failure,
+                "layer=${sprite.layerIndex} resource=${sprite.resourceId} params=$parameters"
+            )
+            null
+        }
+
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (cancellation: CancellationException) {
+            renderedBitmap?.takeUnless { it.isRecycled }?.recycle()
+            throw cancellation
+        }
+        cloudBitmap = renderedBitmap
     }
     DisposableEffect(cloudBitmap) {
         onDispose {
             if (cloudBitmap != null && !cloudBitmap.isRecycled) cloudBitmap.recycle()
         }
     }
-    LaunchedEffect(isCloud, cloudBitmap) {
-        if (isCloud && cloudBitmap == null) {
+    LaunchedEffect(isCloud, cloudBitmap, cloudSourcePixels) {
+        if (isCloud && cloudSourcePixels != null && cloudBitmap == null) {
             SystemNnnDiagnosticLog.active?.recordTrace(
                 "scene_fallback",
                 mapOf(
@@ -1892,7 +1982,11 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         movedRect,
         stretchAlpha
     ) {
-        if (effectId != null) {
+        // Per-frame CLOUD trace payloads are useful only while an explicit capture
+        // is running; avoid timestamping/serializing a large map on every idle tick.
+        if (effectId != null && (
+            !isCloud || SystemNnnDiagnosticLog.active?.isTraceRecording == true
+        )) {
             SystemNnnDiagnosticLog.active?.recordTrace(
                 "layer_animation_frame",
                 mapOf(
