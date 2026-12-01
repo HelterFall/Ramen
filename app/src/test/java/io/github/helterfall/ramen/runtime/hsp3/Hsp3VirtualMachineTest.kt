@@ -1265,6 +1265,29 @@ class Hsp3VirtualMachineTest {
         }
     }
 
+
+    @Test
+    fun varptrReturnsSandboxedVirtualAddressAndSetsStrsize() {
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.SetInt(20, 123),
+                Hsp3Instruction.Assign(
+                    0, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    Hsp3Expression(Hsp3ExpressionNode.Function(0x00C, listOf(variable(20))))
+                ),
+                Hsp3Instruction.Assign(
+                    1, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    Hsp3Expression(Hsp3ExpressionNode.SystemVariable(6))
+                ),
+                Hsp3Instruction.End
+            )
+        )
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue((snapshot.variables[0] ?: 0) >= 0x10000)
+        assertEquals(Int.SIZE_BYTES, snapshot.variables[1])
+    }
+
     private class RecordingAudio : Hsp3AudioPlayer {
         val calls = mutableListOf<String>()
         override fun load(bank: Int, encodedAudio: ByteArray, mode: Int) {

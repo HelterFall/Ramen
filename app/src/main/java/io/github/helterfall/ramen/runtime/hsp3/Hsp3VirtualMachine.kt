@@ -291,6 +291,9 @@ class Hsp3VirtualMachine(
 
     private val variables = linkedMapOf<Int, Hsp3RuntimeValue>()
     private val arrayDefaultValues = linkedMapOf<Int, Hsp3RuntimeValue>()
+    /** Stable sandbox addresses returned by varptr(); native imports never dereference them. */
+    private val variablePointerHandles = linkedMapOf<Pair<Int, List<Int>>, Int>()
+    private var nextVariablePointerHandle = 0x10000
     private var selectedNoteReference: Hsp3VariableReference? = null
     private var previousNoteReference: Hsp3VariableReference? = null
     private val commandEventTargets = linkedMapOf<Int, Int>()
@@ -1896,6 +1899,27 @@ class Hsp3VirtualMachine(
         variableReferences: List<Hsp3VariableReference?>,
         arguments: List<Hsp3RuntimeValue?>
     ): Hsp3RuntimeValue {
+        if (functionId == 0x00C) {
+            val reference = variableReferences.firstOrNull()
+                ?: throw IOException("HSP varptr() requires a variable reference.")
+            val indices = reference.indices.map { evaluate(it).asInt() }
+            val dimensions = arrayDimensions[reference.index]
+            val resolvedIndices = when {
+                indices.isNotEmpty() -> resolveArrayIndices(reference.index, indices)
+                dimensions != null -> List(dimensions.size) { 0 }
+                else -> emptyList()
+            }
+            val currentValue = if (dimensions == null && resolvedIndices.isEmpty()) {
+                valueOf(reference.index)
+            } else {
+                readVariable(reference.index, resolvedIndices)
+            }
+            val blockSize = variableElementByteSize(reference.index, resolvedIndices, currentValue)
+            stringSize = blockSize
+            return Hsp3RuntimeValue.IntegerValue(
+                virtualVariablePointer(reference.index, resolvedIndices, blockSize)
+            )
+        }
         if (functionId in 0x003..0x006) {
             val reference = variableReferences.firstOrNull()
                 ?: throw IOException("HSP length() requires a variable reference.")
@@ -1907,6 +1931,43 @@ class Hsp3VirtualMachine(
             return Hsp3RuntimeValue.IntegerValue(length)
         }
         return evaluateFunction(functionId, arguments)
+    }
+
+    /**
+     * OpenHSP exposes a native PVal address. In this sandbox a deterministic
+     * virtual handle preserves varptr's value/strsize contract without leaking
+     * JVM pointers or allowing native code to dereference host memory.
+     */
+    private fun virtualVariablePointer(index: Int, indices: List<Int>, byteSize: Int): Int {
+        val key = index to indices.toList()
+        return variablePointerHandles.getOrPut(key) {
+            val address = nextVariablePointerHandle
+            val stride = maxOf(16L, ((byteSize.toLong() + 15L) / 16L) * 16L)
+            if (address.toLong() + stride > Int.MAX_VALUE.toLong()) {
+                throw IOException("HSP virtual varptr address space is exhausted.")
+            }
+            nextVariablePointerHandle = (address.toLong() + stride).toInt()
+            address
+        }
+    }
+
+    private fun variableElementByteSize(
+        index: Int,
+        indices: List<Int>,
+        value: Hsp3RuntimeValue
+    ): Int {
+        if (indices.isEmpty()) stringBuffers[index]?.let { return it.size }
+        val key = index to indices.toList()
+        stringArrayBuffers[key]?.let { return it.size }
+        stringArrayBufferSizes[index]?.let { return it }
+        return when (value) {
+            is Hsp3RuntimeValue.StringValue ->
+                value.value.toByteArray(Hsp3StringEncoding.WINDOWS_31J).size + 1
+            is Hsp3RuntimeValue.DoubleValue -> java.lang.Double.BYTES
+            is Hsp3RuntimeValue.IntegerValue, is Hsp3RuntimeValue.LabelValue -> Int.SIZE_BYTES
+            is Hsp3RuntimeValue.ModuleValue ->
+                throw IOException("HSP varptr() does not expose module instances as byte buffers.")
+        }
     }
 
     private fun setEase(type: Int, start: Double, end: Double) {
