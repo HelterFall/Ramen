@@ -1,11 +1,13 @@
 package io.github.helterfall.ramen.nscripter
 
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,6 +31,36 @@ class NscripterPlayerActivity : ComponentActivity() {
     private var timedWaitToken by mutableStateOf(0)
     private var transitionDuration by mutableStateOf(0)
     private var menuVisible by mutableStateOf(false)
+    private var traceRecorder: NscripterSceneTraceIO? = null
+    private var traceRecording by mutableStateOf(false)
+    private var tracePanelVisible by mutableStateOf(false)
+
+    private val traceExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-ndjson")
+    ) { uri ->
+        if (uri != null) exportTrace(uri)
+    }
+
+    private fun exportTrace(destination: Uri) {
+        try {
+            val recorder = traceRecorder ?: throw IOException("NScripter trace recorder is unavailable.")
+            val output = contentResolver.openOutputStream(destination)
+                ?: throw IOException("Android did not provide an output stream for the trace.")
+            output.use { recorder.writeTraceTo(it) }
+            android.widget.Toast.makeText(
+                this,
+                "Трасса NScripter сохранена как ramen_scene_trace.jsonl.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        } catch (failure: Exception) {
+            traceRecorder?.recordException("trace_export_failure", failure)
+            android.widget.Toast.makeText(
+                this,
+                "Не удалось экспортировать трассу: " + (failure.message ?: "ошибка файла."),
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,17 +85,41 @@ class NscripterPlayerActivity : ComponentActivity() {
                     isEnded = ended,
                     errorMessage = error,
                     onTap = {
+                        traceRecorder?.recordTrace(
+                            "android_input",
+                            mapOf("type" to "tap", "scene" to scene.toTraceSnapshot())
+                        )
                         if (vm?.acceptTap() == true) {
                             timedWait = null
                             timedWaitToken++
                             advance()
                         }
                     },
-                    onButton = { vm?.acceptButton(it); advance() },
-                    onTextButton = { vm?.acceptButton(it); advance() },
-                    onWheel = { vm?.acceptButton(it); advance() },
-                    onChoice = { vm?.acceptChoice(it); advance() },
+                    onButton = {
+                        traceRecorder?.recordTrace("android_input", mapOf("type" to "button", "number" to it))
+                        vm?.acceptButton(it)
+                        advance()
+                    },
+                    onTextButton = {
+                        traceRecorder?.recordTrace("android_input", mapOf("type" to "text_button", "number" to it))
+                        vm?.acceptButton(it)
+                        advance()
+                    },
+                    onWheel = {
+                        traceRecorder?.recordTrace("android_input", mapOf("type" to "wheel", "direction" to it))
+                        vm?.acceptButton(it)
+                        advance()
+                    },
+                    onChoice = {
+                        traceRecorder?.recordTrace("android_input", mapOf("type" to "choice", "index" to it))
+                        vm?.acceptChoice(it)
+                        advance()
+                    },
                     onMenu = { action ->
+                        traceRecorder?.recordTrace(
+                            "android_input",
+                            mapOf("type" to "rmenu_selection", "action" to action)
+                        )
                         val handled = vm?.performMenuAction(action) == true
                         if (action.equals("rmenu", ignoreCase = true) && handled) {
                             menuVisible = true
@@ -77,11 +133,44 @@ class NscripterPlayerActivity : ComponentActivity() {
                     menuVisible = menuVisible,
                     onToggleMenu = { menuVisible = !menuVisible },
                     onTimedWaitComplete = {
+                        traceRecorder?.recordTrace(
+                            "android_input",
+                            mapOf("type" to "timed_wait_complete", "scene" to scene.toTraceSnapshot())
+                        )
                         vm?.completeTimedWait()
                         timedWait = null
                         timedWaitToken++
                         transitionDuration = 0
                         advance()
+                    },
+                    traceRecording = traceRecording,
+                    tracePanelVisible = tracePanelVisible,
+                    onTracePanelToggle = {
+                        tracePanelVisible = !tracePanelVisible
+                    },
+                    onTraceRecordingChanged = { recording ->
+                        val recorder = traceRecorder
+                        val changed = if (recording) {
+                            recorder?.startTraceRecording(
+                                mapOf(
+                                    "engine" to "NScripter",
+                                    "gameId" to gameId,
+                                    "sdk" to android.os.Build.VERSION.SDK_INT,
+                                    "screenWidth" to screenWidth,
+                                    "screenHeight" to screenHeight
+                                )
+                            ) == true
+                        } else {
+                            recorder?.stopTraceRecording(mapOf("source" to "player_controls")) == true
+                        }
+                        if (changed) traceRecording = recording
+                    },
+                    onExportTrace = {
+                        traceRecorder?.recordTrace(
+                            "trace_export_requested",
+                            mapOf("scene" to scene.toTraceSnapshot())
+                        )
+                        traceExportLauncher.launch("ramen_scene_trace.jsonl")
                     }
                 )
             }
@@ -92,6 +181,18 @@ class NscripterPlayerActivity : ComponentActivity() {
             fail("Не передан идентификатор игры.")
             return
         }
+        traceRecorder = NscripterSceneTraceIO(
+            File(filesDir, "diagnostics/nscripter/$gameId")
+        )
+        traceRecorder?.recordTrace(
+            "session_created",
+            mapOf(
+                "gameId" to gameId,
+                "sdk" to android.os.Build.VERSION.SDK_INT,
+                "manufacturer" to android.os.Build.MANUFACTURER,
+                "model" to android.os.Build.MODEL
+            )
+        )
         startupExecutor.execute {
             try {
                 val directory = resolveGameDirectory(gameId)
@@ -106,7 +207,7 @@ class NscripterPlayerActivity : ComponentActivity() {
                     File(cacheDir, "nscripter-$gameId")
                 )
                 val saveStore = FileNscripterSaveStore(File(filesDir, "saves/nscripter/$gameId"))
-                val virtualMachine = NscripterVirtualMachine(program, saveStore)
+                val virtualMachine = NscripterVirtualMachine(program, saveStore, traceRecorder)
                 val audio = NscripterAudioPlayer(this, resourceRepository)
                 mainHandler.post {
                     if (isFinishing || isDestroyed) {
@@ -120,6 +221,18 @@ class NscripterPlayerActivity : ComponentActivity() {
                         audioPlayer = audio
                         loading = false
                         menuVisible = false
+                        traceRecorder?.recordTrace(
+                            "script_loaded",
+                            mapOf(
+                                "instructionCount" to program.instructions.size,
+                                "labelCount" to program.labels.size,
+                                "screenWidth" to program.screenWidth,
+                                "screenHeight" to program.screenHeight,
+                                "sourceFiles" to sources.map {
+                                    mapOf("path" to it.relativePath, "encoding" to it.encoding, "mode" to it.mode)
+                                }
+                            )
+                        )
                         advance()
                     }
                 }
@@ -177,11 +290,22 @@ class NscripterPlayerActivity : ComponentActivity() {
         val engine = vm ?: return
         timedWait = null
         try {
-            when (val yield = engine.resume()) {
+            val yield = engine.resume()
+            traceRecorder?.recordTrace(
+                "vm_yield",
+                linkedMapOf(
+                    "yieldType" to yield.javaClass.simpleName,
+                    "timedWaitMillis" to (yield as? NscripterVmYield.TimedWait)?.milliseconds,
+                    "effectDurationMillis" to (yield as? NscripterVmYield.Frame)?.effectDurationMillis,
+                    "effectType" to (yield as? NscripterVmYield.Frame)?.effectType,
+                    "scene" to yield.sceneForTrace().toTraceSnapshot()
+                )
+            )
+            when (yield) {
                 is NscripterVmYield.Frame -> {
                     transitionDuration = yield.effectDurationMillis
                     scene = yield.scene
-                    audioPlayer?.apply(engine.takeAudioActions())
+                    applyAudioActions(engine)
                     if (yield.effectDurationMillis > 0) {
                         timedWait = yield.effectDurationMillis
                         timedWaitToken++
@@ -192,34 +316,39 @@ class NscripterPlayerActivity : ComponentActivity() {
                 is NscripterVmYield.Dialogue -> {
                     transitionDuration = 0
                     scene = yield.scene
-                    audioPlayer?.apply(engine.takeAudioActions())
+                    applyAudioActions(engine)
                 }
                 is NscripterVmYield.TimedWait -> {
                     transitionDuration = 0
                     scene = yield.scene
                     timedWait = yield.milliseconds
                     timedWaitToken++
-                    audioPlayer?.apply(engine.takeAudioActions())
+                    applyAudioActions(engine)
                 }
                 is NscripterVmYield.ButtonWait -> {
                     transitionDuration = 0
                     scene = yield.scene
-                    audioPlayer?.apply(engine.takeAudioActions())
+                    applyAudioActions(engine)
                 }
                 is NscripterVmYield.ChoiceWait -> {
                     transitionDuration = 0
                     scene = yield.scene
-                    audioPlayer?.apply(engine.takeAudioActions())
+                    applyAudioActions(engine)
                 }
                 is NscripterVmYield.Finished -> {
                     transitionDuration = 0
                     scene = yield.scene
                     ended = true
-                    audioPlayer?.apply(engine.takeAudioActions())
+                    applyAudioActions(engine)
                 }
             }
             title = scene.caption
         } catch (exception: Exception) {
+            traceRecorder?.recordException(
+                "vm_execution_failure",
+                exception,
+                mapOf("scene" to scene.toTraceSnapshot())
+            )
             error = exception.message ?: "Ошибка выполнения сценария."
             loading = false
         }
@@ -232,6 +361,14 @@ class NscripterPlayerActivity : ComponentActivity() {
      * Do not conflate those three routes.
      */
     private fun requestSystemMenu(fromRightClick: Boolean) {
+        traceRecorder?.recordTrace(
+            "android_input",
+            mapOf(
+                "type" to if (fromRightClick) "right_click_or_two_finger" else "back",
+                "menuVisible" to menuVisible,
+                "scene" to scene.toTraceSnapshot()
+            )
+        )
         if (menuVisible) {
             menuVisible = false
             return
@@ -266,6 +403,35 @@ class NscripterPlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun NscripterVmYield.sceneForTrace(): NscripterSceneState = when (this) {
+        is NscripterVmYield.Frame -> scene
+        is NscripterVmYield.Dialogue -> scene
+        is NscripterVmYield.TimedWait -> scene
+        is NscripterVmYield.ButtonWait -> scene
+        is NscripterVmYield.ChoiceWait -> scene
+        is NscripterVmYield.Finished -> scene
+    }
+
+    private fun applyAudioActions(engine: NscripterVirtualMachine) {
+        val actions = engine.takeAudioActions()
+        if (actions.isEmpty()) return
+        traceRecorder?.recordTrace(
+            "audio_actions",
+            mapOf(
+                "actions" to actions.map {
+                    mapOf(
+                        "channel" to it.channel,
+                        "fileName" to it.fileName,
+                        "loop" to it.loop,
+                        "stop" to it.stop,
+                        "volumePercent" to it.volumePercent
+                    )
+                }
+            )
+        )
+        audioPlayer?.apply(actions)
+    }
+
     private fun continueAfterMenuCallback() {
         timedWait = null
         timedWaitToken++
@@ -293,9 +459,32 @@ class NscripterPlayerActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        traceRecorder?.recordTrace(
+            "android_lifecycle_pause",
+            mapOf("scene" to scene.toTraceSnapshot())
+        )
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        traceRecorder?.recordTrace(
+            "android_lifecycle_resume",
+            mapOf("scene" to scene.toTraceSnapshot())
+        )
+    }
+
     override fun onDestroy() {
         startupExecutor.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
+        traceRecorder?.let { recorder ->
+            recorder.recordTrace("android_lifecycle_destroy", mapOf("scene" to scene.toTraceSnapshot()))
+            if (recorder.isTraceRecording) {
+                recorder.stopTraceRecording(mapOf("source" to "activity_destroy"))
+            }
+            recorder.shutdownAfterPendingWrites()
+        }
         audioPlayer?.close()
         resources?.close()
         super.onDestroy()

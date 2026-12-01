@@ -110,7 +110,8 @@ data class NscripterAudioAction(
 
 class NscripterVirtualMachine(
     private val program: NscripterScriptProgram,
-    private val saveStore: NscripterSaveStore
+    private val saveStore: NscripterSaveStore,
+    private val traceRecorder: NscripterSceneTraceIO? = null
 ) {
     private data class LoopFrame(
         val variable: String, val endValue: Int, val step: Int, val bodyPc: Int
@@ -200,8 +201,25 @@ class NscripterVirtualMachine(
 
         var executed = 0
         while (pc in program.instructions.indices && executed++ < MAX_COMMANDS_PER_SLICE) {
+            val instructionPc = pc
             val instruction = program.instructions[pc++]
             val args = splitNscripterArguments(instruction.arguments)
+            traceRecorder?.recordTrace(
+                "vm_instruction",
+                linkedMapOf(
+                    "pc" to instructionPc,
+                    "nextPc" to pc,
+                    "sourceLine" to instruction.sourceLine,
+                    "command" to instruction.command,
+                    "arguments" to instruction.arguments.take(4_000),
+                    "speaker" to instruction.speaker,
+                    "waitState" to waitState.name,
+                    "callStack" to callStack.toList(),
+                    "integerVariables" to integerVariables.toSortedMap(),
+                    "stringVariables" to stringVariables.toSortedMap().mapValues { it.value.take(2_000) },
+                    "scene" to scene.toTraceSnapshot()
+                )
+            )
             when (instruction.command) {
                 "text" -> {
                     if (pendingTextClearAfterLine) {
@@ -798,6 +816,7 @@ class NscripterVirtualMachine(
     }
 
     fun acceptTap(): Boolean {
+        recordVmInput("tap")
         // Button waits own the next input even if a stale typing flag remains
         // set on the displayed scene. A blank tap is button result 0, not a
         // request to fast-forward and leave textbtnwait permanently active.
@@ -939,6 +958,7 @@ class NscripterVirtualMachine(
     }
 
     fun acceptButton(number: Int) {
+        recordVmInput("button", mapOf("number" to number))
         if (waitState != WaitState.BUTTON && waitState != WaitState.TEXT_BUTTON) return
         val wasImageButtonWait = waitState == WaitState.BUTTON
         buttonResultVariable?.let { setInteger(normalizeVariable(it), number) }
@@ -957,6 +977,7 @@ class NscripterVirtualMachine(
     }
 
     fun acceptChoice(index: Int) {
+        recordVmInput("choice", mapOf("index" to index))
         if (waitState != WaitState.CHOICE) return
         val selected = scene.choices.getOrNull(index) ?: return
         waitState = WaitState.NONE
@@ -965,6 +986,7 @@ class NscripterVirtualMachine(
     }
 
     fun performMenuAction(action: String, slot: Int = 1): Boolean {
+        recordVmInput("menu_action", mapOf("action" to action, "slot" to slot))
         val safeSlot = slot.coerceIn(0, saveCapacity - 1)
         when (action.lowercase()) {
             "save" -> {
@@ -1024,6 +1046,19 @@ class NscripterVirtualMachine(
         }
         waitState = WaitState.NONE
         return true
+    }
+
+    private fun recordVmInput(input: String, details: Map<String, Any?> = emptyMap()) {
+        traceRecorder?.recordTrace(
+            "vm_input",
+            linkedMapOf(
+                "input" to input,
+                "pc" to pc,
+                "waitState" to waitState.name,
+                "details" to details,
+                "scene" to scene.toTraceSnapshot()
+            )
+        )
     }
 
     fun takeAudioActions(): List<NscripterAudioAction> {

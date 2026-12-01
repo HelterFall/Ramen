@@ -72,6 +72,11 @@ fun NscripterPlayerScreen(
     menuVisible: Boolean,
     onToggleMenu: () -> Unit,
     onTimedWaitComplete: () -> Unit,
+    traceRecording: Boolean,
+    tracePanelVisible: Boolean,
+    onTracePanelToggle: () -> Unit,
+    onTraceRecordingChanged: (Boolean) -> Unit,
+    onExportTrace: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(timedWaitMillis, timerToken) {
@@ -512,6 +517,53 @@ fun NscripterPlayerScreen(
 
 
         }
+            }
+        }
+            }
+            if (!isLoading && errorMessage == null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .background(Color(0xCC101010))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        if (traceRecording) "TRACE ●" else "TRACE",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTracePanelToggle
+                        ).padding(3.dp)
+                    )
+                    if (tracePanelVisible) {
+                        Text(
+                            if (traceRecording) "СТОП ЗАПИСЬ" else "НАЧАТЬ ЗАПИСЬ",
+                            color = if (traceRecording) Color(0xFFFFB0A8) else Color(0xFFB7F0C2),
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onTraceRecordingChanged(!traceRecording) }
+                            ).padding(3.dp)
+                        )
+                        Text(
+                            "ЭКСПОРТ JSONL",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onExportTrace
+                            ).padding(3.dp)
+                        )
+                    }
+                }
             }
         }
     }
