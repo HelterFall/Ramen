@@ -151,6 +151,10 @@ class SystemNnnPlayerActivity : ComponentActivity() {
                     onExportTrace = {
                         traceExportLauncher.launch("ramen_scene_trace.jsonl")
                     },
+                    onTraceRecordingChanged = { recording ->
+                        if (recording) diagnosticLog.startTraceRecording()
+                        else diagnosticLog.stopTraceRecording()
+                    },
                     onQuickAction = { action ->
                         val message = when (action) {
                             SystemNnnPlayerQuickAction.SAVE ->
