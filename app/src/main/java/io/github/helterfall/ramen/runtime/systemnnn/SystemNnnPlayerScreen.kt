@@ -1889,8 +1889,9 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         }
     }
     DisposableEffect(cloudBitmap) {
+        val ownedBitmap = cloudBitmap
         onDispose {
-            if (cloudBitmap != null && !cloudBitmap.isRecycled) cloudBitmap.recycle()
+            if (ownedBitmap != null && !ownedBitmap.isRecycled) ownedBitmap.recycle()
         }
     }
     LaunchedEffect(isCloud, cloudBitmap, cloudSourcePixels, cloudRenderFailed) {
