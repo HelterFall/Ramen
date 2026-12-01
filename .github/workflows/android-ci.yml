@@ -41,6 +41,22 @@ jobs:
       - name: Assemble, test, and lint
         run: ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest lintDebug
 
+      - name: Print unit test failure details
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+          for path in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              root = ET.parse(path).getroot()
+              for case in root.iter("testcase"):
+                  for failure in list(case.findall("failure")) + list(case.findall("error")):
+                      print(f"FAILED: {case.attrib.get('classname')}.{case.attrib.get('name')}")
+                      print(f"DETAILS: {failure.attrib.get('message', '')}")
+                      if failure.text:
+                          print(failure.text)
+          PY
+
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v7
