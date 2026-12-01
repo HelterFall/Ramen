@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -67,7 +68,9 @@ import io.github.helterfall.ramen.runtime.resources.ResourceInspectorActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnPlayerActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditService
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditStateStore
+import io.github.helterfall.ramen.library.ExternalGameDirectoryRepository
 import io.github.helterfall.ramen.library.GameRecord
+import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import java.io.File
 import java.io.IOException
@@ -82,30 +85,6 @@ private val RamenAccent = Color(0xFFF2B766)
 private val RamenText = Color(0xFFF4F1EA)
 private val RamenMuted = Color(0xFFA8ADB7)
 
-
-private fun resolveImportedGameDirectory(context: Context, relativeDirectory: String): File {
-    if (relativeDirectory.isBlank() || File(relativeDirectory).isAbsolute ||
-        relativeDirectory.split('/').any { it == ".." }
-    ) {
-        throw IOException("The imported game path is invalid.")
-    }
-
-    val requested = File(context.filesDir, relativeDirectory)
-    if (Files.isSymbolicLink(requested.toPath())) {
-        throw IOException("The imported game root cannot be a symbolic link.")
-    }
-
-    val gamesRoot = File(context.filesDir, "games").canonicalFile
-    val root = requested.canonicalFile
-    if (
-        !root.isDirectory ||
-        root == gamesRoot ||
-        !root.toPath().startsWith(gamesRoot.toPath())
-    ) {
-        throw IOException("The imported game folder is not available in private storage.")
-    }
-    return root
-}
 
 private fun structureDocumentName(title: String): String {
     val safeBase = title
@@ -145,17 +124,21 @@ fun RamenApp() {
     var isImporting by remember { mutableStateOf(false) }
     var isExportingStructure by remember { mutableStateOf(false) }
     var pendingScanTitle by rememberSaveable { mutableStateOf("") }
-    var pendingScanRelativeDirectory by rememberSaveable { mutableStateOf("") }
+    var pendingScanGameId by rememberSaveable { mutableStateOf("") }
     var pendingStructureExport by remember { mutableStateOf<GameRecord?>(null) }
     var auditSnapshot by remember {
         mutableStateOf(SystemNnnFullGameAuditStateStore.read(context))
     }
-    val fullGameAuditStagingFile = remember(context) {
-        SystemNnnFullGameAuditStateStore.stagingFile(context)
+    val fullGameAuditStagingFile = remember(context, auditSnapshot.title) {
+        runCatching {
+            SystemNnnFullGameAuditStateStore.stagingFile(
+                context, auditSnapshot.title.ifBlank { "System-NNN" }
+            )
+        }.getOrNull()
     }
     val isFullAuditBusy = auditSnapshot.isRunning
     val stagedAuditReady = auditSnapshot.hasStagedReport &&
-        fullGameAuditStagingFile.isFile && fullGameAuditStagingFile.length() > 0L
+        fullGameAuditStagingFile?.isFile == true && (fullGameAuditStagingFile?.length() ?: 0L) > 0L
     // Do not let a second scan overwrite a completed report awaiting export.
     val isBusy = isImporting || isExportingStructure || isFullAuditBusy || stagedAuditReady
     var statusMessage by remember {
@@ -211,7 +194,9 @@ fun RamenApp() {
                 }
             } catch (error: Exception) {
                 importedGame?.let { game ->
-                    File(context.filesDir, game.relativeDirectory).deleteRecursively()
+                    if (game.externalDirectory == null && game.relativeDirectory.isNotBlank()) {
+                        File(context.filesDir, game.relativeDirectory).deleteRecursively()
+                    }
                 }
 
                 mainHandler.post {
@@ -290,6 +275,188 @@ fun RamenApp() {
         }
     }
 
+    var hasExternalStorageAccess by remember {
+        mutableStateOf(GameStorage.hasExternalStorageAccess(context))
+    }
+    var pendingExternalAction by rememberSaveable { mutableStateOf("") }
+    var initialExternalDiscoveryDone by rememberSaveable { mutableStateOf(false) }
+
+    fun launchLibraryGame(game: GameRecord) {
+        val intent = when (game.engineId) {
+            "system-nnn-spt" ->
+                Intent(context, SystemNnnPlayerActivity::class.java)
+                    .putExtra(SystemNnnPlayerActivity.EXTRA_GAME_ID, game.id)
+            "html5" ->
+                Intent(context, Html5PlayerActivity::class.java)
+                    .putExtra(Html5PlayerActivity.EXTRA_GAME_ID, game.id)
+            else -> {
+                statusMessage = "Для этого формата запуск пока не подключён."
+                return
+            }
+        }
+        context.startActivity(intent)
+    }
+
+    val externalFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) {
+            statusMessage = "Подключение папки отменено."
+        } else if (isBusy) {
+            statusMessage = "Дождись окончания текущей операции."
+        } else {
+            isImporting = true
+            statusMessage = "Подключаю игровую папку без копирования…"
+            executor.execute {
+                try {
+                    val selectedDirectory = GameStorage.directoryFromTreeUri(context, uri)
+                    val game = ExternalGameDirectoryRepository().connect(selectedDirectory)
+                    val updated = repository.load().toMutableList().apply {
+                        removeAll { it.id == game.id }
+                        add(0, game)
+                    }
+                    repository.save(updated)
+                    mainHandler.post {
+                        games.clear()
+                        games.addAll(updated)
+                        isImporting = false
+                        statusMessage = "Папка подключена напрямую: ${game.title}"
+                    }
+                } catch (failure: Exception) {
+                    mainHandler.post {
+                        isImporting = false
+                        statusMessage = failure.message ?: "Не удалось подключить внешнюю папку."
+                    }
+                }
+            }
+        }
+    }
+
+    fun performExternalAction(action: String) {
+        when {
+            action == "discover" -> {
+                if (isBusy) return
+                isImporting = true
+                statusMessage = "Ищу игры в /storage/emulated/0/RamenGames/…"
+                executor.execute {
+                    try {
+                        val discovered = ExternalGameDirectoryRepository().discoverDefaultGames(
+                            GameStorage.defaultGamesDirectory(context)
+                        )
+                        val updated = repository.load().toMutableList()
+                        discovered.forEach { game ->
+                            updated.removeAll { it.id == game.id }
+                            updated.add(0, game)
+                        }
+                        repository.save(updated)
+                        mainHandler.post {
+                            games.clear()
+                            games.addAll(updated)
+                            isImporting = false
+                            statusMessage = if (discovered.isEmpty()) {
+                                "В RamenGames пока не найдено распознаваемых игр."
+                            } else {
+                                "Подключено игр без копирования: ${discovered.size}."
+                            }
+                        }
+                    } catch (failure: Exception) {
+                        mainHandler.post {
+                            isImporting = false
+                            statusMessage = failure.message ?: "Не удалось просканировать RamenGames."
+                        }
+                    }
+                }
+            }
+            action == "pick" -> externalFolderPicker.launch(null)
+            action.startsWith("launch:") -> {
+                val gameId = action.substringAfter("launch:")
+                games.firstOrNull { it.id == gameId }?.let(::launchLibraryGame)
+            }
+        }
+    }
+
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasExternalStorageAccess = GameStorage.hasExternalStorageAccess(context)
+        val action = pendingExternalAction
+        pendingExternalAction = ""
+        if (hasExternalStorageAccess) {
+            performExternalAction(action)
+        } else {
+            statusMessage = "Для прямого подключения и сохранения данных нужно разрешить Ramen доступ ко всем файлам."
+        }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        hasExternalStorageAccess = GameStorage.hasExternalStorageAccess(context)
+        val action = pendingExternalAction
+        pendingExternalAction = ""
+        if (hasExternalStorageAccess) {
+            performExternalAction(action)
+        } else {
+            statusMessage = "Не выданы разрешения на чтение и запись общей памяти."
+        }
+    }
+
+    fun requestExternalStorageAccess(action: String) {
+        hasExternalStorageAccess = GameStorage.hasExternalStorageAccess(context)
+        if (hasExternalStorageAccess) {
+            performExternalAction(action)
+            return
+        }
+        pendingExternalAction = action
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                )
+                try {
+                    allFilesAccessLauncher.launch(settingsIntent)
+                } catch (_: Exception) {
+                    allFilesAccessLauncher.launch(
+                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    )
+                }
+            }
+            Build.VERSION.SDK_INT <= Build.VERSION_CODES.P -> {
+                legacyStoragePermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    )
+                )
+            }
+            else -> {
+                pendingExternalAction = ""
+                statusMessage = "На Android 10 прямой файловый доступ ограничен системой. Используй резервный импорт папки ниже."
+            }
+        }
+    }
+
+    fun removeGameFromLibrary(game: GameRecord) {
+        if (isBusy) return
+        val updated = games.filterNot { it.id == game.id }
+        try {
+            repository.save(updated)
+            games.clear()
+            games.addAll(updated)
+            statusMessage = "Карточка удалена из библиотеки. Файлы игры не изменены."
+        } catch (failure: Exception) {
+            statusMessage = failure.message ?: "Не удалось обновить библиотеку."
+        }
+    }
+
+    LaunchedEffect(hasExternalStorageAccess) {
+        if (hasExternalStorageAccess && !initialExternalDiscoveryDone) {
+            initialExternalDiscoveryDone = true
+            performExternalAction("discover")
+        }
+    }
+
     val fullGameAuditDocumentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -303,7 +470,7 @@ fun RamenApp() {
                 title,
                 message,
                 1f,
-                fullGameAuditStagingFile.length()
+                (fullGameAuditStagingFile?.length() ?: 0L)
             )
             auditSnapshot = SystemNnnFullGameAuditStateStore.read(context)
             statusMessage = message
@@ -316,7 +483,7 @@ fun RamenApp() {
                     title,
                     "Передаю готовый JSON фоновой службе…",
                     0f,
-                    fullGameAuditStagingFile.length()
+                    (fullGameAuditStagingFile?.length() ?: 0L)
                 )
                 auditSnapshot = SystemNnnFullGameAuditStateStore.read(context)
                 val uriGrantFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -343,7 +510,7 @@ fun RamenApp() {
                         (failure.message ?: failure.javaClass.simpleName) +
                         ". Готовый JSON остался внутри приложения.",
                     1f,
-                    fullGameAuditStagingFile.length()
+                    (fullGameAuditStagingFile?.length() ?: 0L)
                 )
                 auditSnapshot = SystemNnnFullGameAuditStateStore.read(context)
             }
@@ -366,7 +533,7 @@ fun RamenApp() {
 
     fun launchFullGameAuditService(
         title: String,
-        relativeDirectory: String,
+        gameId: String,
         notificationsGranted: Boolean
     ) {
         val message = if (notificationsGranted) {
@@ -386,7 +553,7 @@ fun RamenApp() {
             context.startForegroundService(
                 Intent(context, SystemNnnFullGameAuditService::class.java).apply {
                     action = SystemNnnFullGameAuditService.ACTION_START_SCAN
-                    putExtra(SystemNnnFullGameAuditService.EXTRA_RELATIVE_DIRECTORY, relativeDirectory)
+                    putExtra(SystemNnnFullGameAuditService.EXTRA_GAME_ID, gameId)
                     putExtra(SystemNnnFullGameAuditService.EXTRA_TITLE, title)
                 }
             )
@@ -408,11 +575,11 @@ fun RamenApp() {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         val title = pendingScanTitle
-        val relativeDirectory = pendingScanRelativeDirectory
+        val gameId = pendingScanGameId
         pendingScanTitle = ""
-        pendingScanRelativeDirectory = ""
-        if (title.isNotBlank() && relativeDirectory.isNotBlank()) {
-            launchFullGameAuditService(title, relativeDirectory, granted)
+        pendingScanGameId = ""
+        if (title.isNotBlank() && gameId.isNotBlank()) {
+            launchFullGameAuditService(title, gameId, granted)
         }
     }
 
@@ -426,7 +593,7 @@ fun RamenApp() {
             return
         }
         try {
-            resolveImportedGameDirectory(context, game.relativeDirectory)
+            GameStorage.resolveGameDirectory(context, game)
         } catch (failure: Exception) {
             statusMessage = "Не удалось открыть папку игры для SCAN: " +
                 (failure.message ?: failure.javaClass.simpleName)
@@ -434,7 +601,7 @@ fun RamenApp() {
         }
 
         pendingScanTitle = game.title
-        pendingScanRelativeDirectory = game.relativeDirectory
+        pendingScanGameId = game.id
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -449,7 +616,7 @@ fun RamenApp() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } catch (failure: Exception) {
                 pendingScanTitle = ""
-                pendingScanRelativeDirectory = ""
+                pendingScanGameId = ""
                 SystemNnnFullGameAuditStateStore.update(
                     context,
                     SystemNnnFullGameAuditStateStore.STATUS_FAILED,
@@ -461,10 +628,10 @@ fun RamenApp() {
             }
         } else {
             pendingScanTitle = ""
-            pendingScanRelativeDirectory = ""
+            pendingScanGameId = ""
             launchFullGameAuditService(
                 game.title,
-                game.relativeDirectory,
+                game.id,
                 notificationsGranted = true
             )
         }
@@ -498,15 +665,19 @@ fun RamenApp() {
                 statusMessage = "Составляю дерево папок и файлов: ${game.title}…"
                 executor.execute {
                     try {
-                        val root = resolveImportedGameDirectory(
-                            context = context,
-                            relativeDirectory = game.relativeDirectory
-                        )
+                        val root = GameStorage.resolveGameDirectory(context, game)
                         val report = DirectoryInventoryScanner().scanStructure(root).copy(rootName = game.title)
+                        val persistentReport = File(
+                            GameStorage.dataDirectory(context, game),
+                            structureDocumentName(game.title)
+                        )
+                        persistentReport.outputStream().buffered().use {
+                            DirectoryInventoryTextWriter().write(report, it)
+                        }
                         val output = context.contentResolver.openOutputStream(uri)
                             ?: throw IOException("Android could not open the selected report file.")
                         output.use {
-                            DirectoryInventoryTextWriter().write(report, it)
+                            persistentReport.inputStream().buffered().use { input -> input.copyTo(it) }
                         }
 
                         mainHandler.post {
@@ -589,6 +760,15 @@ fun RamenApp() {
             ) {
                 item { BrandHeader() }
                 item {
+                    ExternalGamesCard(
+                        hasAccess = hasExternalStorageAccess,
+                        isBusy = isBusy,
+                        onGrantAccess = { requestExternalStorageAccess("discover") },
+                        onDiscover = { requestExternalStorageAccess("discover") },
+                        onPickFolder = { requestExternalStorageAccess("pick") }
+                    )
+                }
+                item {
                     ResourceInspectorShortcut {
                         context.startActivity(
                             Intent(context, ResourceInspectorActivity::class.java)
@@ -638,28 +818,15 @@ fun RamenApp() {
                             onInspectResources = {
                                 val intent = Intent(context, ResourceInspectorActivity::class.java)
                                     .putExtra(
-                                        ResourceInspectorActivity.EXTRA_GAME_RELATIVE_DIRECTORY,
-                                        game.relativeDirectory
+                                        ResourceInspectorActivity.EXTRA_GAME_ID,
+                                        game.id
                                     )
                                 context.startActivity(intent)
                             },
                             onLaunch = {
-                                when (game.engineId) {
-                                    "system-nnn-spt" -> {
-                                        val intent = Intent(context, SystemNnnPlayerActivity::class.java)
-                                            .putExtra(SystemNnnPlayerActivity.EXTRA_GAME_ID, game.id)
-                                        context.startActivity(intent)
-                                    }
-                                    "html5" -> {
-                                        val intent = Intent(context, Html5PlayerActivity::class.java)
-                                            .putExtra(Html5PlayerActivity.EXTRA_GAME_ID, game.id)
-                                        context.startActivity(intent)
-                                    }
-                                    else -> {
-                                        statusMessage = "Для этого формата запуск пока не подключён."
-                                    }
-                                }
-                            }
+                                requestExternalStorageAccess("launch:${game.id}")
+                            },
+                            onRemoveFromLibrary = { removeGameFromLibrary(game) }
                         )
                     }
                 }
