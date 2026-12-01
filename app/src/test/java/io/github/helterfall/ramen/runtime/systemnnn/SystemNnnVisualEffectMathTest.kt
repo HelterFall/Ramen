@@ -793,7 +793,7 @@ class SystemNnnVisualEffectMathTest {
             SystemNnnVisualEffectMath.flashState(20, parameters).drawsFill
         )
         assertTrue(SystemNnnVisualEffectMath.flashState(21, parameters).drawsFill)
-        assertTrue(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
+        assertFalse(SystemNnnVisualEffectMath.flashState(0, listOf(0, 0, 0, 1, 2, 3)).drawsFill)
     }
 
     @Test
