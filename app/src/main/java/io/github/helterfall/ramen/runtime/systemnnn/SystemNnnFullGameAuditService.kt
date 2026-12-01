@@ -38,6 +38,7 @@ class SystemNnnFullGameAuditService : Service() {
     private val operationRunning = AtomicBoolean(false)
     private var lastNotificationUpdateMillis = 0L
     private var lastNotificationPercent = -1
+    @Volatile private var activeGameDataTitle = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -74,6 +75,7 @@ class SystemNnnFullGameAuditService : Service() {
     }
 
     private fun startScan(gameId: String, relativeDirectory: String, title: String, startId: Int) {
+        activeGameDataTitle = title
         if (!operationRunning.compareAndSet(false, true)) {
             updateNotification(
                 title,
@@ -232,7 +234,7 @@ class SystemNnnFullGameAuditService : Service() {
                 updateNotification(title, summary, 1f, ongoing = false, showCancel = false, force = true)
             } catch (failure: Exception) {
                 if (timeLimitReached) {
-                    val stagedAfterTimeout = SystemNnnFullGameAuditStateStore.stagingFile(this)
+                    val stagedAfterTimeout = stagedReportFile()
                     val completedReportExists =
                         stagedAfterTimeout.isFile && stagedAfterTimeout.length() > 0L
                     val timeoutMessage = if (completedReportExists) {
@@ -254,7 +256,7 @@ class SystemNnnFullGameAuditService : Service() {
                 } else if (token.get() || Thread.currentThread().isInterrupted ||
                     failure is InterruptedException
                 ) {
-                    SystemNnnFullGameAuditStateStore.stagingFile(this).delete()
+                    stagedReportFile().delete()
                     SystemNnnFullGameAuditStateStore.update(
                         this,
                         SystemNnnFullGameAuditStateStore.STATUS_CANCELLED,
@@ -270,7 +272,7 @@ class SystemNnnFullGameAuditService : Service() {
                         force = true
                     )
                 } else {
-                    SystemNnnFullGameAuditStateStore.stagingFile(this).delete()
+                    stagedReportFile().delete()
                     val safeMessage = failure.message ?: failure.javaClass.simpleName
                     val message = "SCAN не завершён: " + safeMessage.take(240)
                     SystemNnnFullGameAuditStateStore.update(
@@ -286,10 +288,11 @@ class SystemNnnFullGameAuditService : Service() {
     }
 
     private fun startExport(destinationText: String, title: String, startId: Int) {
+        activeGameDataTitle = title
         if (!operationRunning.compareAndSet(false, true)) {
             return
         }
-        val stagedReport = SystemNnnFullGameAuditStateStore.stagingFile(this)
+        val stagedReport = stagedReportFile()
         if (!stagedReport.isFile || stagedReport.length() <= 0L) {
             operationRunning.set(false)
             SystemNnnFullGameAuditStateStore.update(
@@ -347,7 +350,7 @@ class SystemNnnFullGameAuditService : Service() {
         }
 
         launchWorker("Ramen-SystemNnn-Export") {
-            val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+            val staged = stagedReportFile()
             try {
                 checkNotCancelled(token)
                 if (!staged.isFile || staged.length() <= 0L) {
@@ -470,7 +473,7 @@ class SystemNnnFullGameAuditService : Service() {
             workerThread = null
             releaseCpuWakeLock()
             val snapshot = SystemNnnFullGameAuditStateStore.read(this)
-            val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+            val staged = stagedReportFile()
             val canRetryExport =
                 snapshot.status == SystemNnnFullGameAuditStateStore.STATUS_EXPORTING &&
                     staged.isFile && staged.length() > 0L
@@ -503,7 +506,7 @@ class SystemNnnFullGameAuditService : Service() {
         val snapshot = SystemNnnFullGameAuditStateStore.read(this)
         val token = cancellationToken
         if (token == null) {
-            val staged = SystemNnnFullGameAuditStateStore.stagingFile(this)
+            val staged = stagedReportFile()
             if (snapshot.status == SystemNnnFullGameAuditStateStore.STATUS_RUNNING) {
                 staged.delete()
                 SystemNnnFullGameAuditStateStore.update(
@@ -576,6 +579,13 @@ class SystemNnnFullGameAuditService : Service() {
         if (wakeLock?.isHeld == true) {
             runCatching { wakeLock.release() }
         }
+    }
+
+    private fun stagedReportFile(title: String = activeGameDataTitle): File {
+        val resolvedTitle = title.ifBlank {
+            SystemNnnFullGameAuditStateStore.read(this).title.ifBlank { "System-NNN" }
+        }
+        return SystemNnnFullGameAuditStateStore.stagingFile(this, resolvedTitle)
     }
 
     private fun checkNotCancelled(token: AtomicBoolean) {
