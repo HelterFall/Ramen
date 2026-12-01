@@ -163,7 +163,7 @@ fun SystemNnnPlayerScreen(
     }
     var debugPlaybackSpeedMultiplier by remember { mutableIntStateOf(1) }
     val playbackFrameTimeMillis = systemNnnScaledPlaybackDelayMillis(
-        playbackFrameTimeMillis.coerceAtLeast(1).toLong(),
+        state.nativeRuntime.frameTimeMillis.coerceAtLeast(1).toLong(),
         debugPlaybackSpeedMultiplier
     ).toInt().coerceAtLeast(1)
     var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
