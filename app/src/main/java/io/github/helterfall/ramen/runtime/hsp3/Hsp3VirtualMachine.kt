@@ -1042,6 +1042,16 @@ class Hsp3VirtualMachine(
             resolved(index) ?: default
         fun intArg(index: Int, default: Int = 0) =
             arg(index, Hsp3RuntimeValue.IntegerValue(default)).asInt()
+        fun surfaceDimensions(): Pair<Int, Int> {
+            // Some legacy HSP executables encode 0,0 for a new screen's size.
+            // Reuse the primary Android surface size rather than constructing an
+            // invalid zero-sized Bitmap. Negative dimensions remain invalid.
+            val primarySize = graphics.surfaceSize(0)
+            val requestedWidth = intArg(1, 640)
+            val requestedHeight = intArg(2, 480)
+            return (if (requestedWidth == 0) primarySize.first else requestedWidth) to
+                (if (requestedHeight == 0) primarySize.second else requestedHeight)
+        }
         fun stringArg(index: Int, default: String = "") =
             arg(index, Hsp3RuntimeValue.StringValue(default)).asString()
         fun doubleArg(index: Int, default: Double = 0.0) =
@@ -1261,13 +1271,13 @@ class Hsp3VirtualMachine(
                         Hsp3RuntimeValue.IntegerValue(if (input.isKeyDown(intArg(1, 1))) 1 else 0)
                     )
                 }
-                Hsp3CommandIds.BUFFER -> graphics.buffer(
-                    intArg(0), intArg(1, 640), intArg(2, 480)
-                )
+                Hsp3CommandIds.BUFFER -> {
+                    val (width, height) = surfaceDimensions()
+                    graphics.buffer(intArg(0), width, height)
+                }
                 Hsp3CommandIds.SCREEN -> {
                     val screenId = intArg(0)
-                    val width = intArg(1, 640)
-                    val height = intArg(2, 480)
+                    val (width, height) = surfaceDimensions()
                     try {
                         graphics.screen(screenId, width, height)
                     } catch (error: IllegalArgumentException) {
@@ -1283,7 +1293,10 @@ class Hsp3VirtualMachine(
                         )
                     }
                 }
-                Hsp3CommandIds.BGSCREEN -> graphics.buffer(intArg(0), intArg(1, 640), intArg(2, 480))
+                Hsp3CommandIds.BGSCREEN -> {
+                    val (width, height) = surfaceDimensions()
+                    graphics.buffer(intArg(0), width, height)
+                }
                 Hsp3CommandIds.BOXF -> if (args.isEmpty()) graphics.boxf()
                     else graphics.boxf(intArg(0), intArg(1), intArg(2), intArg(3))
                 Hsp3CommandIds.STICK -> {
