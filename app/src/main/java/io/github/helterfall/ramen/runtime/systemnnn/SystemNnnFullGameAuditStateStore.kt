@@ -70,10 +70,6 @@ internal object SystemNnnFullGameAuditStateStore {
             .apply()
     }
 
-    fun stagingFile(context: Context) = FilePaths.auditReport(context)
-}
-
-private object FilePaths {
-    fun auditReport(context: Context) =
-        java.io.File(context.applicationContext.filesDir, "reports/ramen-library-full-game-audit.json")
+    fun stagingFile(context: Context, gameName: String) =
+        java.io.File(GameStorage.dataDirectoryForName(context.applicationContext, gameName), "full-game-audit.json")
 }
