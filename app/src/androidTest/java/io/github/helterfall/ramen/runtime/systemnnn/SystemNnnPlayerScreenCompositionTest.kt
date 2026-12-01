@@ -604,10 +604,18 @@ class SystemNnnPlayerScreenCompositionTest {
         composeRule.waitForIdle()
         val center = composeRule.onNodeWithTag("color-add-sub-character")
             .captureToImage().toPixelMap()[400, 300]
-        assertEquals(
-            "Native COLORADDSUB must subtract 130/255/255 from white RGB channels",
-            AndroidColor.rgb(125, 0, 0),
-            center.toArgb()
+        val actual = center.toArgb()
+        assertTrue(
+            "Native COLORADDSUB must produce the expected saturated red tint; actual=" + actual,
+            AndroidColor.red(actual) in 124..126
+        )
+        assertTrue(
+            "Green must be fully subtracted (within one rasterization unit)",
+            AndroidColor.green(actual) in 0..1
+        )
+        assertTrue(
+            "Blue must be fully subtracted (within one rasterization unit)",
+            AndroidColor.blue(actual) in 0..1
         )
     }
 

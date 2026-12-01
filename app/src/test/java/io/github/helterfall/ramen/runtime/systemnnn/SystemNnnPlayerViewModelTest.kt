@@ -96,6 +96,57 @@ class SystemNnnPlayerViewModelTest {
     }
 
     @Test
+    fun stepBackRestoresThePreviousDialogueAndItsLayerEffectsWithoutReplayingThePage() {
+        val offsets = recordOffsets()
+        val decoder = FakeDecoder(
+            mapOf(
+                offsets[0] to SystemNnnDecodedCommand.Dialogue(
+                    nextCommandOffset = offsets[1],
+                    textEntryOffset = textOffset(0)
+                ),
+                offsets[1] to SystemNnnDecodedCommand.SetImageLayerEffect(
+                    nextCommandOffset = offsets[2],
+                    layerIndex = 4,
+                    effectId = 54,
+                    parameters = listOf(12, 34)
+                ),
+                offsets[2] to SystemNnnDecodedCommand.Dialogue(
+                    nextCommandOffset = offsets[3],
+                    textEntryOffset = textOffset(2)
+                ),
+                offsets[3] to SystemNnnDecodedCommand.End
+            )
+        )
+        val viewModel = SystemNnnPlayerViewModel()
+        viewModel.start(testScript(), decoder, EmptyAssets)
+
+        assertEquals("First line", viewModel.uiState.dialogueText)
+        assertFalse(viewModel.uiState.canStepBack)
+
+        viewModel.onScreenTap()
+        viewModel.onScreenTap()
+        assertEquals("Left branch", viewModel.uiState.dialogueText)
+        assertTrue(viewModel.uiState.canStepBack)
+        assertEquals(54, viewModel.uiState.layerEffects.single().effectId)
+
+        viewModel.onStepBack()
+
+        assertEquals("First line", viewModel.uiState.dialogueText)
+        assertEquals(offsets[0], viewModel.uiState.lastCommandOffset)
+        assertTrue(viewModel.uiState.layerEffects.isEmpty())
+        assertFalse(viewModel.uiState.canStepBack)
+        assertTrue(
+            "Rewind must advance the generation used to restart visual clocks",
+            viewModel.uiState.rewindGeneration > 0L
+        )
+
+        viewModel.onScreenTap()
+        viewModel.onScreenTap()
+        assertEquals("Left branch", viewModel.uiState.dialogueText)
+        assertEquals(54, viewModel.uiState.layerEffects.single().effectId)
+    }
+
+    @Test
     fun skipsUnmappedRecordAndContinuesToExactTextPoolEntry() {
         val offsets = recordOffsets()
         val decoder = FakeDecoder(

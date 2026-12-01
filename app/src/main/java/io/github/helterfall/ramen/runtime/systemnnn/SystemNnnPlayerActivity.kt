@@ -155,6 +155,8 @@ class SystemNnnPlayerActivity : ComponentActivity() {
                         if (recording) diagnosticLog.startTraceRecording()
                         else diagnosticLog.stopTraceRecording()
                     },
+                    onStepBack = playerViewModel::onStepBack,
+                    onTransientBitmapDisposed = playerViewModel::onTransientBitmapDisposed,
                     onQuickAction = { action ->
                         val message = when (action) {
                             SystemNnnPlayerQuickAction.SAVE ->

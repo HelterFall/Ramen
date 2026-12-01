@@ -181,7 +181,11 @@ data class SystemNnnPlayerUiState(
     val overrapProgress: Float = 1f,
     val overrapOptionButtonPrintFlag: Int = 1,
     val overrapSceneButtonPrintFlag: Int = 1,
-    val nativeRuntime: SystemNnnNativeRuntimeState = SystemNnnNativeRuntimeState()
+    val nativeRuntime: SystemNnnNativeRuntimeState = SystemNnnNativeRuntimeState(),
+    /** True when the player can restore a previously displayed boundary. */
+    val canStepBack: Boolean = false,
+    /** Recreates Compose effect clocks when a previous scene checkpoint is restored. */
+    val rewindGeneration: Long = 0L
 )
 
 /** Advance one native ShakinHensai frame; completion releases both snapshot bitmaps. */
@@ -282,6 +286,12 @@ fun interface SystemNnnCommandDecoder {
         script: SystemNnnScript,
         commandOffset: Long
     ): SystemNnnDecodedCommand
+
+    /** Opaque mutable interpreter state required to resume at a previous command boundary. */
+    fun snapshotExecutionState(): Any? = null
+
+    /** Restores a value previously returned by snapshotExecutionState(). */
+    fun restoreExecutionState(snapshot: Any?) = Unit
 }
 
 data class SystemNnnPlayerModuleProgram(
@@ -525,6 +535,41 @@ class SystemNnnPlayerViewModel : ViewModel() {
         val nextCommandOffset: Long,
         val currentFilmNumber: Int?
     )
+
+    private data class ModuleFrameCheckpoint(
+        val frame: ModuleCallFrame,
+        val decoderState: Any?
+    )
+
+    private data class PlaybackCheckpoint(
+        val uiState: SystemNnnPlayerUiState,
+        val nativeRuntimeState: SystemNnnNativeRuntimeState,
+        val nativeGameConfig: SystemNnnGameConfig,
+        val script: SystemNnnScript?,
+        val commandStream: SystemNnnCommandStream?,
+        val decoder: SystemNnnCommandDecoder?,
+        val decoderState: Any?,
+        val nextCommandOffset: Long,
+        val traceStepCounter: Long,
+        val currentModuleName: String?,
+        val currentFilmNumber: Int?,
+        val moduleCallStack: List<ModuleFrameCheckpoint>,
+        val sceneReplayModuleName: String?,
+        val sceneReplayFilms: List<SystemNnnSceneReplayFilm>,
+        val sceneReplayFilmCursor: Int,
+        val visualLayerConfigurations: Map<Int, SystemNnnVisualLayerConfiguration>,
+        val retainedLayerBuffers: Map<Int, SystemNnnSpriteReference>,
+        val suspendedPendingSceneVisuals: SystemNnnSuspendedPendingSceneVisuals?,
+        val savedGetScreenBufferBitmap: Bitmap?,
+        val preparedOverrapBitmap: Bitmap?,
+        val overrapPrepared: Boolean,
+        val pendingOverrapType: Int,
+        val pendingOverrapLengthFrames: Int
+    )
+
+    private val playbackHistory = ArrayList<PlaybackCheckpoint>()
+    private val deferredTransientBitmapRecycles = IdentityHashMap<Bitmap, Boolean>()
+
     private var audioRepository: SystemNnnAudioResourceRepository? = null
     /** Dedicated player for background music / optional launch track. */
     private var audioPlayer: SystemNnnAudioPlayer? = null
@@ -1161,6 +1206,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
         if (current.isLoading || current.isEnded || current.choices.isNotEmpty() ||
             current.pendingDrawFrameCount != null || !current.isTextComplete
         ) return
+        rememberPlaybackCheckpoint()
         advanceToVisibleEvent()
     }
 
@@ -1171,6 +1217,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
             current.isEnded || current.choices.isNotEmpty() ||
             current.pendingDrawFrameCount != null || !current.isTextComplete
         ) return
+        rememberPlaybackCheckpoint()
         advanceToVisibleEvent()
     }
 
@@ -1210,6 +1257,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
             return
         }
 
+        rememberPlaybackCheckpoint()
         advanceToVisibleEvent()
     }
 
@@ -1237,7 +1285,29 @@ class SystemNnnPlayerViewModel : ViewModel() {
         )
         if (current.pendingDrawFrameCount == null || current.isLoading || current.isEnded) return
         uiState = current.copy(pendingDrawFrameCount = null)
+        rememberPlaybackCheckpoint()
         advanceToVisibleEvent()
+    }
+
+    /** Restores the previous complete scene boundary without replaying script commands. */
+    fun onStepBack() {
+        if (uiState.isLoading || playbackHistory.isEmpty()) return
+        val checkpoint = playbackHistory.removeAt(playbackHistory.lastIndex)
+        val fromStep = uiState.sceneStepNumber
+        restorePlaybackCheckpoint(checkpoint)
+        diagnosticLog?.recordTrace(
+            "playback_step_back",
+            mapOf(
+                "fromStep" to fromStep,
+                "restoredStep" to uiState.sceneStepNumber,
+                "module" to currentModuleName,
+                "film" to currentFilmNumber,
+                "commandOffset" to uiState.lastCommandOffset,
+                "remainingHistory" to playbackHistory.size
+            ),
+            summary = "rewound to step=" + uiState.sceneStepNumber
+        )
+        releaseUnpinnedTransientBitmaps()
     }
 
     /** Applies the optional native init/Overrap.xtx button flags to the current player. */
@@ -1708,6 +1778,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
             return
         }
 
+        rememberPlaybackCheckpoint()
         nextCommandOffset = choice.targetCommandOffset
         uiState = uiState.copy(choices = emptyList(), errorMessage = null, isLoading = true)
         advanceToVisibleEvent()
@@ -2622,7 +2693,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
                             screenEffectParameters = pendingScreenEffectParameters,
                             screenEffectCommandOffset = pendingScreenEffectCommandOffset,
                             screenEffectLayerIndex = pendingScreenEffectLayerIndex,
-                            nativeRuntime = nativeRuntimeState
+                            nativeRuntime = nativeRuntimeState,
+                            canStepBack = playbackHistory.isNotEmpty(),
+                            rewindGeneration = uiState.rewindGeneration
                         )
                         recordSceneTrace(
                             event = "dialogue_frame",
@@ -2725,7 +2798,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
                             screenEffectParameters = pendingScreenEffectParameters,
                             screenEffectCommandOffset = pendingScreenEffectCommandOffset,
                             screenEffectLayerIndex = pendingScreenEffectLayerIndex,
-                            nativeRuntime = nativeRuntimeState
+                            nativeRuntime = nativeRuntimeState,
+                            canStepBack = playbackHistory.isNotEmpty(),
+                            rewindGeneration = uiState.rewindGeneration
                         )
                         recordSceneTrace(
                             event = "choice_frame",
@@ -2750,7 +2825,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
                             lastCommandOffset = commandOffset,
                             isEnded = true,
                             currentFilmNumber = currentFilmNumber,
-                            nativeRuntime = nativeRuntimeState
+                            nativeRuntime = nativeRuntimeState,
+                            canStepBack = playbackHistory.isNotEmpty(),
+                            rewindGeneration = uiState.rewindGeneration
                         )
                         recordSceneTrace(
                             event = "scene_end",
@@ -2886,7 +2963,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
             frameId = frameCounter + 1L,
             isEnded = true,
             currentFilmNumber = currentFilmNumber,
-            nativeRuntime = nativeRuntimeState
+            nativeRuntime = nativeRuntimeState,
+            canStepBack = playbackHistory.isNotEmpty(),
+            rewindGeneration = uiState.rewindGeneration
         )
     }
 
@@ -2904,7 +2983,9 @@ class SystemNnnPlayerViewModel : ViewModel() {
                 frameId = frameCounter + 1L,
                 isEnded = true,
                 currentFilmNumber = currentFilmNumber,
-                nativeRuntime = nativeRuntimeState
+                nativeRuntime = nativeRuntimeState,
+                canStepBack = playbackHistory.isNotEmpty(),
+                rewindGeneration = uiState.rewindGeneration
             )
             return
         }
@@ -2928,12 +3009,159 @@ class SystemNnnPlayerViewModel : ViewModel() {
      */
     private fun releaseUnpublishedBitmaps() {
         val published = IdentityHashMap<Bitmap, Boolean>()
-        uiState.backgroundBitmap?.let { published[it] = true }
-        uiState.sprites.forEach { published[it.bitmap] = true }
+        fun retainState(state: SystemNnnPlayerUiState) {
+            state.backgroundBitmap?.let { published[it] = true }
+            state.sprites.forEach { published[it.bitmap] = true }
+            state.bufferedSprites.forEach { published[it.bitmap] = true }
+            state.savedGetScreenBufferBitmap?.let { published[it] = true }
+            state.overrapFromBitmap?.let { published[it] = true }
+            state.overrapToBitmap?.let { published[it] = true }
+        }
+        retainState(uiState)
+        playbackHistory.forEach { checkpoint ->
+            retainState(checkpoint.uiState)
+            checkpoint.savedGetScreenBufferBitmap?.let { published[it] = true }
+            checkpoint.preparedOverrapBitmap?.let { published[it] = true }
+            checkpoint.suspendedPendingSceneVisuals?.let { suspended ->
+                suspended.sceneBackground?.let { published[it] = true }
+                suspended.sceneSprites.forEach { published[it.bitmap] = true }
+                suspended.sceneBufferedSprites.forEach { published[it.bitmap] = true }
+            }
+        }
 
         bitmapOwners.keys.toList().forEach { bitmap ->
             if (!published.containsKey(bitmap)) {
                 releaseUnpublishedBitmap(bitmap)
+            }
+        }
+    }
+
+    private fun snapshotSuspendedPendingSceneVisuals(): SystemNnnSuspendedPendingSceneVisuals? =
+        suspendedPendingSceneVisuals?.let { suspended ->
+            suspended.copy(
+                sceneSprites = suspended.sceneSprites.toList(),
+                sceneBufferedSprites = suspended.sceneBufferedSprites.toList(),
+                pendingSpriteLayers = LinkedHashMap(suspended.pendingSpriteLayers),
+                pendingBufferedLayerReferences = LinkedHashMap(suspended.pendingBufferedLayerReferences),
+                pendingLayerVisuals = LinkedHashMap(suspended.pendingLayerVisuals)
+            )
+        }
+
+    private fun rememberPlaybackCheckpoint() {
+        if (uiState.isLoading || uiState.errorMessage != null || script == null || decoder == null) return
+        playbackHistory += PlaybackCheckpoint(
+            uiState = uiState,
+            nativeRuntimeState = nativeRuntimeState,
+            nativeGameConfig = nativeGameConfig,
+            script = script,
+            commandStream = commandStream,
+            decoder = decoder,
+            decoderState = decoder?.snapshotExecutionState(),
+            nextCommandOffset = nextCommandOffset,
+            traceStepCounter = traceStepCounter,
+            currentModuleName = currentModuleName,
+            currentFilmNumber = currentFilmNumber,
+            moduleCallStack = moduleCallStack.map { frame ->
+                ModuleFrameCheckpoint(frame, frame.decoder.snapshotExecutionState())
+            },
+            sceneReplayModuleName = sceneReplayModuleName,
+            sceneReplayFilms = sceneReplayFilms.toList(),
+            sceneReplayFilmCursor = sceneReplayFilmCursor,
+            visualLayerConfigurations = visualLayerConfigurationStore.snapshot(),
+            retainedLayerBuffers = retainedLayerBufferStore.snapshot(),
+            suspendedPendingSceneVisuals = snapshotSuspendedPendingSceneVisuals(),
+            savedGetScreenBufferBitmap = savedGetScreenBufferBitmap,
+            preparedOverrapBitmap = preparedOverrapBitmap,
+            overrapPrepared = overrapPrepared,
+            pendingOverrapType = pendingOverrapType,
+            pendingOverrapLengthFrames = pendingOverrapLengthFrames
+        )
+        if (playbackHistory.size > MAX_PLAYBACK_HISTORY) {
+            playbackHistory.removeAt(0)
+        }
+        uiState = uiState.copy(canStepBack = playbackHistory.isNotEmpty())
+        releaseUnpinnedTransientBitmaps()
+    }
+
+    private fun restorePlaybackCheckpoint(checkpoint: PlaybackCheckpoint) {
+        nativeRuntimeState = checkpoint.nativeRuntimeState
+        nativeGameConfig = checkpoint.nativeGameConfig
+        script = checkpoint.script
+        commandStream = checkpoint.commandStream
+        decoder = checkpoint.decoder
+        decoder?.restoreExecutionState(checkpoint.decoderState)
+        nextCommandOffset = checkpoint.nextCommandOffset
+        traceStepCounter = checkpoint.traceStepCounter
+        currentModuleName = checkpoint.currentModuleName
+        currentFilmNumber = checkpoint.currentFilmNumber
+
+        moduleCallStack.clear()
+        checkpoint.moduleCallStack.forEach { saved ->
+            saved.frame.decoder.restoreExecutionState(saved.decoderState)
+            moduleCallStack += saved.frame
+        }
+        sceneReplayModuleName = checkpoint.sceneReplayModuleName
+        sceneReplayFilms = checkpoint.sceneReplayFilms.toList()
+        sceneReplayFilmCursor = checkpoint.sceneReplayFilmCursor
+        visualLayerConfigurationStore.replaceWith(checkpoint.visualLayerConfigurations)
+        retainedLayerBufferStore.replaceWith(checkpoint.retainedLayerBuffers)
+        suspendedPendingSceneVisuals = checkpoint.suspendedPendingSceneVisuals
+        savedGetScreenBufferBitmap = checkpoint.savedGetScreenBufferBitmap
+        preparedOverrapBitmap = checkpoint.preparedOverrapBitmap
+        overrapPrepared = checkpoint.overrapPrepared
+        pendingOverrapType = checkpoint.pendingOverrapType
+        pendingOverrapLengthFrames = checkpoint.pendingOverrapLengthFrames
+
+        frameCounter = maxOf(frameCounter, uiState.frameId, checkpoint.uiState.frameId) + 1L
+        drawEventCounter = maxOf(drawEventCounter, uiState.drawEventId, checkpoint.uiState.drawEventId) + 1L
+        uiState = checkpoint.uiState.copy(
+            frameId = frameCounter,
+            drawEventId = drawEventCounter,
+            isLoading = false,
+            screenCaptureRequestId = 0L,
+            screenCapturePurpose = null,
+            nativeRuntime = nativeRuntimeState,
+            canStepBack = playbackHistory.isNotEmpty(),
+            rewindGeneration = uiState.rewindGeneration + 1L
+        )
+    }
+
+    private fun stateReferencesBitmap(state: SystemNnnPlayerUiState, bitmap: Bitmap): Boolean =
+        state.backgroundBitmap === bitmap ||
+            state.sprites.any { it.bitmap === bitmap } ||
+            state.bufferedSprites.any { it.bitmap === bitmap } ||
+            state.savedGetScreenBufferBitmap === bitmap ||
+            state.overrapFromBitmap === bitmap ||
+            state.overrapToBitmap === bitmap
+
+    private fun isBitmapRetainedForPlayback(bitmap: Bitmap): Boolean {
+        if (stateReferencesBitmap(uiState, bitmap)) return true
+        return playbackHistory.any { checkpoint ->
+            stateReferencesBitmap(checkpoint.uiState, bitmap) ||
+                checkpoint.savedGetScreenBufferBitmap === bitmap ||
+                checkpoint.preparedOverrapBitmap === bitmap ||
+                checkpoint.suspendedPendingSceneVisuals?.let { suspended ->
+                    suspended.sceneBackground === bitmap ||
+                        suspended.sceneSprites.any { it.bitmap === bitmap } ||
+                        suspended.sceneBufferedSprites.any { it.bitmap === bitmap }
+                } == true
+        }
+    }
+
+    /** Compose releases these transition bitmaps when their scene subtree is disposed. */
+    fun onTransientBitmapDisposed(bitmap: Bitmap) {
+        if (isBitmapRetainedForPlayback(bitmap)) {
+            deferredTransientBitmapRecycles[bitmap] = true
+        } else if (!bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+    }
+
+    private fun releaseUnpinnedTransientBitmaps() {
+        deferredTransientBitmapRecycles.keys.toList().forEach { bitmap ->
+            if (!isBitmapRetainedForPlayback(bitmap)) {
+                deferredTransientBitmapRecycles.remove(bitmap)
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
     }
@@ -3172,6 +3400,11 @@ class SystemNnnPlayerViewModel : ViewModel() {
     }
 
     private fun releaseAssets() {
+        playbackHistory.clear()
+        deferredTransientBitmapRecycles.keys.toList().forEach { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        deferredTransientBitmapRecycles.clear()
         commandStream = null
         moduleCallStack.clear()
         sceneReplayModuleName = null
@@ -3221,6 +3454,7 @@ class SystemNnnPlayerViewModel : ViewModel() {
         )
         private const val DEFAULT_OVERRAP_LENGTH_FRAMES = 18
         private const val MAX_ACTIVE_SPRITE_PIXELS = 24_000_000L
+        private const val MAX_PLAYBACK_HISTORY = 240
         // Native gss.exe exposes run-mode slots 0..2: sys/controller, main,
         // and one nested SPT executor. A direct scene starts in slot 1.
         private const val MAX_NESTED_MODULE_CALL_DEPTH = 2

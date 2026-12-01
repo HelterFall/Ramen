@@ -35,6 +35,31 @@ class SystemNnnCommandDecoderImpl(
     private var cachedFilmTableEntries: List<io.github.helterfall.ramen.parser.SystemNnnFilmTableEntry>? = null
     private val localSubroutineStack = ArrayList<LocalSubroutineFrame>()
 
+    private data class ExecutionSnapshot(
+        val variables: Map<Int, Int>,
+        val localSubroutines: List<LocalSubroutineFrame>
+    )
+
+    @Synchronized
+    override fun snapshotExecutionState(): Any =
+        ExecutionSnapshot(
+            variables = variables.toMap(),
+            localSubroutines = localSubroutineStack.toList()
+        )
+
+    @Synchronized
+    override fun restoreExecutionState(snapshot: Any?) {
+        val saved = snapshot as? ExecutionSnapshot
+            ?: throw IllegalArgumentException("Invalid System-NNN decoder checkpoint.")
+        variables.clear()
+        variables.putAll(saved.variables)
+        localSubroutineStack.clear()
+        localSubroutineStack.addAll(saved.localSubroutines)
+        cachedScript = null
+        cachedStream = null
+        cachedFilmTableEntries = null
+    }
+
     init {
         require(gtbResourceCount >= 0) { "gtbResourceCount must not be negative." }
     }

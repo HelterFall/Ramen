@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -150,6 +151,8 @@ fun SystemNnnPlayerScreen(
     onExportDiagnostics: () -> Unit,
     onExportTrace: () -> Unit,
     onTraceRecordingChanged: (Boolean) -> Boolean,
+    onStepBack: () -> Unit,
+    onTransientBitmapDisposed: (Bitmap) -> Unit,
     onQuickAction: (SystemNnnPlayerQuickAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -179,6 +182,7 @@ fun SystemNnnPlayerScreen(
             state.screenEffectId, state.screenEffectParameters
         )
     val screenEffectKey = listOf(
+        state.rewindGeneration,
         state.screenEffectId, state.screenEffectParameters, state.screenEffectCommandOffset,
         state.screenEffectLayerIndex,
         inlineHaikeiYureLayerEffect?.layerIndex,
@@ -819,7 +823,8 @@ fun SystemNnnPlayerScreen(
                 onClick = onScreenTap
             )
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        key(state.rewindGeneration) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val sceneAspectRatio = state.logicalWidth.toFloat() /
                 state.logicalHeight.coerceAtLeast(1).toFloat()
             val availableAspectRatio = maxWidth.value / maxHeight.value
@@ -1018,6 +1023,7 @@ fun SystemNnnPlayerScreen(
                     }
                 }
             }
+            }
         }
 
         val overrapIsCrossFade = state.overrapTransitionType == 0
@@ -1080,8 +1086,8 @@ fun SystemNnnPlayerScreen(
             val from = state.overrapFromBitmap
             val to = state.overrapToBitmap
             onDispose {
-                if (from != null && !from.isRecycled) from.recycle()
-                if (to != null && to !== from && !to.isRecycled) to.recycle()
+                if (from != null) onTransientBitmapDisposed(from)
+                if (to != null && to !== from) onTransientBitmapDisposed(to)
             }
         }
         val overrapFrom = state.overrapFromBitmap
@@ -1152,10 +1158,12 @@ fun SystemNnnPlayerScreen(
                     traceRecording = nextRecording
                 }
             },
+            canStepBack = state.canStepBack,
+            onStepBack = onStepBack,
             playbackSpeedMultiplier = debugPlaybackSpeedMultiplier,
             onPlaybackSpeedToggle = {
                 debugPlaybackSpeedMultiplier =
-                    if (debugPlaybackSpeedMultiplier == 1) 4 else 1
+                    if (debugPlaybackSpeedMultiplier == 1) 16 else 1
                 SystemNnnDiagnosticLog.active?.recordTrace(
                     "debug_playback_speed_changed",
                     mapOf("speedMultiplier" to debugPlaybackSpeedMultiplier),
@@ -2902,6 +2910,8 @@ private fun QuickMenu(
     onPlaybackSpeedToggle: () -> Unit,
     debugVisible: Boolean,
     onDebugToggle: () -> Unit,
+    canStepBack: Boolean,
+    onStepBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -2930,14 +2940,23 @@ private fun QuickMenu(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 QuickMenuButton(
-                    label = if (traceRecording) "СТОП" else "ЗАПИСЬ",
-                    selected = traceRecording,
-                    onClick = onTraceToggle
+                    label = "НАЗАД",
+                    selected = false,
+                    onClick = onStepBack,
+                    enabled = canStepBack,
+                    compact = true
                 )
                 QuickMenuButton(
-                    label = if (playbackSpeedMultiplier == 4) "СКОР. 4×" else "СКОР. 1×",
-                    selected = playbackSpeedMultiplier == 4,
-                    onClick = onPlaybackSpeedToggle
+                    label = if (traceRecording) "СТОП" else "ЗАПИСЬ",
+                    selected = traceRecording,
+                    onClick = onTraceToggle,
+                    compact = true
+                )
+                QuickMenuButton(
+                    label = if (playbackSpeedMultiplier == 16) "СКОР. 16×" else "СКОР. 1×",
+                    selected = playbackSpeedMultiplier == 16,
+                    onClick = onPlaybackSpeedToggle,
+                    compact = true
                 )
             }
         }
@@ -2949,12 +2968,17 @@ private fun QuickMenuButton(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    compact: Boolean = false
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(9.dp),
+        contentPadding = PaddingValues(
+            horizontal = if (compact) 8.dp else 24.dp,
+            vertical = 6.dp
+        ),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) Color(0xFFB8793D) else Color(0xFF303741),
             contentColor = Color.White
