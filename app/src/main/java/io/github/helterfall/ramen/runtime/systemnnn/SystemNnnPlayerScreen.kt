@@ -1522,9 +1522,6 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
     inlineHaikeiYureParameters: List<Int>,
     drawDrivenEffectFrame: Int? = null
 ) {
-    val fadeOverlays = standaloneLayerEffects.filter { effect ->
-        effect.effectId == 10 || effect.effectId == 11
-    }.filter { it.layerIndex in orderedLayers }
     // Native FILL writes into the shared framebuffer; it is not a retained
     // z-ordered plane. Layer-2 FILL in these insertion sequences clears the
     // accumulated buffer before the subsequently replayed image layers.
@@ -1541,7 +1538,7 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
         }
         .sortedBy { it.commandOffset ?: Long.MIN_VALUE }
     val layerEffects = standaloneLayerEffects.filterNot {
-        it in fadeOverlays || it in layerTwoBufferFills
+        it in layerTwoBufferFills
     }
 
     if (inlineHaikeiYure) {
@@ -1599,15 +1596,6 @@ internal fun BoxScope.SystemNnnNativeLayerStack(
                 onBitmapDisposed = onBitmapDisposed,
                 drawDrivenEffectFrame = drawDrivenEffectFrame
             )
-        }
-        fadeOverlays.forEach { effect ->
-            key("top-fade-" + effect.layerIndex + "-" + effect.effectId + "-" + (effect.commandOffset ?: 0L)) {
-                SystemNnnStandaloneLayerFade(
-                    effect = effect,
-                    frameTimeMillis = frameTimeMillis,
-                    drawDrivenFrame = drawDrivenEffectFrame
-                )
-            }
         }
     } else {
         layerTwoBufferFills.forEach { effect ->
