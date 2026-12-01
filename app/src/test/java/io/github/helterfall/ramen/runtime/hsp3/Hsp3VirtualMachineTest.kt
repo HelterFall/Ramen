@@ -1154,6 +1154,60 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun limitAndLimitfDoNotCrashWhenUpperBoundIsBelowLowerBound() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun number(value: Double) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.DoubleValue(value))
+        )
+        fun intFunction(id: Int, vararg values: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Function(id, values.map(::integer))
+        )
+        fun doubleFunction(id: Int, vararg values: Double) = Hsp3Expression(
+            Hsp3ExpressionNode.Function(id, values.map(::number))
+        )
+
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(
+                    0, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    intFunction(0x011, 5, 0, -100)
+                ),
+                Hsp3Instruction.Assign(
+                    1, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    intFunction(0x011, -5, 0, -100)
+                ),
+                Hsp3Instruction.Assign(
+                    2, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    intFunction(0x011, 5, 0, 10)
+                ),
+                Hsp3Instruction.Assign(
+                    3, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    doubleFunction(0x189, 5.0, 0.0, -100.0)
+                ),
+                Hsp3Instruction.Assign(
+                    4, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    doubleFunction(0x189, -5.0, 0.0, -100.0)
+                ),
+                Hsp3Instruction.Assign(
+                    5, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    doubleFunction(0x189, 5.0, 0.0, 10.0)
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(-100, snapshot.variables[0])
+        assertEquals(0, snapshot.variables[1])
+        assertEquals(5, snapshot.variables[2])
+        assertEquals(-100.0, snapshot.values[3]?.asDouble())
+        assertEquals(0.0, snapshot.values[4]?.asDouble())
+        assertEquals(5.0, snapshot.values[5]?.asDouble())
+    }
+
+    @Test
     fun seteaseAndGeteaseUseOpenHspEasingState() {
         fun integer(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
