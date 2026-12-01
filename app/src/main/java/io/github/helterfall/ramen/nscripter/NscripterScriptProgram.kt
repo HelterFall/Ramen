@@ -118,7 +118,18 @@ data class NscripterScriptProgram(
                 if (inline) line = line.drop(1)
                 val isIfStatement = Regex("^if\\b", RegexOption.IGNORE_CASE).containsMatchIn(line)
                 val firstToken = Regex("^([A-Za-z_][A-Za-z0-9_]*)").find(line)?.groupValues?.get(1)
-                val commandLine = firstToken != null && firstToken.lowercase() in knownCommands
+                val commandArguments = firstToken?.let { line.drop(it.length).trimStart() }.orEmpty()
+                val commandArgumentLooksLikeCode = commandArguments.firstOrNull()?.let {
+                    it.isDigit() || it in "%$*\"" || it == '-' || it.isUpperCase()
+                } == true
+                // NScripter scripts conventionally write commands in lowercase.
+                // A capitalized first word with natural-language arguments is
+                // dialogue ("Open the door@"), not the command "open".
+                // Still accept mixed-case commands when their arguments have
+                // an unambiguous NScripter shape (variable, label, number, quote).
+                val commandLine = firstToken != null &&
+                    firstToken.lowercase() in knownCommands &&
+                    (firstToken == firstToken.lowercase() || commandArgumentLooksLikeCode)
                 // ':' separates NScripter statements. Keep if conditions intact; the
                 // VM separates their condition from the following command chain.
                 val statements = when {

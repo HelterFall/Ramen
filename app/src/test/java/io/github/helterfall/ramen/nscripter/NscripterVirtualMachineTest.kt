@@ -936,11 +936,8 @@ class NscripterVirtualMachineTest {
         )
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val first = vm.resume()
-        assertTrue("first=$first; ${vm.debugExecutionStateForTests()}", first is NscripterVmYield.Dialogue)
-        val initialState = vm.debugExecutionStateForTests()
-        assertTrue("unexpected initial VM state: $initialState",
-            initialState.startsWith("pc=${program.startInstruction + 1}/"))
-        assertTrue("first click wait missing: $initialState", initialState.endsWith("wait=TAP_CONTINUE"))
+        assertTrue("first=$first", first is NscripterVmYield.Dialogue)
+        assertEquals("Open menu", (first as NscripterVmYield.Dialogue).scene.dialogue)
         assertTrue(vm.acceptTap())
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ButtonWait)
@@ -953,16 +950,13 @@ class NscripterVirtualMachineTest {
         })
         if (selection == 0) assertTrue(vm.acceptTap()) else vm.acceptButton(selection)
         val result = vm.resume()
-        if (result !is NscripterVmYield.Dialogue) {
-            throw AssertionError("After textbtnwait: $result; ${vm.debugExecutionStateForTests()}")
-        }
-        return result
+        assertTrue("After textbtnwait: $result", result is NscripterVmYield.Dialogue)
+        return result as NscripterVmYield.Dialogue
     }
 
     @Test
     fun textButtonWaitAcceptsLinkedTextSelection() {
         val result = runTextButtonMenuSelection(2)
-        System.err.println("TEXT_BUTTON_SELECTION_RESULT=" + result)
         assertTrue("linked text selection did not resume: $result", result is NscripterVmYield.Dialogue)
         assertEquals("selectedSecondItem\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
@@ -970,7 +964,6 @@ class NscripterVirtualMachineTest {
     @Test
     fun textButtonWaitAcceptsBlankTapAsZero() {
         val result = runTextButtonMenuSelection(0)
-        System.err.println("TEXT_BUTTON_BLANK_RESULT=" + result)
         assertTrue("blank tap did not resume: $result", result is NscripterVmYield.Dialogue)
         assertEquals("blankTap\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
@@ -1166,7 +1159,6 @@ class NscripterVirtualMachineTest {
         assertTrue(vm.acceptTap())
         val result = vm.resume()
         assertTrue(result is NscripterVmYield.Dialogue)
-        System.err.println("NSCRIPTER_CURSOR_DIAGNOSTIC=" + (result as NscripterVmYield.Dialogue).scene.dialogue)
         assertEquals("Hello\ncursor-12-36", (result as NscripterVmYield.Dialogue).scene.dialogue)
     }
 
