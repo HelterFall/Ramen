@@ -153,8 +153,8 @@ class NscripterPlayerActivity : ComponentActivity() {
                     },
                     onTraceRecordingChanged = { recording ->
                         val recorder = traceRecorder
-                        val changed = if (recording) {
-                            recorder?.startTraceRecording(
+                        if (recording) {
+                            val started = recorder?.startTraceRecording(
                                 mapOf(
                                     "engine" to "NScripter",
                                     "gameId" to activeGameId,
@@ -165,10 +165,11 @@ class NscripterPlayerActivity : ComponentActivity() {
                                     "labelCount" to scriptLabelCount
                                 )
                             ) == true
+                            if (started) traceRecording = true
                         } else {
-                            recorder?.stopTraceRecording(mapOf("source" to "player_controls")) == true
+                            recorder?.stopTraceRecording(mapOf("source" to "player_controls"))
+                            traceRecording = recorder?.isTraceRecording == true
                         }
-                        if (changed) traceRecording = recording
                     },
                     onExportTrace = {
                         traceRecorder?.recordTrace(
@@ -184,6 +185,10 @@ class NscripterPlayerActivity : ComponentActivity() {
         val gameId = intent.getStringExtra(EXTRA_GAME_ID)
         if (gameId.isNullOrBlank()) {
             fail("Не передан идентификатор игры.")
+            return
+        }
+        if (gameId.any { it.isISOControl() || it == '/' || it == '\\' }) {
+            fail("Некорректный идентификатор игры.")
             return
         }
         activeGameId = gameId
