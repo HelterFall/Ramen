@@ -73,7 +73,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -1824,7 +1823,8 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
         // only the newest frame instead of canceling useful CPU work or building a queue.
         snapshotFlow { cloudFrame }.conflate().collect { requestedCloudFrame ->
             val renderedBitmap = try {
-                cloudRenderMutex.withLock {
+                cloudRenderMutex.lock()
+                try {
                     withContext(Dispatchers.Default) {
                         val workerContext = currentCoroutineContext()
                         var createdBitmap: Bitmap? = null
@@ -1855,6 +1855,8 @@ private fun BoxScope.SystemNnnAnimatedSpriteLayer(
                             throw cancellation
                         }
                     }
+                } finally {
+                    cloudRenderMutex.unlock()
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
