@@ -292,6 +292,45 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun externalSystemVariablesFollowOpenHspIdsAndExtendedFunctionTable() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun command(id: Int, vararg args: Hsp3Expression?) = Hsp3Instruction.NativeCommand(
+            Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, id, args.toList()
+        )
+        val graphics = RecordingGraphics()
+        val snapshot = Hsp3VirtualMachine(
+            graphics,
+            input = object : Hsp3InputProvider {
+                override fun isKeyDown(keyCode: Int) = false
+                override fun mousePosition() = 17 to 29
+            },
+            fileStorage = MemoryFileStorage(directory = "/game")
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(10, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    Hsp3Expression(Hsp3ExpressionNode.ExternalFunction(
+                        Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, 0, emptyList()
+                    ))),
+                Hsp3Instruction.Assign(11, Hsp3BytecodeDecoder.CALCCODE_EQ,
+                    Hsp3Expression(Hsp3ExpressionNode.ExternalFunction(
+                        Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, 1, emptyList()
+                    ))),
+                command(3),
+                command(0x100, integer(10)),
+                command(0x102, integer(0)),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(17, snapshot.variables[10])
+        assertEquals(29, snapshot.variables[11])
+        assertTrue(snapshot.diagnostics.none { it.contains("external system variable ID 3") })
+    }
+
+    @Test
     fun unknownDllFunctionIsLoggedAndReturnsZeroWithoutFailingVm() {
         val logged = mutableListOf<String>()
         val shim = Hsp3ExternalCallShim { logged += it }
