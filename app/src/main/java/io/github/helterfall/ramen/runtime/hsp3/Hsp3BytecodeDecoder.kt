@@ -40,12 +40,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         val tokens=try { program.tokens().toList() } catch(e:Exception) {
             val msg="CS token scan failed: ${e.message ?: e.javaClass.simpleName}"
             diagnosticBuffer+=Hsp3DecodeDiagnostic(0,null,null,0,msg)
-            return listOf(Hsp3Instruction.Unsupported(TYPE_PROGCMD,0,0,-1,0L,msg))
+            return listOf(Hsp3Instruction.Unsupported(TYPE_PROGCMD,0,0,-1,0L,msg,fatal=true))
         }
         if(tokens.isEmpty()) {
             val msg="The HSP3 Code Segment is empty."
             diagnosticBuffer+=Hsp3DecodeDiagnostic(0,null,null,0,msg)
-            return listOf(Hsp3Instruction.Unsupported(TYPE_PROGCMD,0,-1,-1,0L,msg))
+            return listOf(Hsp3Instruction.Unsupported(TYPE_PROGCMD,0,-1,-1,0L,msg,fatal=true))
         }
         val heads = tokens.indices.filter { index ->
             !isOnBranchSubcommand(tokens, index) && isCommandHead(tokens[index])
@@ -54,7 +54,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             val t=tokens.first()
             val msg="No HSP3 command heads were found in the Code Segment."
             diagnosticBuffer+=Hsp3DecodeDiagnostic(t.codeOffset,t.type,t.value,t.extensionFlags,msg)
-            return listOf(Hsp3Instruction.Unsupported(t.type,t.value.toInt(),t.codeOffset,t.type,t.value,msg))
+            return listOf(Hsp3Instruction.Unsupported(t.type,t.value.toInt(),t.codeOffset,t.type,t.value,msg,fatal=true))
         }
         val pending=ArrayList<PendingInstruction>(heads.size)
         heads.forEachIndexed { ordinal,index ->
