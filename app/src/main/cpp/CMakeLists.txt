@@ -260,10 +260,45 @@ set_target_properties(kirikiri_tlg PROPERTIES
     CXX_STANDARD_REQUIRED YES
 )
 
+# Build the first complete native TVP class slice from the shared KiriKiriZ
+# interface plus Android-owned platform services. The platform overlay headers
+# replace only the Win32 Impl/message declarations; no Win32 source is compiled.
+add_library(kirikiri_tvp_system STATIC
+    "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
+    tvp_android/base/SystemImpl.cpp
+    tvp_android/base/SystemServices.cpp
+)
+target_include_directories(kirikiri_tvp_system
+    BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/msg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/base"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/visual"
+)
+target_include_directories(kirikiri_tvp_system
+    PUBLIC
+        "${kirikiri_upstream_SOURCE_DIR}/tjs2"
+        "${kirikiri_upstream_SOURCE_DIR}/base"
+        "${kirikiri_upstream_SOURCE_DIR}/visual"
+        "${kirikiri_upstream_SOURCE_DIR}/sound"
+        "${kirikiri_upstream_SOURCE_DIR}/msg"
+        "${kirikiri_upstream_SOURCE_DIR}/utils"
+)
+target_link_libraries(kirikiri_tvp_system PUBLIC kirikiri_tjs2)
+target_compile_features(kirikiri_tvp_system PUBLIC cxx_std_17)
+target_compile_definitions(kirikiri_tvp_system PUBLIC UNICODE _UNICODE)
+target_compile_options(kirikiri_tvp_system PRIVATE
+    -Wno-deprecated-declarations
+    -Wno-register
+    -Wno-unused-parameter
+    $<$<COMPILE_LANGUAGE:CXX>:-include>
+    $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/tlg_portable_compat/android_tjs_global_using.h>
+)
+
 add_library(ramen_kirikiri SHARED ramen_kirikiri_jni.cpp)
 target_include_directories(ramen_kirikiri PRIVATE
     "${kirikiri_upstream_SOURCE_DIR}/tjs2"
     "${kirikiri_upstream_SOURCE_DIR}/visual"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/base"
     "${ramen_stb_SOURCE_DIR}"
 )
 target_compile_features(ramen_kirikiri PRIVATE cxx_std_17)
@@ -280,6 +315,7 @@ target_compile_options(ramen_kirikiri PRIVATE
 target_link_libraries(ramen_kirikiri PRIVATE
     kirikiri_tjs2
     kirikiri_tlg
+    kirikiri_tvp_system
     ramen_stb_vorbis
     android
     log
