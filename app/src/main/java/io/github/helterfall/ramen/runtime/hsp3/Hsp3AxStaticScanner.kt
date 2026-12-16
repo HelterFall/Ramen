@@ -143,11 +143,27 @@ object Hsp3AxStaticScanner {
         val instructions = Hsp3BytecodeDecoder().decode(program)
         val unsupported = instructions.filterIsInstance<Hsp3Instruction.Unsupported>()
             .map { instruction ->
-                Hsp3ScannedUnsupportedCommand(
-                    instruction.commandType, instruction.commandId, instruction.codeOffset,
+                val detail = if (instruction.commandType == Hsp3BytecodeDecoder.TYPE_USERDEF) {
+                    val plugin = program.externalLibraries.plugins.getOrNull(instruction.commandId)
+                    if (plugin != null) {
+                        "Unknown <hpidat #${instruction.commandId}>: DLL '${plugin.libraryName}', " +
+                            "function '${plugin.functionName}' (HPIDAT[${plugin.index}], " +
+                            "DS offsets ${plugin.libraryNameOffset}/${plugin.functionNameOffset})."
+                    } else {
+                        val candidates = program.externalLibraries.plugins.take(12).joinToString("; ") {
+                            "#${it.index} ${it.libraryName}!${it.functionName}"
+                        }
+                        "Unknown <hpidat #${instruction.commandId}>; no matching HPIDAT record." +
+                            if (candidates.isBlank()) " HPIDAT table is empty."
+                            else " DLL entries: $candidates"
+                    }
+                } else {
                     instruction.detail.ifBlank {
                         "Unsupported opcode type=${instruction.commandType} id=0x${instruction.commandId.toString(16)}"
                     }
+                }
+                Hsp3ScannedUnsupportedCommand(
+                    instruction.commandType, instruction.commandId, instruction.codeOffset, detail
                 )
             }
             .distinctBy { Triple(it.tokenType, it.opcodeId, it.codeOffset) }
