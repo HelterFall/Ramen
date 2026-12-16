@@ -320,7 +320,7 @@ class Hsp3VirtualMachineTest {
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
         assertEquals(17, snapshot.variables[10])
         assertEquals(29, snapshot.variables[11])
-        assertEquals(0, snapshot.variables[12])
+        assertEquals(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt(), snapshot.variables[12])
         assertEquals(0, snapshot.variables[13])
         assertEquals(Hsp3RuntimeValue.StringValue(""), snapshot.values[14])
         assertTrue(snapshot.diagnostics.none { it.contains("external system variable ID 3") })
