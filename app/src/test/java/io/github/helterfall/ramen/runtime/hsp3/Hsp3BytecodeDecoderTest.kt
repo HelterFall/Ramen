@@ -9,6 +9,22 @@ import org.junit.Test
 
 class Hsp3BytecodeDecoderTest {
     @Test
+    fun unrecoverableTokenStreamFailuresAreMarkedFatal() {
+        val invalidPrograms = listOf(
+            createAx(emptyList()),
+            createAx(listOf(0x8004)),
+            createAx(listOf(0x0004, 42))
+        )
+        invalidPrograms.forEach { bytes ->
+            withProgram(bytes) { program ->
+                val unsupported = Hsp3BytecodeDecoder().decode(program)
+                    .filterIsInstance<Hsp3Instruction.Unsupported>()
+                assertEquals(1, unsupported.size)
+                assertTrue(unsupported.single().fatal)
+            }
+        }
+    }
+    @Test
     fun decodesPostfixExpressionAndOpenHspArgumentBoundaries() {
         withProgram(createColorProgram()) { program ->
             val instructions = Hsp3BytecodeDecoder().decode(program)
