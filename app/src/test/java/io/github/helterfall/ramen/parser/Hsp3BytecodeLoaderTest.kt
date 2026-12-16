@@ -43,6 +43,11 @@ class Hsp3BytecodeLoaderTest {
             assertEquals(1, manifest.plugins.size)
             assertEquals("kernel32.dll", manifest.plugins.single().libraryName)
             assertEquals("GetTickCount", manifest.plugins.single().functionName)
+            assertEquals(0, manifest.plugins.single().index)
+            assertEquals(0, manifest.plugins.single().libraryNameOffset)
+            assertEquals(13, manifest.plugins.single().functionNameOffset)
+            assertEquals(12, program.hpiDataSegment.sizeBytes)
+            assertTrue(manifest.diagnosticLabel().contains("#0 kernel32.dll!GetTickCount"))
             assertTrue(manifest.diagnosticLabel().contains("kernel32.dll"))
             assertTrue(manifest.diagnosticLabel().contains("GetTickCount"))
         }
@@ -109,6 +114,21 @@ class Hsp3BytecodeLoaderTest {
     }
 
     @Test
+    fun rejectsAggregateSegmentMemoryBeforeAllocatingIndividualSegments() {
+        val bytes = createLargeAggregateProgramBytes()
+        val error = withBytesResult(bytes) {
+            runCatching {
+                Hsp3BytecodeLoader(
+                    maxSegmentSizeBytes = 128,
+                    maxTotalSegmentSizeBytes = 128L
+                ).load(it)
+            }.exceptionOrNull()
+        }
+        assertTrue(error is java.io.IOException)
+        assertTrue(error?.message?.contains("aggregate memory limit") == true)
+    }
+
+    @Test
     fun rejectsInvalidMagicAndSegmentBounds() {
         val badMagic = createProgramBytes().apply { this[0] = 0 }
         val magicError = loadError(badMagic)
@@ -161,6 +181,30 @@ class Hsp3BytecodeLoaderTest {
         }
     }
 
+    private fun createLargeAggregateProgramBytes(): ByteArray {
+        val bytes = ByteArray(0x100)
+        "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0)
+        putUInt32(bytes, 4, 0x301L)
+        putUInt32(bytes, 8, 16L)
+        putUInt32(bytes, 12, bytes.size.toLong())
+        putUInt32(bytes, 16, 0x60L) // CS: 80 bytes
+        putUInt32(bytes, 20, 80L)
+        putUInt32(bytes, 24, 0xB0L) // DS: 80 bytes
+        putUInt32(bytes, 28, 80L)
+        return bytes
+    }
+
+    private fun withBytesResult(bytes: ByteArray, block: (File) -> Throwable?): Throwable? {
+        val directory = Files.createTempDirectory("ramen-hsp3-loader-bound").toFile()
+        return try {
+            val file = File(directory, "start.ax")
+            file.writeBytes(bytes)
+            block(file)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun createProgramBytes(): ByteArray {
         val bytes = ByteArray(0x78)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0)
@@ -193,7 +237,7 @@ class Hsp3BytecodeLoaderTest {
     }
 
     private fun createExternalLibraryProgramBytes(): ByteArray {
-        val bytes = ByteArray(0xC6)
+        val bytes = ByteArray(0xC2)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0)
         putUInt32(bytes, 4, 0x360L)
         putUInt32(bytes, 8, 1032L)
@@ -245,7 +289,6 @@ class Hsp3BytecodeLoaderTest {
         putUInt16(bytes, 0xB8, 0)
         putUInt32(bytes, 0xBA, 0L)
         putUInt32(bytes, 0xBE, 13L)
-        putUInt32(bytes, 0xC2, 0L)
         return bytes
     }
 
