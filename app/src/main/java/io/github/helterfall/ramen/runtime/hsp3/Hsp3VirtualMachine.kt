@@ -1043,14 +1043,10 @@ class Hsp3VirtualMachine(
         fun intArg(index: Int, default: Int = 0) =
             arg(index, Hsp3RuntimeValue.IntegerValue(default)).asInt()
         fun surfaceDimensions(): Pair<Int, Int> {
-            // Some legacy HSP executables encode 0,0 for a new screen's size.
-            // Reuse the primary Android surface size rather than constructing an
-            // invalid zero-sized Bitmap. Negative dimensions remain invalid.
-            val primarySize = graphics.surfaceSize(0)
-            val requestedWidth = intArg(1, 640)
-            val requestedHeight = intArg(2, 480)
-            return (if (requestedWidth == 0) primarySize.first else requestedWidth) to
-                (if (requestedHeight == 0) primarySize.second else requestedHeight)
+            // Match OpenHSP code_getdi defaults: 640x480 apply only when an
+            // operand is omitted. An explicitly encoded zero must not silently
+            // inherit the primary Android surface dimensions.
+            return intArg(1, 640) to intArg(2, 480)
         }
         fun stringArg(index: Int, default: String = "") =
             arg(index, Hsp3RuntimeValue.StringValue(default)).asString()
@@ -1277,7 +1273,16 @@ class Hsp3VirtualMachine(
                 }
                 Hsp3CommandIds.SCREEN -> {
                     val screenId = intArg(0)
-                    val (width, height) = surfaceDimensions()
+                    val (requestedWidth, requestedHeight) = surfaceDimensions()
+                    val mode = intArg(3, 0)
+                    // OpenHSP permits hidden windows (mode bit 1) to be created
+                    // without a drawable client area. Android Bitmap cannot be
+                    // zero-sized, so retain a private 1x1 backing surface for
+                    // this non-presented window instead of aborting the VM.
+                    val isZeroSizedHiddenWindow =
+                        requestedWidth == 0 && requestedHeight == 0 && (mode and 2) != 0
+                    val width = if (isZeroSizedHiddenWindow) 1 else requestedWidth
+                    val height = if (isZeroSizedHiddenWindow) 1 else requestedHeight
                     try {
                         graphics.screen(screenId, width, height)
                     } catch (error: IllegalArgumentException) {
@@ -1770,20 +1775,41 @@ class Hsp3VirtualMachine(
         arguments: List<Hsp3RuntimeValue?>
     ): Hsp3RuntimeValue {
         if (commandType == Hsp3BytecodeDecoder.TYPE_EXTSYSVAR) {
-            val parameter = arguments.firstOrNull()?.asInt() ?: 0
-            return when (commandId) {
-                0x0100 -> {
-                    val mouse = input.mousePosition()
-                    Hsp3RuntimeValue.IntegerValue(when (parameter) {
-                        0 -> mouse.first
-                        1 -> mouse.second
-                        else -> graphics.info(parameter)
-                    })
+            fun parameter(index: Int, default: Int = 0): Int =
+                arguments.getOrNull(index)?.asInt() ?: default
+
+            // Match OpenHSP reffunc_sysvar(): IDs below 0x100 are system
+            // variables; IDs with bit 0x100 set are extended system functions.
+            if ((commandId and 0x100) == 0) {
+                val mouse = input.mousePosition()
+                return when (commandId) {
+                    0x000 -> Hsp3RuntimeValue.IntegerValue(mouse.first) // mousex
+                    0x001 -> Hsp3RuntimeValue.IntegerValue(mouse.second) // mousey
+                    0x002 -> Hsp3RuntimeValue.IntegerValue(0) // mousew; Android touch host has no wheel
+                    0x003 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt()) // virtual hwnd
+                    0x004 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_INSTANCE_HANDLE.toInt()) // virtual hinstance
+                    0x005 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_DEVICE_CONTEXT_HANDLE.toInt()) // virtual hdc
+                    else -> {
+                        vmDiagnostics += "Unsupported HSP external system variable ID $commandId."
+                        Hsp3RuntimeValue.IntegerValue(0)
+                    }
                 }
-                0x0102 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter))
-                0x0103 -> Hsp3RuntimeValue.IntegerValue(0)
+            }
+
+            return when (commandId and 0xFF) {
+                0x00 -> Hsp3RuntimeValue.IntegerValue(graphics.info(parameter(0))) // ginfo
+                0x01 -> {
+                    // Native HSP object controls are not present in the Canvas host.
+                    vmDiagnostics += "HSP objinfo requested, but native HSP objects are unavailable on Android."
+                    Hsp3RuntimeValue.IntegerValue(0)
+                }
+                0x02 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter(0))) // dirinfo
+                0x03 -> {
+                    vmDiagnostics += "HSP sysinfo is not implemented by the Android host."
+                    Hsp3RuntimeValue.StringValue("")
+                }
                 else -> {
-                    vmDiagnostics += "Unsupported HSP external system function 0x${commandId.toString(16)}; defaulted to 0."
+                    vmDiagnostics += "Unsupported HSP extended system function 0x${commandId.toString(16)}."
                     Hsp3RuntimeValue.IntegerValue(0)
                 }
             }
@@ -1799,7 +1825,7 @@ class Hsp3VirtualMachine(
                 ?.let { it.libraryName to it.functionName }
                 ?: ("<HPIDAT #$commandId>" to "<unknown plugin function>")
         }
-        val result = externalCallShim.invoke(import.first, import.second, arguments.size)
+        val result = externalCallShim.invoke(import.first, import.second, arguments)
         val key = "$commandType:${import.first}!${import.second}"
         if (handledExternalCallKeys.add(key)) vmDiagnostics += result.diagnostic
         hspStat = result.returnValue.toInt()

@@ -292,6 +292,41 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun externalSystemVariablesFollowOpenHspIdsAndExtendedFunctionTable() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun external(id: Int, vararg args: Hsp3Expression?) = Hsp3Expression(
+            Hsp3ExpressionNode.ExternalFunction(
+                Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, id, args.toList()
+            )
+        )
+        val graphics = RecordingGraphics()
+        val input = object : Hsp3InputProvider {
+            override fun stickMask() = 0
+            override fun mousePosition() = 17 to 29
+        }
+        val snapshot = Hsp3VirtualMachine(graphics, input = input).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(10, Hsp3BytecodeDecoder.CALCCODE_EQ, external(0)),
+                Hsp3Instruction.Assign(11, Hsp3BytecodeDecoder.CALCCODE_EQ, external(1)),
+                Hsp3Instruction.Assign(12, Hsp3BytecodeDecoder.CALCCODE_EQ, external(3)),
+                Hsp3Instruction.Assign(13, Hsp3BytecodeDecoder.CALCCODE_EQ, external(0x100, integer(10))),
+                Hsp3Instruction.Assign(14, Hsp3BytecodeDecoder.CALCCODE_EQ, external(0x102, integer(0))),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(17, snapshot.variables[10])
+        assertEquals(29, snapshot.variables[11])
+        assertEquals(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt(), snapshot.variables[12])
+        assertEquals(0, snapshot.variables[13])
+        assertEquals(Hsp3RuntimeValue.StringValue(""), snapshot.values[14])
+        assertTrue(snapshot.diagnostics.none { it.contains("external system variable ID 3") })
+    }
+
+    @Test
     fun unknownDllFunctionIsLoggedAndReturnsZeroWithoutFailingVm() {
         val logged = mutableListOf<String>()
         val shim = Hsp3ExternalCallShim { logged += it }
@@ -299,6 +334,32 @@ class Hsp3VirtualMachineTest {
         assertEquals(0L, result.returnValue)
         assertTrue(!result.recognized)
         assertTrue(logged.single().contains("Unknown external call"))
+    }
+
+    @Test
+    fun virtualWin32MenuAndWindowCallsReturnValidSandboxHandles() {
+        fun int(value: Int) = Hsp3RuntimeValue.IntegerValue(value)
+        val shim = Hsp3ExternalCallShim()
+        val mainWindow = Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE
+        val menu = shim.invoke("user32.dll", "CreatePopupMenu", emptyList())
+        assertTrue(menu.recognized)
+        assertTrue(menu.returnValue > 0L)
+
+        assertEquals(1L, shim.invoke(
+            "user32.dll", "AppendMenuA", listOf(int(menu.returnValue.toInt()), int(0), int(10), int(0))
+        ).returnValue)
+        assertEquals(1L, shim.invoke(
+            "user32.dll", "SetMenu", listOf(int(mainWindow.toInt()), int(menu.returnValue.toInt()))
+        ).returnValue)
+        assertEquals(1L, shim.invoke(
+            "user32.dll", "DrawMenuBar", listOf(int(mainWindow.toInt()))
+        ).returnValue)
+
+        val wrongArity = shim.invoke(
+            "user32.dll", "SetWindowPos", listOf(int(mainWindow.toInt()), int(0))
+        )
+        assertTrue(!wrongArity.recognized)
+        assertTrue(wrongArity.diagnostic.contains("Unknown external call"))
     }
 
     @Test
@@ -1387,28 +1448,31 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
-    fun nativeScreenBufferAndBgscrUsePrimarySizeForZeroDimensions() {
+    fun hiddenZeroSizedScreenUsesSafeBackingSurfaceAndOmittedSizesUseOpenHspDefaults() {
         fun integer(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
         )
-        fun command(id: Int, vararg args: Int) = Hsp3Instruction.NativeCommand(
-            Hsp3BytecodeDecoder.TYPE_EXTCMD, id, args.map { integer(it) }
+        fun command(id: Int, vararg args: Hsp3Expression?) = Hsp3Instruction.NativeCommand(
+            Hsp3BytecodeDecoder.TYPE_EXTCMD, id, args.toList()
         )
 
         val graphics = RecordingGraphics()
         val snapshot = Hsp3VirtualMachine(graphics).runSlice(
             listOf(
-                command(Hsp3CommandIds.SCREEN, 1, 0, 0, 2, -100, -100),
-                command(Hsp3CommandIds.BUFFER, 2, 0, 0),
-                command(Hsp3CommandIds.BGSCREEN, 3, 0, 0),
+                command(
+                    Hsp3CommandIds.SCREEN,
+                    integer(1), integer(0), integer(0), integer(2), integer(-100), integer(-100)
+                ),
+                command(Hsp3CommandIds.BUFFER, integer(2), null, null),
+                command(Hsp3CommandIds.BGSCREEN, integer(3), null, null),
                 Hsp3Instruction.End
             )
         )
 
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
-        assertTrue(graphics.calls.contains("screen:1:800x600"))
-        assertTrue(graphics.calls.contains("buffer:2:800x600"))
-        assertTrue(graphics.calls.contains("buffer:3:800x600"))
+        assertTrue(graphics.calls.contains("screen:1:1x1"))
+        assertTrue(graphics.calls.contains("buffer:2:640x480"))
+        assertTrue(graphics.calls.contains("buffer:3:640x480"))
     }
 
     @Test
