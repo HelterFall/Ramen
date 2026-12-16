@@ -17,7 +17,7 @@ class Hsp3ExternalCallShim(
     )
 
     private val menuHandles = linkedSetOf<Long>()
-    private val windowStyles = mutableMapOf(VIRTUAL_VIRTUAL_MAIN_WINDOW_HANDLE to DEFAULT_WINDOW_STYLE)
+    private val windowStyles = mutableMapOf(VIRTUAL_MAIN_WINDOW_HANDLE to DEFAULT_WINDOW_STYLE)
     private var nextVirtualHandle = FIRST_MENU_HANDLE
 
     fun invoke(libraryName: String, functionName: String, argumentCount: Int): Result =
@@ -85,17 +85,17 @@ class Hsp3ExternalCallShim(
             }
             "setmenu" -> {
                 if (arguments.size != 2) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE && arg(1) in menuHandles) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE && arg(1) in menuHandles) 1L else 0L)
             }
             "drawmenubar" -> {
                 if (arguments.size != 1) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
             }
             "getwindowlonga", "getwindowlongw", "getwindowlongptra", "getwindowlongptrw" -> {
                 if (arguments.size != 2) return null
                 val hwnd = arg(0)
                 val index = arg(1).toInt()
-                result(if (hwnd == MAIN_WINDOW_HANDLE) {
+                result(if (hwnd == VIRTUAL_MAIN_WINDOW_HANDLE) {
                     if (index == GWL_STYLE) windowStyles[hwnd] ?: DEFAULT_WINDOW_STYLE else 0L
                 } else 0L)
             }
@@ -103,42 +103,42 @@ class Hsp3ExternalCallShim(
                 if (arguments.size != 3) return null
                 val hwnd = arg(0)
                 val index = arg(1).toInt()
-                if (hwnd != MAIN_WINDOW_HANDLE || index != GWL_STYLE) return result(0L)
+                if (hwnd != VIRTUAL_MAIN_WINDOW_HANDLE || index != GWL_STYLE) return result(0L)
                 val previous = windowStyles[hwnd] ?: DEFAULT_WINDOW_STYLE
                 windowStyles[hwnd] = arg(2)
                 result(previous)
             }
             "findwindowa", "findwindoww" -> {
                 if (arguments.size != 2) return null
-                result(MAIN_WINDOW_HANDLE)
+                result(VIRTUAL_MAIN_WINDOW_HANDLE)
             }
             "getactivewindow", "getforegroundwindow" -> {
                 if (arguments.isNotEmpty()) return null
-                result(MAIN_WINDOW_HANDLE)
+                result(VIRTUAL_MAIN_WINDOW_HANDLE)
             }
             "getdesktopwindow" -> {
                 if (arguments.isNotEmpty()) return null
-                result(VIRTUAL_DESKTOP_WINDOW_HANDLE)
+                result(VIRTUAL_VIRTUAL_DESKTOP_WINDOW_HANDLE)
             }
             "iswindow" -> {
                 if (arguments.size != 1) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE || arg(0) == DESKTOP_WINDOW_HANDLE) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE || arg(0) == VIRTUAL_DESKTOP_WINDOW_HANDLE) 1L else 0L)
             }
             "setwindowpos" -> {
                 if (arguments.size != 7) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
             }
             "movewindow" -> {
                 if (arguments.size != 6) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
             }
             "invalidaterect" -> {
                 if (arguments.size != 3) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
             }
             "setwindowtexta", "setwindowtextw" -> {
                 if (arguments.size != 2) return null
-                result(if (arg(0) == MAIN_WINDOW_HANDLE) 1L else 0L)
+                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
             }
             else -> null
         }
@@ -194,11 +194,12 @@ class Hsp3ExternalCallShim(
             // These APIs need non-zero handles/results and must not be reported as
             // successful zero-return stubs. Supported forms are handled above.
             "setwindowpos", "movewindow", "showwindow", "createwindowexa",
-            "createwindowexw", "destroywindow", "registerclassa", "registerclassw"
+            "createwindowexw", "destroywindow", "registerclassa", "registerclassw",
+            "getforegroundwindow", "iswindow", "getactivewindow", "getdesktopwindow"
         )
 
         const val VIRTUAL_MAIN_WINDOW_HANDLE = 0x10001L
-        const val VIRTUAL_DESKTOP_WINDOW_HANDLE = 0x10002L
+        const val VIRTUAL_VIRTUAL_DESKTOP_WINDOW_HANDLE = 0x10002L
         const val VIRTUAL_INSTANCE_HANDLE = 0x10003L
         const val VIRTUAL_DEVICE_CONTEXT_HANDLE = 0x10004L
         private const val FIRST_MENU_HANDLE = 0x20000L
