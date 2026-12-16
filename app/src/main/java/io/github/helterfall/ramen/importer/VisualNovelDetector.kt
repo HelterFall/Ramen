@@ -2,6 +2,7 @@ package io.github.helterfall.ramen.importer
 
 import io.github.helterfall.ramen.inspection.PeOverlayScanner
 import io.github.helterfall.ramen.parser.SystemNnnScriptLoader
+import io.github.helterfall.ramen.parser.Hsp3Program
 import io.github.helterfall.ramen.runtime.hsp3.Hsp3RuntimeAdapter
 import io.github.helterfall.ramen.runtime.hsp3.Hsp3BytecodeDecoder
 import io.github.helterfall.ramen.runtime.hsp3.Hsp3Instruction
@@ -15,7 +16,10 @@ data class GameDetection(
     val evidence: String
 )
 
-class VisualNovelDetector {
+class VisualNovelDetector(
+    private val decodeHspProgram: (Hsp3BytecodeDecoder, Hsp3Program) -> List<Hsp3Instruction> =
+        { decoder, program -> decoder.decode(program) }
+) {
     fun detect(gameDirectory: File): GameDetection {
         if (!gameDirectory.isDirectory) {
             return unknown("The imported directory is unavailable.")
@@ -70,8 +74,10 @@ class VisualNovelDetector {
             val attempt = runCatching {
                 val prepared=Hsp3RuntimeAdapter().prepare(executable, gameDirectory)
                 val decoder=Hsp3BytecodeDecoder()
-                val instructions=runCatching { decoder.decode(prepared.program) }.getOrElse { emptyList() }
-                Triple(prepared,instructions,decoder.diagnostics)
+                // Decoder failures are compatibility failures, not an empty program.
+                // Do not silently upgrade them to PARSER_AVAILABLE.
+                val instructions = decodeHspProgram(decoder, prepared.program)
+                Triple(prepared, instructions, decoder.diagnostics)
             }
             val loaded=attempt.getOrNull()
             if(loaded!=null) {
@@ -91,7 +97,7 @@ class VisualNovelDetector {
                     engineId = Hsp3RuntimeAdapter.ENGINE_ID,
                     engineLabel = Hsp3RuntimeAdapter.ENGINE_LABEL,
                     compatibilityStatus = "DETECTED_UNSUPPORTED",
-                    evidence = "$sourceEvidence; HSP3 preparation failed: $reason"
+                    evidence = "$sourceEvidence; HSP3 preparation/decoding failed: $reason"
                 )
             }
             if (nsisOffset != null && nsisMarker == null) {
