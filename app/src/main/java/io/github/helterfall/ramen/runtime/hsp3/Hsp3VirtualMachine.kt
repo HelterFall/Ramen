@@ -1188,7 +1188,8 @@ class Hsp3VirtualMachine(
         }
 
         if (command.commandType == Hsp3BytecodeDecoder.TYPE_DLLFUNC ||
-            command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL
+            command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL ||
+            command.commandType == Hsp3BytecodeDecoder.TYPE_USERDEF
         ) {
             invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
             return
