@@ -46,21 +46,16 @@ class NscripterArchiveReader(
             val length = input.length()
             if (length < HEADER_SIZE) malformed("Archive is shorter than its header.")
 
-            val firstCount = readU16(input, 0L)
-            val headerOffset = if (firstCount == 0) 2L else 0L
-            if (length < headerOffset + HEADER_SIZE) {
-                malformed("Extended archive header is truncated.")
+            val count = readU16(input, 0L)
+            if (count == 0) {
+                malformed("NS2 extended archive headers are not supported by the classic SAR/NSA reader.")
             }
-
-            val count = if (headerOffset == 0L) firstCount else readU16(input, headerOffset)
-            if (count <= 0) malformed("Archive entry count is zero.")
-
-            val baseOffset = readU32(input, headerOffset + 2L)
-            if (baseOffset < headerOffset + HEADER_SIZE || baseOffset > length) {
+            val baseOffset = readU32(input, 2L)
+            if (baseOffset < HEADER_SIZE || baseOffset > length) {
                 malformed("Archive base offset is outside the file or overlaps its header.")
             }
 
-            var cursor = headerOffset + HEADER_SIZE
+            var cursor = HEADER_SIZE
             val entries = ArrayList<NscripterArchiveEntry>(count)
             repeat(count) { index ->
                 if (cursor >= baseOffset) {
@@ -137,10 +132,15 @@ class NscripterArchiveReader(
         if (entry.packedSize > maxBytes || entry.packedSize > Int.MAX_VALUE) {
             throw IOException("Packed archive entry exceeds the configured read limit: ${entry.name}")
         }
-        if (entry.compressionType != SPB_COMPRESSION &&
+        // NBZ carries its authoritative output size in the four-byte stream
+        // prefix; some valid NSA indexes store zero in the directory size field.
+        if (entry.compressionType != SPB_COMPRESSION && entry.compressionType != NBZ_COMPRESSION &&
             (entry.unpackedSize <= 0L || entry.unpackedSize > maxBytes || entry.unpackedSize > Int.MAX_VALUE)
         ) {
             throw IOException("Unpacked archive entry exceeds the configured read limit: ${entry.name}")
+        }
+        if (entry.compressionType == NBZ_COMPRESSION && entry.unpackedSize > maxBytes) {
+            throw IOException("NBZ archive entry exceeds the configured read limit: ${entry.name}")
         }
 
         val packed = RandomAccessFile(archiveFile, "r").use { input ->

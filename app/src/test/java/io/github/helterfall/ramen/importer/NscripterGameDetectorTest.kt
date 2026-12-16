@@ -17,23 +17,41 @@ class NscripterGameDetectorTest {
     }
 
     @Test
-    fun detectsRootNsaAndSarArchives() {
-        assertNscripterMarker("arc.nsa")
-        assertNscripterMarker("arc.sar")
-        assertNscripterMarker("arc2.nsa")
+    fun doesNotTreatResourceArchivesAsRootEntryScripts() {
+        assertNotNscripterMarker("arc.nsa")
+        assertNotNscripterMarker("arc.sar")
+        assertNotNscripterMarker("arc2.nsa")
     }
 
     @Test
-    fun detectsNumberedTextSegment() {
-        assertNscripterMarker("17.txt")
-        assertNscripterMarker("01.txt")
+    fun doesNotTreatNumberedSegmentsAsRootEntryScripts() {
+        assertNotNscripterMarker("17.txt")
+        assertNotNscripterMarker("01.txt")
     }
 
     @Test
-    fun detectsUtf8OnscripterEntryAndSegments() {
-        assertNscripterMarker("0.utf")
-        assertNscripterMarker("00.utf")
-        assertNscripterMarker("27.utf")
+    fun doesNotTreatUtfFilesAsRootEntryScripts() {
+        assertNotNscripterMarker("0.utf")
+        assertNotNscripterMarker("00.utf")
+        assertNotNscripterMarker("27.utf")
+    }
+
+    @Test
+    fun detectsNscrSecAndNt2Scripts() {
+        assertNscripterMarker("nscr_sec.dat")
+        assertNscripterMarker("onscript.nt2")
+    }
+
+    private fun assertNotNscripterMarker(marker: String) {
+        val root = Files.createTempDirectory("non-entry-detection").toFile()
+        try {
+            File(root, marker).writeBytes(byteArrayOf(1, 2, 3))
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("unknown", result.engineId)
+            assertEquals("UNKNOWN", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     private fun assertNscripterMarker(marker: String) {
@@ -52,7 +70,7 @@ class NscripterGameDetectorTest {
     fun identifiesProtectedScriptFormatsAsDetectedButUnsupported() {
         val root = Files.createTempDirectory("nscripter-protected-detection").toFile()
         try {
-            File(root, "nscr_sec.dat").writeBytes(byteArrayOf(1, 2, 3))
+            File(root, "nscript.___").writeBytes(byteArrayOf(1, 2, 3))
             val result = VisualNovelDetector().detect(root)
             assertEquals("nscripter", result.engineId)
             assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)

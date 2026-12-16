@@ -7,6 +7,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 data class NscripterDecodedScript(
     val text: String,
@@ -22,18 +23,38 @@ data class NscripterScriptSource(
 )
 
 /**
- * Decodes classic NScripter scripts and ONScripter UTF-8 scripts.
+ * Decodes root entry scripts using ONScripter's entry-file priority.
  *
- * Supported loose entry scripts:
- * - ONScripter UTF-8: 0.utf / 00.utf, followed by numbered .utf segments.
- * - Plain text: 0.txt / 00.txt, followed by numbered .txt segments.
- * - Classic packed script: nscript.dat (XOR 0x84).
- *
- * Protected formats (nscr_sec.dat, nscript.___, onscript.nt2 and onscript.nt3)
- * are reported as unsupported instead of being decoded with a guessed key.
+ * Text files can use an explicitly selected engine encoding or strict UTF-8,
+ * Shift-JIS and GBK detection. Classic nscript.dat, nscr_sec.dat and NT2
+ * encrypted scripts use their documented byte transforms. EXE-keyed nscript.___
+ * and NT3 remain explicitly unsupported.
  */
-class NscripterScriptDecoder {
+class NscripterScriptDecoder(
+    preferredEncoding: String? = null
+) {
     private val shiftJis: Charset = Charset.forName("Shift_JIS")
+    private val gbk: Charset = Charset.forName("GBK")
+    private val configuredCharset: Charset? = preferredEncoding
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let(::resolveCharset)
+
+    private fun resolveCharset(name: String): Charset {
+        val normalized = name.lowercase(Locale.ROOT).replace('_', '-')
+        val canonical = when (normalized) {
+            "utf8", "utf-8" -> "UTF-8"
+            "sjis", "shiftjis", "shift-jis", "shift_jis" -> "Shift_JIS"
+            "gbk", "gb2312", "gb-2312" -> "GBK"
+            "gb18030" -> "GB18030"
+            else -> name
+        }
+        return try {
+            Charset.forName(canonical)
+        } catch (failure: Exception) {
+            throw IllegalArgumentException("Unsupported NScripter script encoding: $name", failure)
+        }
+    }
 
     fun decodeNscriptDat(file: File): NscripterDecodedScript {
         if (!file.isFile) throw IOException("Script file does not exist: ${file.path}")
@@ -63,6 +84,28 @@ class NscripterScriptDecoder {
             encoding = encoding,
             mode = "xor-0x84"
         )
+    }
+
+    fun decodeNscrSec(bytes: ByteArray): NscripterDecodedScript {
+        if (bytes.isEmpty()) throw IOException("nscr_sec.dat is empty.")
+        val decoded = ByteArray(bytes.size) { index ->
+            ((bytes[index].toInt() and 0xFF) xor NSCR_SEC_MAGIC[index % NSCR_SEC_MAGIC.size]).toByte()
+        }
+        val content = stripUtf8Bom(decoded)
+        rejectEmbeddedNul(content, "nscr_sec.dat")
+        val (text, encoding) = decodeStrict(content, preferUtf8 = true)
+        return NscripterDecodedScript(text, encoding, "nscr-sec-magic")
+    }
+
+    fun decodeOnscriptNt2(bytes: ByteArray): NscripterDecodedScript {
+        if (bytes.isEmpty()) throw IOException("onscript.nt2 is empty.")
+        val decoded = ByteArray(bytes.size) { index ->
+            ((((bytes[index].toInt() and 0xFF) xor NT2_XOR_KEY) - 1) and 0xFF).toByte()
+        }
+        val content = stripUtf8Bom(decoded)
+        rejectEmbeddedNul(content, "onscript.nt2")
+        val (text, encoding) = decodeStrict(content, preferUtf8 = true)
+        return NscripterDecodedScript(text, encoding, "onscript-nt2")
     }
 
     fun decodeTextFile(file: File): NscripterDecodedScript {
@@ -107,6 +150,12 @@ class NscripterScriptDecoder {
         val leafName = fileName.substringAfterLast('/').substringAfterLast('\\')
         return when {
             leafName.equals("nscript.dat", ignoreCase = true) -> decodeNscriptDat(bytes)
+            leafName.equals("nscr_sec.dat", ignoreCase = true) -> decodeNscrSec(bytes)
+            leafName.equals("nscript.___", ignoreCase = true) ->
+                throw UnsupportedNscripterScriptFormatException(leafName, "the executable key table is unavailable")
+            leafName.equals("onscript.nt2", ignoreCase = true) -> decodeOnscriptNt2(bytes)
+            leafName.equals("onscript.nt3", ignoreCase = true) ->
+                throw UnsupportedNscripterScriptFormatException(leafName, "NT3 rolling-key decoding is not implemented")
             leafName.endsWith(".utf", ignoreCase = true) -> decodeUtf8Script(leafName, bytes)
             else -> decodeTextBytes(leafName, bytes)
         }
@@ -122,12 +171,9 @@ class NscripterScriptDecoder {
             throw IOException("The NScripter game directory is unavailable: ${gameDirectory.path}")
         }
 
-        val entryCandidates = listOf(
-            "0.utf",
-            "00.utf",
-            "0.txt",
-            "00.txt"
-        )
+        // ONScripter opens these root entry names; UTF-8 is an encoding option,
+        // not a separate .utf entry-file convention.
+        val entryCandidates = listOf("0.txt", "00.txt")
         val entryScript = entryCandidates
             .asSequence()
             .map { File(gameDirectory, it) }
@@ -153,27 +199,30 @@ class NscripterScriptDecoder {
             }
         }
 
-        // Protected formats take precedence over the legacy XOR nscript.dat fallback.
-        val protectedBeforeXor = listOf("nscr_sec.dat", "nscript.___")
-            .map { File(gameDirectory, it) }
-            .firstOrNull { it.isFile }
-        if (protectedBeforeXor != null) {
+        // Match ONScripter's root entry precedence: nscr_sec.dat, nscript.___,
+        // nscript.dat, onscript.nt2, then onscript.nt3.
+        val nscrSec = File(gameDirectory, "nscr_sec.dat")
+        if (nscrSec.isFile) return listOf(nscrSec)
+
+        val exeKeyed = File(gameDirectory, "nscript.___")
+        if (exeKeyed.isFile) {
             throw UnsupportedNscripterScriptFormatException(
-                protectedBeforeXor.name,
-                "magic-table/key-table encryption is not implemented"
+                exeKeyed.name,
+                "the executable key table is unavailable"
             )
         }
 
         val encrypted = File(gameDirectory, "nscript.dat")
         if (encrypted.isFile) return listOf(encrypted)
 
-        val protectedAfterXor = listOf("onscript.nt2", "onscript.nt3")
-            .map { File(gameDirectory, it) }
-            .firstOrNull { it.isFile }
-        if (protectedAfterXor != null) {
+        val nt2 = File(gameDirectory, "onscript.nt2")
+        if (nt2.isFile) return listOf(nt2)
+
+        val nt3 = File(gameDirectory, "onscript.nt3")
+        if (nt3.isFile) {
             throw UnsupportedNscripterScriptFormatException(
-                protectedAfterXor.name,
-                "ONScripter NT2/NT3 encryption is not implemented"
+                nt3.name,
+                "NT3 rolling-key decoding is not implemented"
             )
         }
 
@@ -194,7 +243,9 @@ class NscripterScriptDecoder {
 
     private fun decodeTextBytes(sourceName: String, bytes: ByteArray): NscripterDecodedScript {
         if (bytes.isEmpty()) {
-            return NscripterDecodedScript("", StandardCharsets.UTF_8.name(), "plain-text")
+            return NscripterDecodedScript(
+                "", (configuredCharset ?: StandardCharsets.UTF_8).name(), "plain-text"
+            )
         }
         val content = stripUtf8Bom(bytes)
         rejectEmbeddedNul(content, sourceName)
@@ -219,11 +270,9 @@ class NscripterScriptDecoder {
         bytes: ByteArray,
         preferUtf8: Boolean
     ): Pair<String, String> {
-        val charsets = if (preferUtf8) {
-            listOf(StandardCharsets.UTF_8, shiftJis)
-        } else {
-            listOf(shiftJis, StandardCharsets.UTF_8)
-        }
+        val defaultCharset = if (preferUtf8) StandardCharsets.UTF_8 else shiftJis
+        val charsets = listOfNotNull(configuredCharset, defaultCharset, shiftJis, StandardCharsets.UTF_8, gbk)
+            .distinctBy { it.name().uppercase(Locale.ROOT) }
 
         var lastError: CharacterCodingException? = null
         for (charset in charsets) {
@@ -240,7 +289,7 @@ class NscripterScriptDecoder {
         }
 
         throw IOException(
-            "Script bytes are neither valid ${charsets[0].name()} nor ${charsets[1].name()} text.",
+            "Script bytes are not valid text in any supported encoding: ${charsets.joinToString { it.name() }}.",
             lastError
         )
     }
@@ -253,6 +302,8 @@ class NscripterScriptDecoder {
 
     companion object {
         private const val XOR_KEY = 0x84
+        private const val NT2_XOR_KEY = 0x85
+        private val NSCR_SEC_MAGIC = intArrayOf(0x79, 0x57, 0x0D, 0x80, 0x04)
         private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
     }
 }

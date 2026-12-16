@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.Files
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -83,20 +84,36 @@ class NscripterArchiveReaderTest {
     }
 
     @Test
-    fun reportsCompressedNsaCodecExplicitly() {
-        val directory = Files.createTempDirectory("nscripter-nsa-compressed").toFile()
+    fun decompressesLzssNsaEntry() {
+        val directory = Files.createTempDirectory("nscripter-nsa-lzss").toFile()
         try {
+            // One MSB-first literal: flag 1 followed by ASCII 'H' (0x48).
+            val packed = byteArrayOf(0xA4.toByte(), 0x00)
             val archive = File(directory, "arc.nsa")
-            archive.writeBytes(createNsa("images/cg.bmp", byteArrayOf(1, 2), compression = 2, unpackedSize = 4))
+            archive.writeBytes(createNsa("images/literal.bin", packed, compression = 2, unpackedSize = 1))
             val entry = reader.readIndex(archive).entries.single()
 
-            try {
-                reader.readEntry(archive, entry)
-                throw AssertionError("Expected unsupported-compression exception.")
-            } catch (expected: UnsupportedNscripterCompressionException) {
-                assertEquals(2, expected.compressionType)
-                assertTrue(expected.message?.contains("LZSS") == true)
-            }
+            assertEquals("H", reader.readEntry(archive, entry).toString(Charsets.US_ASCII))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun decompressesNbzWhenNsaDirectoryLeavesUnpackedSizeZero() {
+        val directory = Files.createTempDirectory("nscripter-nsa-nbz").toFile()
+        try {
+            val payload = "nbz-payload".toByteArray(Charsets.US_ASCII)
+            val packed = ByteArrayOutputStream().apply {
+                writeU32(payload.size.toLong())
+                BZip2CompressorOutputStream(this).use { it.write(payload) }
+            }.toByteArray()
+            val archive = File(directory, "arc.nsa")
+            archive.writeBytes(createNsa("sound/voice.bin", packed, compression = 4, unpackedSize = 0))
+            val entry = reader.readIndex(archive).entries.single()
+
+            assertEquals(0L, entry.unpackedSize)
+            assertArrayEquals(payload, reader.readEntry(archive, entry))
         } finally {
             directory.deleteRecursively()
         }
