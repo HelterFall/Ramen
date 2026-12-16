@@ -35,10 +35,12 @@ object KirikiriAndroidFontRenderer {
         }
         require(maxWidthPx in 1..MAX_BITMAP_SIDE) { "Text width is outside the renderer bounds." }
 
-        val typeface = Typeface.create(
-            fontFamily?.takeIf { it.isNotBlank() } ?: Typeface.DEFAULT,
-            if (bold) Typeface.BOLD else Typeface.NORMAL
-        )
+        val style = if (bold) Typeface.BOLD else Typeface.NORMAL
+        val typeface = if (fontFamily.isNullOrBlank()) {
+            Typeface.create(Typeface.DEFAULT, style)
+        } else {
+            Typeface.create(fontFamily, style)
+        }
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = colorArgb
             textSize = textSizePx
@@ -97,10 +99,11 @@ object KirikiriAndroidFontRenderer {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = colorArgb
             textSize = textSizePx
-            typeface = Typeface.create(
-                fontFamily?.takeIf { it.isNotBlank() } ?: Typeface.DEFAULT,
-                if (bold) Typeface.BOLD else Typeface.NORMAL
-            )
+            typeface = if (fontFamily.isNullOrBlank()) {
+                Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            } else {
+                Typeface.create(fontFamily, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            }
         }
         var baseline = y
         val metrics = paint.fontMetrics
