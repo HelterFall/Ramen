@@ -1780,7 +1780,7 @@ class Hsp3VirtualMachine(
 
             // Match OpenHSP reffunc_sysvar(): IDs below 0x100 are system
             // variables; IDs with bit 0x100 set are extended system functions.
-            if (commandId and 0x100 == 0) {
+            if ((commandId and 0x100) == 0) {
                 val mouse = input.mousePosition()
                 return when (commandId) {
                     0x000 -> Hsp3RuntimeValue.IntegerValue(mouse.first) // mousex
