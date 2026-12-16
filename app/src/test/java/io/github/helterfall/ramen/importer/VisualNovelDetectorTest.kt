@@ -134,6 +134,33 @@ class VisualNovelDetectorTest {
     }
 
     @Test
+    fun fatalUnsupportedInstructionDoesNotProduceParserAvailableStatus() {
+        val root = Files.createTempDirectory("ramen-hsp3-fatal-decoder").toFile()
+        try {
+            File(root, "game.exe").writeBytes(minimalPeWithOverlay(byteArrayOf()))
+            File(root, Hsp3RuntimeAdapter.START_SCRIPT_NAME).writeBytes(createMinimalAxFixture())
+
+            val result = VisualNovelDetector { _, _ ->
+                listOf(
+                    Hsp3Instruction.Unsupported(
+                        commandType = Hsp3BytecodeDecoder.TYPE_USERDEF,
+                        commandId = 7,
+                        codeOffset = 0x24,
+                        detail = "synthetic fatal decoder error",
+                        fatal = true
+                    )
+                )
+            }.detect(root)
+
+            assertEquals(Hsp3RuntimeAdapter.ENGINE_ID, result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("fatal command error"))
+            assertTrue(result.evidence.contains("synthetic fatal decoder error"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+    @Test
     fun emptyDecoderOutputDoesNotProduceParserAvailableStatus() {
         val root = Files.createTempDirectory("ramen-hsp3-empty-decoder").toFile()
         try {
