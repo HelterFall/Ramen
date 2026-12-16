@@ -4,8 +4,9 @@ package io.github.helterfall.ramen.runtime.hsp3
  * Sandboxed compatibility facade for HSP imports.
  *
  * This intentionally does not use JNI, reflection, System.loadLibrary, or
- * platform DLL loading. Every imported function returns zero until a safe,
- * explicit Android implementation is added for that exact API.
+ * platform DLL loading. A small set of window/menu APIs is modeled with
+ * virtual handles; all other imports remain explicit zero-result stubs or
+ * unsupported calls.
  */
 class Hsp3ExternalCallShim(
     private val logger: (String) -> Unit = {}
@@ -118,7 +119,7 @@ class Hsp3ExternalCallShim(
             }
             "getdesktopwindow" -> {
                 if (arguments.isNotEmpty()) return null
-                result(VIRTUAL_VIRTUAL_DESKTOP_WINDOW_HANDLE)
+                result(VIRTUAL_DESKTOP_WINDOW_HANDLE)
             }
             "iswindow" -> {
                 if (arguments.size != 1) return null
@@ -199,7 +200,7 @@ class Hsp3ExternalCallShim(
         )
 
         const val VIRTUAL_MAIN_WINDOW_HANDLE = 0x10001L
-        const val VIRTUAL_VIRTUAL_DESKTOP_WINDOW_HANDLE = 0x10002L
+        const val VIRTUAL_DESKTOP_WINDOW_HANDLE = 0x10002L
         const val VIRTUAL_INSTANCE_HANDLE = 0x10003L
         const val VIRTUAL_DEVICE_CONTEXT_HANDLE = 0x10004L
         private const val FIRST_MENU_HANDLE = 0x20000L
