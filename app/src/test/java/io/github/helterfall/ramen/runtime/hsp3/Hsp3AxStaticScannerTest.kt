@@ -59,7 +59,7 @@ class Hsp3AxStaticScannerTest {
             assertTrue(command.detail.contains("<hpidat #7>"))
             assertTrue(command.detail.contains("wininet.dll"))
             assertTrue(command.detail.contains("InternetOpenA"))
-            assertTrue(command.detail.contains("HPIDAT[0]"))
+            assertTrue(command.detail.contains("HPIDAT[7]"))
             assertTrue(json.contains("wininet.dll"))
             assertTrue(json.contains("InternetOpenA"))
             assertTrue(json.contains("DS offsets 0/12"))
@@ -120,7 +120,7 @@ class Hsp3AxStaticScannerTest {
         val dsOffset = csOffset + csSize
         val otOffset = dsOffset + data.size
         val hpiOffset = otOffset + 4
-        val hpiSize = 12
+        val hpiSize = 8 * 12
         val bytes = ByteArray(hpiOffset + hpiSize)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes)
         putU32(bytes, 4, 0x301)
@@ -142,11 +142,14 @@ class Hsp3AxStaticScannerTest {
         putU16(bytes, csOffset + 4, 0x200F)
         putU16(bytes, csOffset + 6, 0x10)
         data.copyInto(bytes, dsOffset)
-        // 32-bit HPIDAT record: flag, option, library DS offset, function DS offset.
-        putU16(bytes, hpiOffset, 2)
-        putU16(bytes, hpiOffset + 2, 0)
-        putU32(bytes, hpiOffset + 4, 0)
-        putU32(bytes, hpiOffset + 8, 12)
+        // 32-bit HPIDAT records: put the named import at the exact referenced index #7.
+        repeat(8) { index ->
+            val record = hpiOffset + index * 12
+            putU16(bytes, record, 2)
+            putU16(bytes, record + 2, 0)
+            putU32(bytes, record + 4, 0)
+            putU32(bytes, record + 8, 12)
+        }
         return bytes
     }
     private fun createAx(): ByteArray {
