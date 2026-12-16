@@ -129,6 +129,15 @@ ramen_patch_upstream_file(
 
 # The upstream TVP pixel-kernel header only defines its function declaration
 # macros for Win32. Android uses the same C ABI without __cdecl.
+# GraphicsLoaderIntf.h uses an invalid qualified forward declaration.
+# Declare the stream class inside its owning namespace for standard C++.
+ramen_patch_upstream_file(
+    "visual/GraphicsLoaderIntf.h"
+    "class TJS::tTJSBinaryStream;"
+    "namespace TJS { class tTJSBinaryStream; }"
+    "declare TJS binary stream inside its namespace"
+)
+
 ramen_patch_upstream_file(
     "visual/tvpgl.h"
     "#ifdef _WIN32\n#define TVP_GL_FUNC_DECL(rettype, funcname, arg)  rettype __cdecl funcname arg\n#define TVP_GL_FUNC_EXTERN_DECL(rettype, funcname, arg)  extern rettype __cdecl funcname arg\n#define TVP_GL_FUNC_PTR_DECL(rettype, funcname, arg) rettype (__cdecl * funcname) arg\n#define TVP_GL_FUNC_PTR_EXTERN_DECL_(rettype, funcname, arg) extern rettype (__cdecl * funcname) arg\n#define TVP_GL_FUNC_PTR_EXTERN_DECL TVP_GL_FUNC_PTR_EXTERN_DECL_\n#endif"
