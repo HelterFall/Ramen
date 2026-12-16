@@ -16,7 +16,15 @@ data class Hsp3ExternalFunctionInfo(
     val stackBytes: Int, val flags: Int,
     val objectTempIndex: Int = -1
 )
-data class Hsp3HpiPluginInfo(val index: Int, val flag: Int, val option: Int, val libraryName: String, val functionName: String)
+data class Hsp3HpiPluginInfo(
+    val index: Int,
+    val flag: Int,
+    val option: Int,
+    val libraryName: String,
+    val functionName: String,
+    val libraryNameOffset: Int = -1,
+    val functionNameOffset: Int = -1
+)
 
 /** Read-only metadata inventory. Native libraries are never loaded or executed. */
 data class Hsp3ExternalLibraryManifest(
@@ -46,7 +54,7 @@ data class Hsp3ExternalLibraryManifest(
         val dllFunctions = functions.filter { it.libraryIndex >= 0 }
         val moduleFunctions = functions.size - dllFunctions.size
         val hpiDetails = plugins.take(maxPlugins).map {
-            "${it.libraryName}!${it.functionName} (flag=${it.flag})"
+            "#${it.index} ${it.libraryName}!${it.functionName} (flag=${it.flag}, DS=${it.libraryNameOffset}/${it.functionNameOffset})"
         }.toMutableList()
         if (plugins.size > maxPlugins) hpiDetails += "+${plugins.size - maxPlugins} more HPI entries"
 
@@ -73,18 +81,25 @@ data class Hsp3ExternalLibraryManifest(
         private const val LIBDAT_RECORD_BYTES = 16
         private const val STRUCTDAT_RECORD_BYTES = 28
         private const val STRUCTPRM_RECORD_BYTES = 8
-        private const val HPIDAT_RECORD_BYTES = 16
+        private const val HPIDAT_RECORD_BYTES_32 = 12
+        private const val HPIDAT_RECORD_BYTES_64 = 16
         private const val MAX_METADATA_STRING_BYTES = 4096
 
         internal fun parse(
             dataSegment: ByteArray, libraryInfo: ByteArray, moduleInfo: ByteArray,
             functionInfo: ByteArray, functionInfo2: ByteArray, hpiData: ByteArray,
-            variablePluginTypeCount: Int
+            variablePluginTypeCount: Int,
+            hpiRecordSizeBytes: Int = HPIDAT_RECORD_BYTES_32
         ): Hsp3ExternalLibraryManifest {
             requireTableSize(libraryInfo, LIBDAT_RECORD_BYTES, "LIBDAT")
             requireTableSize(functionInfo, STRUCTDAT_RECORD_BYTES, "FINFO")
             requireTableSize(moduleInfo, STRUCTPRM_RECORD_BYTES, "MINFO")
-            requireTableSize(hpiData, HPIDAT_RECORD_BYTES, "HPIDAT")
+            if (hpiRecordSizeBytes != HPIDAT_RECORD_BYTES_32 &&
+                hpiRecordSizeBytes != HPIDAT_RECORD_BYTES_64
+            ) {
+                throw IOException("The HSP3 HPIDAT record size is unsupported: $hpiRecordSizeBytes.")
+            }
+            requireTableSize(hpiData, hpiRecordSizeBytes, "HPIDAT")
             val notes = mutableListOf<String>()
 
             val libraries = libraryInfo.indices.step(LIBDAT_RECORD_BYTES).mapIndexed { index, offset ->
@@ -117,11 +132,21 @@ data class Hsp3ExternalLibraryManifest(
                     offset = readInt32(moduleInfo, offset + 4)
                 )
             }
-            val plugins = hpiData.indices.step(HPIDAT_RECORD_BYTES).mapIndexed { index, offset ->
+            val plugins = hpiData.indices.step(hpiRecordSizeBytes).mapIndexed { index, offset ->
+                val libraryNameOffset = readInt32(hpiData, offset + 4)
+                val functionNameOffset = readInt32(hpiData, offset + 8)
                 Hsp3HpiPluginInfo(
-                    index, readInt16(hpiData, offset), readInt16(hpiData, offset + 2),
-                    readDataString(dataSegment, readInt32(hpiData, offset + 4), "HPIDAT[$index].library", notes),
-                    readDataString(dataSegment, readInt32(hpiData, offset + 8), "HPIDAT[$index].function", notes)
+                    index = index,
+                    flag = readInt16(hpiData, offset),
+                    option = readInt16(hpiData, offset + 2),
+                    libraryName = readDataString(
+                        dataSegment, libraryNameOffset, "HPIDAT[$index].library", notes
+                    ),
+                    functionName = readDataString(
+                        dataSegment, functionNameOffset, "HPIDAT[$index].function", notes
+                    ),
+                    libraryNameOffset = libraryNameOffset,
+                    functionNameOffset = functionNameOffset
                 )
             }
             if (functionInfo2.isNotEmpty()) notes += "FINFO2 is retained as opaque metadata (${functionInfo2.size} bytes)."
