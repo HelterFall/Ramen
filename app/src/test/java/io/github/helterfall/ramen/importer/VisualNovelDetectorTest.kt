@@ -114,6 +114,45 @@ class VisualNovelDetectorTest {
     }
 
     @Test
+    fun detectsYurisYstbHeaderInYbnFile() {
+        val root = Files.createTempDirectory("ramen-yuris-ystb-detect").toFile()
+        try {
+            val script = ByteArray(32)
+            "YSTB".toByteArray(Charsets.US_ASCII).copyInto(script, 0)
+            putUInt32(script, 4, 299)
+            putUInt32(script, 8, 0)
+            putUInt32(script, 12, 0)
+            putUInt32(script, 16, 32)
+            File(root, "yst00001.ybn").writeBytes(script)
+
+            val result = VisualNovelDetector().detect(root)
+
+            assertEquals("yu-ris", result.engineId)
+            assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("YSTB version 299"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun detectsYurisConfigurationMarkerWithoutClaimingAParser() {
+        val root = Files.createTempDirectory("ramen-yuris-yscfg-detect").toFile()
+        try {
+            val config = ByteArray(16)
+            "YSCF".toByteArray(Charsets.US_ASCII).copyInto(config, 0)
+            File(root, "yscfg.ybn").writeBytes(config)
+
+            val result = VisualNovelDetector().detect(root)
+
+            assertEquals("yu-ris", result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun unknownContentStaysUnknown() {
         val root = Files.createTempDirectory("ramen-unknown-detect").toFile()
 
@@ -185,9 +224,9 @@ class VisualNovelDetectorTest {
         output.write((value ushr 8) and 0xFF)
     }
 
-    private fun putUInt32(target: ByteArray, offset: Int, value: Int) {
+    private fun putUInt32(target: ByteArray, offset: Int, value: Long) {
         repeat(4) { index ->
-            target[offset + index] = (value ushr (index * 8)).toByte()
+            target[offset + index] = ((value ushr (index * 8)) and 0xFFL).toByte()
         }
     }
 }

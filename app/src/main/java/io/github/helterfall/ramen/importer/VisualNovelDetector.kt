@@ -1,6 +1,9 @@
 package io.github.helterfall.ramen.importer
 
+import io.github.helterfall.ramen.inspection.FileRandomAccessSource
+import io.github.helterfall.ramen.inspection.YurisYpfArchiveParser
 import io.github.helterfall.ramen.parser.SystemNnnScriptLoader
+import io.github.helterfall.ramen.parser.yuris.YurisYstbHeaderParser
 import java.io.File
 
 data class GameDetection(
@@ -49,6 +52,61 @@ class VisualNovelDetector {
                     "${sptScript.commandByteCount} raw command-region bytes and " +
                     "${sptScript.allTextEntries.size} records across both indexed pools parsed. " +
                     "The available player supports only a verified subset of commands; full game compatibility is not confirmed."
+            )
+        }
+
+        val yurisArchive = scannedFiles.asSequence()
+            .filter { it.extension.equals("ypf", ignoreCase = true) }
+            .mapNotNull { file ->
+                runCatching {
+                    FileRandomAccessSource(file).use { source ->
+                        YurisYpfArchiveParser().parse(source)
+                    }
+                }.getOrNull()
+            }
+            .firstOrNull()
+
+        if (yurisArchive != null) {
+            return GameDetection(
+                engineId = "yu-ris",
+                engineLabel = "YU-RIS (YPF parser available)",
+                compatibilityStatus = "PARSER_AVAILABLE",
+                evidence = "Validated YPF version ${yurisArchive.version} with " +
+                    "${yurisArchive.entries.size} indexed entries. Archive extraction is available; " +
+                    "YSTB command execution and full runtime compatibility are not implemented."
+            )
+        }
+
+        val yurisYbnFiles = scannedFiles.filter { file ->
+            file.extension.equals("ybn", ignoreCase = true) ||
+                file.extension.equals("ystb", ignoreCase = true)
+        }
+        for (file in yurisYbnFiles) {
+            val magic = readMagic(file) ?: continue
+            if (magic !in YURIS_YBN_MAGICS) continue
+
+            if (magic == "YSTB") {
+                val header = runCatching {
+                    FileRandomAccessSource(file).use { source ->
+                        YurisYstbHeaderParser().parse(source)
+                    }
+                }.getOrNull()
+                if (header != null) {
+                    return GameDetection(
+                        engineId = "yu-ris",
+                        engineLabel = "YU-RIS (YSTB header parser available)",
+                        compatibilityStatus = "PARSER_AVAILABLE",
+                        evidence = "Validated YSTB version ${header.version}, layout ${header.layout} and section boundaries. " +
+                            "Script decryption, command decoding and runtime execution are not implemented."
+                    )
+                }
+            }
+
+            return unsupported(
+                engineId = "yu-ris",
+                engineLabel = "YU-RIS",
+                evidence = "Found a YU-RIS binary marker ${magic} in " +
+                    file.relativeTo(gameDirectory).invariantSeparatorsPath
             )
         }
 
@@ -106,6 +164,22 @@ class VisualNovelDetector {
         return unknown("No known visual-novel engine markers were found.")
     }
 
+    private fun readMagic(file: File): String? {
+        return runCatching {
+            file.inputStream().use { input ->
+                val bytes = ByteArray(4)
+                var read = 0
+                while (read < bytes.size) {
+                    val count = input.read(bytes, read, bytes.size - read)
+                    if (count < 0) return null
+                    if (count == 0) continue
+                    read += count
+                }
+                bytes.toString(Charsets.US_ASCII)
+            }
+        }.getOrNull()
+    }
+
     private fun unsupported(
         engineId: String,
         engineLabel: String,
@@ -127,5 +201,8 @@ class VisualNovelDetector {
     companion object {
         private const val MAX_SCAN_DEPTH = 4
         private const val MAX_SCANNED_FILES = 10_000
+        private val YURIS_YBN_MAGICS = setOf(
+            "YSCM", "YSCF", "YSER", "YSTD", "YSLB", "YSVR", "YSTL", "YSTB"
+        )
     }
 }

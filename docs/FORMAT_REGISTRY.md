@@ -21,6 +21,8 @@ Evidence must only move forward when new bytes, documentation, or repeatable tes
 | PE image | `MZ` followed by PE signature at the DOS header offset | Machine, PE32/PE32+, section count, DLL flag, standard imported DLL names | Bounded PE32/PE32+ import-directory parsing is implemented; delay-load imports and transitive resolution are not. |
 | ELF image | `7F 45 4C 46` | ELF signature | ELF header fields are not parsed yet. |
 | ZIP | `PK 03 04`, `PK 05 06`, or `PK 07 08` | ZIP container | This signature probe does not replace the bounded ZIP extractor. |
+| YU-RIS YPF | `59 50 46 00` (`YPF\0`) | Validated YPF directory and data ranges | YPF parsing and streaming extraction are implemented; version-specific hashes and YCG decoding are not. See [YU-RIS format support](YURIS_FORMATS.md). |
+| YU-RIS YSTB | `YSTB` | Validated 32-byte header and section boundaries | Header parsing only; section decryption, command decoding and runtime execution are not implemented. |
 | RIFF | `RIFF` | RIFF container | RIFF subtype is not yet inspected. |
 | Ogg | `OggS` | Ogg stream | Page structure and codec are not parsed by this inspector. |
 | PNG | `89 50 4E 47 0D 0A 1A 0A` | PNG image | Signature only. |
@@ -38,7 +40,7 @@ The following were visible together in a user-provided directory listing. No sam
 |---|---|---|---|
 | `observed-gpk-gtb` | `.gpk`, `.gtb` | Both extensions appeared as repeated pairs in one resource directory. | Whether these are archive/data/index pairs, their endianness, compression, record layout, or whether the extensions share one format. |
 | `observed-vpk-vtb` | `.vpk`, `.vtb` | Both extensions appeared as repeated pairs in another resource directory. | Same unknowns; do not assume the pair has the same structure as GPK/GTB. |
-| `observed-xtx` | `.xtx` | Multiple files appeared in an initialization directory. | Whether these are text, bytecode, configuration, indexes, or binary resources. |
+| `observed-xtx` | `.xtx` | Multiple `.xtx` filenames appeared in an initialization directory. | Whether these are text, bytecode, configuration, indexes, or another format. |
 
 Implementation: `app/src/main/java/io/github/helterfall/ramen/inspection/ContainerFormatRegistry.kt`.
 

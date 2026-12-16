@@ -1,0 +1,432 @@
+package io.github.helterfall.ramen.inspection
+
+import io.github.helterfall.ramen.storage.StorageGuardedOutputStream
+import io.github.helterfall.ramen.storage.StorageSpaceGuard
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.util.Locale
+import java.util.zip.InflaterInputStream
+
+data class YurisYpfEntry(
+    val nameHash: Long,
+    val name: String,
+    val fileType: Int,
+    val compression: Int,
+    val uncompressedSizeBytes: Long,
+    val storedSizeBytes: Long,
+    val dataOffsetBytes: Long,
+    val dataHash: Long
+)
+
+data class YurisYpfArchive(
+    val version: Long,
+    val headerSizeBytes: Long,
+    val dataRegionOffsetBytes: Long,
+    val nameXorKey: Int,
+    val entries: List<YurisYpfEntry>
+)
+
+data class YurisYpfExtractionSummary(
+    val fileCount: Int,
+    val totalBytes: Long
+)
+
+/**
+ * Bounded reader and streaming extractor for the public YU-RIS YPF container.
+ *
+ * This is an independent Kotlin implementation. The documented public layout was
+ * cross-checked against the YU-RIS format notes and GARbro's MIT-licensed reader.
+ */
+class YurisYpfArchiveParser(
+    private val maxEntryCount: Int = DEFAULT_MAX_ENTRY_COUNT,
+    private val maxPathDepth: Int = DEFAULT_MAX_PATH_DEPTH,
+    private val nameXorKey: Int? = null
+) {
+    init {
+        require(maxEntryCount > 0) { "maxEntryCount must be positive." }
+        require(maxPathDepth > 0) { "maxPathDepth must be positive." }
+        require(nameXorKey == null || nameXorKey in 0..0xFF) {
+            "nameXorKey must be a byte value."
+        }
+    }
+
+    @Throws(IOException::class)
+    fun parse(source: ReadOnlyRandomAccessSource): YurisYpfArchive {
+        if (source.sizeBytes < HEADER_SIZE_BYTES) {
+            throw IOException("The YPF file is shorter than its fixed header.")
+        }
+
+        val header = ByteArray(HEADER_SIZE_BYTES.toInt())
+        source.readFullyAt(0L, header)
+        if (!header.copyOfRange(0, 4).contentEquals(MAGIC)) {
+            throw IOException("The YPF signature is missing.")
+        }
+
+        val version = uint32(header, 4)
+        if (version < MIN_PUBLIC_VERSION) {
+            throw IOException("Unsupported YPF version: $version")
+        }
+
+        val entryCountValue = uint32(header, 8)
+        val headerSize = uint32(header, 12)
+        if (entryCountValue > maxEntryCount.toLong()) {
+            throw IOException("The YPF archive contains too many entries.")
+        }
+
+        // Older versions store the directory length; newer versions store its end offset.
+        val dataRegionOffset = if (version < VERSION_300) {
+            checkedAdd(HEADER_SIZE_BYTES, headerSize, "YPF header size overflows.")
+        } else {
+            headerSize
+        }
+        if (dataRegionOffset < HEADER_SIZE_BYTES || dataRegionOffset > source.sizeBytes) {
+            throw IOException("The YPF directory boundary is outside the file.")
+        }
+
+        val offsetWidth = if (version >= VERSION_477) 8 else 4
+        val extraRecordBytes = extraRecordBytes(version)
+        val tailBytes = BASE_ENTRY_TAIL_BYTES + (offsetWidth - 4) + extraRecordBytes
+        val directoryLength = dataRegionOffset - HEADER_SIZE_BYTES
+        val minimumDirectoryLength = entryCountValue * (5L + tailBytes.toLong())
+        if (minimumDirectoryLength > directoryLength) {
+            throw IOException("The YPF directory is too small for its declared entry count.")
+        }
+
+        val parsedEntries = ArrayList<YurisYpfEntry>(entryCountValue.toInt())
+        var cursor = HEADER_SIZE_BYTES
+        val resolvedNameXorKey = nameXorKey ?: defaultNameXorKey(version)
+
+        repeat(entryCountValue.toInt()) {
+            requireRange(cursor, 5L, dataRegionOffset, "The YPF entry header is truncated.")
+            val nameHash = readUInt32(source, cursor)
+            val encryptedNameLength = readUInt8(source, cursor + 4L)
+            val nameLength = decryptNameLength(encryptedNameLength, version)
+
+            if (nameLength == 0) {
+                throw IOException("A YPF entry has an empty file name.")
+            }
+
+            cursor += 5L
+            requireRange(
+                cursor,
+                nameLength.toLong() + tailBytes.toLong(),
+                dataRegionOffset,
+                "A YPF entry extends beyond the directory."
+            )
+
+            val encryptedName = ByteArray(nameLength)
+            source.readFullyAt(cursor, encryptedName)
+            cursor += nameLength.toLong()
+
+            val plainName = ByteArray(encryptedName.size) { index ->
+                (encryptedName[index].toInt() xor resolvedNameXorKey).toByte()
+            }
+            val name = CP932.decode(ByteBuffer.wrap(plainName)).toString()
+            if (name.isBlank() || name.any { it == '\u0000' || it.isISOControl() }) {
+                throw IOException("A YPF entry contains an invalid file name.")
+            }
+
+            val fileType = readUInt8(source, cursor)
+            val compression = readUInt8(source, cursor + 1L)
+            val uncompressedSize = readUInt32(source, cursor + 2L)
+            val storedSize = readUInt32(source, cursor + 6L)
+            val dataOffset = if (offsetWidth == 8) {
+                readUInt64(source, cursor + 10L)
+            } else {
+                readUInt32(source, cursor + 10L)
+            }
+            val dataHashOffset = cursor + 10L + offsetWidth.toLong()
+            val dataHash = readUInt32(source, dataHashOffset)
+            cursor += tailBytes.toLong()
+
+            if (dataOffset < dataRegionOffset || dataOffset > source.sizeBytes ||
+                storedSize > source.sizeBytes - dataOffset
+            ) {
+                throw IOException("A YPF entry points outside the data region.")
+            }
+            if (compression !in SUPPORTED_COMPRESSION) {
+                throw IOException("Unsupported YPF compression method: $compression")
+            }
+
+            parsedEntries += YurisYpfEntry(
+                nameHash = nameHash,
+                name = name,
+                fileType = fileType,
+                compression = compression,
+                uncompressedSizeBytes = uncompressedSize,
+                storedSizeBytes = storedSize,
+                dataOffsetBytes = dataOffset,
+                dataHash = dataHash
+            )
+        }
+
+        return YurisYpfArchive(
+            version = version,
+            headerSizeBytes = headerSize,
+            dataRegionOffsetBytes = dataRegionOffset,
+            nameXorKey = resolvedNameXorKey,
+            entries = parsedEntries
+        )
+    }
+
+    /**
+     * Copies one entry without closing the caller-owned output stream or source.
+     * Compression method 1 is zlib-wrapped DEFLATE.
+     */
+    @Throws(IOException::class)
+    fun copyEntry(
+        source: ReadOnlyRandomAccessSource,
+        entry: YurisYpfEntry,
+        destination: OutputStream
+    ): Long {
+        if (entry.dataOffsetBytes < 0L || entry.storedSizeBytes < 0L ||
+            entry.dataOffsetBytes > source.sizeBytes ||
+            entry.storedSizeBytes > source.sizeBytes - entry.dataOffsetBytes
+        ) {
+            throw IOException("The requested YPF entry range is outside the source.")
+        }
+
+        val rawInput = ReadOnlySourceRangeInputStream(
+            source,
+            entry.dataOffsetBytes,
+            entry.storedSizeBytes
+        )
+        val decodedInput = when (entry.compression) {
+            COMPRESSION_NONE -> rawInput
+            COMPRESSION_ZLIB_DEFLATE -> InflaterInputStream(rawInput)
+            else -> {
+                rawInput.close()
+                throw IOException("Unsupported YPF compression method: " + entry.compression)
+            }
+        }
+
+        var copied = 0L
+        decodedInput.use { input ->
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+
+                val nextTotal = try {
+                    Math.addExact(copied, read.toLong())
+                } catch (overflow: ArithmeticException) {
+                    throw IOException("Expanded YPF entry size exceeds the supported range.", overflow)
+                }
+                if (nextTotal > entry.uncompressedSizeBytes) {
+                    throw IOException("A YPF entry expands beyond its declared size.")
+                }
+                destination.write(buffer, 0, read)
+                copied = nextTotal
+            }
+        }
+
+        if (copied != entry.uncompressedSizeBytes) {
+            throw IOException("A YPF entry does not match its declared uncompressed size.")
+        }
+        return copied
+    }
+
+    /**
+     * Extracts all entries into a fresh directory, rejecting traversal and duplicate paths.
+     * Files are streamed and storage headroom is checked while writing.
+     */
+    @Throws(IOException::class)
+    fun extractAll(
+        source: ReadOnlyRandomAccessSource,
+        archive: YurisYpfArchive,
+        destination: File
+    ): YurisYpfExtractionSummary {
+        if (archive.entries.isEmpty()) {
+            throw IOException("The YPF archive does not contain any files.")
+        }
+        if (destination.exists() && !destination.deleteRecursively()) {
+            throw IOException("Could not prepare the YPF extraction directory.")
+        }
+        if (!destination.mkdirs() && !destination.isDirectory) {
+            throw IOException("Could not create the YPF extraction directory.")
+        }
+
+        val canonicalRoot = destination.canonicalFile
+        val rootPath = canonicalRoot.toPath()
+        val seenPaths = HashSet<String>()
+        var totalBytes = 0L
+        var fileCount = 0
+
+        try {
+            for (entry in archive.entries) {
+                val relativePath = normalizeEntryName(entry.name)
+                if (!seenPaths.add(relativePath.lowercase(Locale.ROOT))) {
+                    throw IOException("The YPF archive contains duplicate file paths.")
+                }
+
+                val outputFile = File(canonicalRoot, relativePath).canonicalFile
+                val outputPath = outputFile.toPath()
+                if (!outputPath.startsWith(rootPath) || outputPath == rootPath) {
+                    throw IOException("The YPF archive contains an unsafe file path.")
+                }
+
+                val parent = outputFile.parentFile
+                    ?: throw IOException("A YPF entry has no parent directory.")
+                if (!parent.mkdirs() && !parent.isDirectory) {
+                    throw IOException("Could not create a YPF entry directory.")
+                }
+
+                val entryBytes = StorageGuardedOutputStream(
+                    delegate = BufferedOutputStream(FileOutputStream(outputFile, false)),
+                    guard = StorageSpaceGuard(canonicalRoot)
+                ).use { output ->
+                    copyEntry(source, entry, output)
+                }
+
+                try {
+                    totalBytes = Math.addExact(totalBytes, entryBytes)
+                } catch (overflow: ArithmeticException) {
+                    throw IOException("Total expanded YPF size exceeds the supported range.", overflow)
+                }
+                fileCount += 1
+            }
+        } catch (error: Exception) {
+            destination.deleteRecursively()
+            if (error is IOException) throw error
+            throw IOException("Could not extract the YPF archive.", error)
+        }
+
+        return YurisYpfExtractionSummary(fileCount = fileCount, totalBytes = totalBytes)
+    }
+
+    private fun normalizeEntryName(rawName: String): String {
+        if (rawName.isBlank() || rawName.length > MAX_PATH_LENGTH) {
+            throw IOException("The YPF archive contains an invalid file name.")
+        }
+        if (rawName.startsWith('/') || rawName.startsWith('\\') ||
+            WINDOWS_DRIVE_PREFIX.containsMatchIn(rawName)
+        ) {
+            throw IOException("Absolute paths are not allowed in YPF entries.")
+        }
+        if (rawName.any { it == '\u0000' || it.isISOControl() }) {
+            throw IOException("A YPF entry path contains control characters.")
+        }
+
+        val normalized = rawName.replace('\\', '/')
+        val segments = normalized.split('/')
+        if (segments.any { it == ".." }) {
+            throw IOException("Path traversal is not allowed in YPF entries.")
+        }
+        val safeSegments = segments.filter { it.isNotEmpty() && it != "." }
+        if (safeSegments.isEmpty() || safeSegments.size > maxPathDepth ||
+            safeSegments.any { it.contains(':') }
+        ) {
+            throw IOException("A YPF entry path is invalid or nested too deeply.")
+        }
+        return safeSegments.joinToString("/")
+    }
+
+    private fun decryptNameLength(encrypted: Int, version: Long): Int {
+        val value = encrypted xor 0xFF
+        val swaps = if (version == VERSION_500) SWAP_TABLE_500 else SWAP_TABLE_DEFAULT
+        for (index in swaps.indices step 2) {
+            val first = swaps[index]
+            val second = swaps[index + 1]
+            if (value == first) return second
+            if (value == second) return first
+        }
+        return value
+    }
+
+    private fun defaultNameXorKey(version: Long): Int = when (version) {
+        VERSION_290 -> 0xBF
+        VERSION_500 -> 0xC9
+        else -> STANDARD_NAME_XOR_KEY
+    }
+
+    private fun extraRecordBytes(version: Long): Int = when {
+        version == VERSION_222 -> 8
+        version in VERSION_473 until VERSION_477 -> 4
+        else -> 0
+    }
+
+    private fun requireRange(offset: Long, length: Long, boundary: Long, message: String) {
+        if (offset < 0L || length < 0L || offset > boundary || length > boundary - offset) {
+            throw IOException(message)
+        }
+    }
+
+    private fun checkedAdd(left: Long, right: Long, message: String): Long {
+        return try {
+            Math.addExact(left, right)
+        } catch (overflow: ArithmeticException) {
+            throw IOException(message, overflow)
+        }
+    }
+
+    private fun readUInt8(source: ReadOnlyRandomAccessSource, offset: Long): Int {
+        val value = ByteArray(1)
+        source.readFullyAt(offset, value)
+        return value[0].toInt() and 0xFF
+    }
+
+    private fun readUInt32(source: ReadOnlyRandomAccessSource, offset: Long): Long {
+        val value = ByteArray(4)
+        source.readFullyAt(offset, value)
+        return uint32(value, 0)
+    }
+
+    private fun readUInt64(source: ReadOnlyRandomAccessSource, offset: Long): Long {
+        val value = ByteArray(8)
+        source.readFullyAt(offset, value)
+        var decoded = 0L
+        for (index in value.indices) {
+            decoded = decoded or ((value[index].toLong() and 0xFFL) shl (index * 8))
+        }
+        if (decoded < 0L) {
+            throw IOException("A YPF data offset exceeds the supported signed 64-bit range.")
+        }
+        return decoded
+    }
+
+    private fun uint32(bytes: ByteArray, offset: Int): Long {
+        return (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+    }
+
+    companion object {
+        private const val HEADER_SIZE_BYTES = 0x20L
+        private const val BASE_ENTRY_TAIL_BYTES = 18
+        private const val DEFAULT_MAX_ENTRY_COUNT = 100_000
+        private const val DEFAULT_MAX_PATH_DEPTH = 64
+        private const val MAX_PATH_LENGTH = 4_096
+        private const val COPY_BUFFER_SIZE = 64 * 1024
+        private const val MIN_PUBLIC_VERSION = 200L
+        private const val STANDARD_NAME_XOR_KEY = 0xFF
+        private const val COMPRESSION_NONE = 0
+        private const val COMPRESSION_ZLIB_DEFLATE = 1
+        private const val VERSION_222 = 0xDEL
+        private const val VERSION_290 = 290L
+        private const val VERSION_300 = 300L
+        private const val VERSION_473 = 0x1D9L
+        private const val VERSION_477 = 477L
+        private const val VERSION_500 = 500L
+        private val SUPPORTED_COMPRESSION = setOf(COMPRESSION_NONE, COMPRESSION_ZLIB_DEFLATE)
+        private val MAGIC = byteArrayOf('Y'.code.toByte(), 'P'.code.toByte(), 'F'.code.toByte(), 0)
+        private val CP932: Charset = Charset.forName("windows-31j")
+        private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:")
+        private val SWAP_TABLE_DEFAULT = intArrayOf(
+            0x03, 0x48, 0x06, 0x35, 0x0C, 0x10, 0x11, 0x19,
+            0x1C, 0x1E, 0x09, 0x0B, 0x0D, 0x13, 0x15, 0x1B,
+            0x20, 0x23, 0x26, 0x29, 0x2C, 0x2F, 0x2E, 0x32
+        )
+        private val SWAP_TABLE_500 = intArrayOf(
+            0x03, 0x0A, 0x11, 0x18, 0x14, 0x2E, 0x06, 0x35,
+            0x09, 0x0B, 0x0C, 0x10, 0x0D, 0x13, 0x15, 0x1B,
+            0x1C, 0x1E, 0x20, 0x23, 0x26, 0x29, 0x2C, 0x2F
+        )
+    }
+}

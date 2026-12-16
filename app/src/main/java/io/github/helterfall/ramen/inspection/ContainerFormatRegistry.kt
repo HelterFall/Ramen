@@ -33,6 +33,14 @@ object ContainerFormatRegistry {
             notes = "Recognized by ZIP local-file, empty-archive, or spanning signatures."
         ),
         ContainerFormatDefinition(
+            id = "ypf",
+            label = "YU-RIS YPF archive",
+            extensions = setOf("ypf"),
+            signatureHex = "59 50 46 00",
+            evidenceLevel = FormatEvidenceLevel.VERIFIED_SIGNATURE,
+            notes = "The YPF directory, encrypted names, versioned offsets and entry data ranges are validated by YurisYpfArchiveParser."
+        ),
+        ContainerFormatDefinition(
             id = "ogg",
             label = "Ogg container",
             extensions = setOf("ogg", "oga", "ogv"),
