@@ -1821,9 +1821,25 @@ class Hsp3VirtualMachine(
             Hsp3BytecodeDecoder.TYPE_MODCMD -> externalLibraries.functionAt(commandId)
                 ?.let { "<HSP module>" to it.name }
                 ?: ("<module #$commandId>" to "<unknown module function>")
-            else -> externalLibraries.plugins.getOrNull(commandId)
-                ?.let { it.libraryName to it.functionName }
-                ?: ("<HPIDAT #$commandId>" to "<unknown plugin function>")
+            else -> {
+                val plugin = externalLibraries.plugins.getOrNull(commandId)
+                if (plugin != null) {
+                    // HPIDAT libraryName and functionName are DS string offsets.
+                    // The loader resolves those offsets and retains both the decoded
+                    // DLL filename and raw offsets in the manifest.
+                    plugin.libraryName to plugin.functionName
+                } else {
+                    val candidates = externalLibraries.plugins.take(12).joinToString("; ") {
+                        "#${it.index} ${it.libraryName}!${it.functionName}"
+                    }
+                    val detail = if (candidates.isBlank()) {
+                        "<unknown plugin function>; HPIDAT table contains no decoded entries"
+                    } else {
+                        "<unknown plugin function>; HPIDAT DLL entries: $candidates"
+                    }
+                    "<hpidat #$commandId>" to detail
+                }
+            }
         }
         val result = externalCallShim.invoke(import.first, import.second, arguments)
         val key = "$commandType:${import.first}!${import.second}"
