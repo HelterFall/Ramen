@@ -2,6 +2,8 @@ package io.github.helterfall.ramen.runtime.hsp3
 
 import io.github.helterfall.ramen.parser.Hsp3ExternalFunctionInfo
 import io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest
+import io.github.helterfall.ramen.parser.Hsp3HpiPluginInfo
+import io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest
 import io.github.helterfall.ramen.parser.Hsp3LibraryInfo
 import io.github.helterfall.ramen.parser.Hsp3ModuleParameterInfo
 import io.github.helterfall.ramen.parser.Hsp3StringEncoding
@@ -324,6 +326,47 @@ class Hsp3VirtualMachineTest {
         assertEquals(0, snapshot.variables[13])
         assertEquals(Hsp3RuntimeValue.StringValue(""), snapshot.values[14])
         assertTrue(snapshot.diagnostics.none { it.contains("external system variable ID 3") })
+    }
+
+    @Test
+    fun unknownHpidatCallIncludesDecodedDllFilenamesFromThePluginTable() {
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = emptyList(),
+            functions = emptyList(),
+            plugins = listOf(
+                Hsp3HpiPluginInfo(
+                    index = 0,
+                    flag = 2,
+                    option = 0,
+                    libraryName = "wininet.dll",
+                    functionName = "InternetOpenA",
+                    libraryNameOffset = 12,
+                    functionNameOffset = 25
+                )
+            ),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val snapshot = Hsp3VirtualMachine(
+            graphics = RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_USERDEF,
+                    7,
+                    emptyList()
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(snapshot.diagnostics.any { it.contains("<hpidat #7>") })
+        assertTrue(snapshot.diagnostics.any { it.contains("wininet.dll!InternetOpenA") })
+        assertTrue(snapshot.diagnostics.any { it.contains("HPIDAT DLL entries") })
     }
 
     @Test
