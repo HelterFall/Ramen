@@ -244,8 +244,12 @@ struct NativeRuntime {
         AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
         AAudioStreamBuilder_setChannelCount(builder, 2);
         AAudioStreamBuilder_setSampleRate(builder, sampleRate);
+        // These metadata setters were added in Android 28. The native
+        // target remains API 26; older devices use AAudio's default attributes.
+#if defined(__ANDROID_API__) && __ANDROID_API__ >= 28
         AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
         AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+#endif
         AAudioStreamBuilder_setDataCallback(builder, AudioCallback, &audioState);
         result = AAudioStreamBuilder_openStream(builder, &audioStream);
         AAudioStreamBuilder_delete(builder);
