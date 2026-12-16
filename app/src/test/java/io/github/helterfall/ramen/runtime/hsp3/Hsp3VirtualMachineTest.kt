@@ -3,7 +3,6 @@ package io.github.helterfall.ramen.runtime.hsp3
 import io.github.helterfall.ramen.parser.Hsp3ExternalFunctionInfo
 import io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest
 import io.github.helterfall.ramen.parser.Hsp3HpiPluginInfo
-import io.github.helterfall.ramen.parser.Hsp3ExternalLibraryManifest
 import io.github.helterfall.ramen.parser.Hsp3LibraryInfo
 import io.github.helterfall.ramen.parser.Hsp3ModuleParameterInfo
 import io.github.helterfall.ramen.parser.Hsp3StringEncoding
