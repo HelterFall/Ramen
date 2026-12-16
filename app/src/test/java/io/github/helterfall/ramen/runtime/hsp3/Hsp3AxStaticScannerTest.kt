@@ -68,6 +68,24 @@ class Hsp3AxStaticScannerTest {
         }
     }
     @Test
+    fun hpidatReferencesInsideExpressionsAreIncludedInStaticScanJson() {
+        val directory = Files.createTempDirectory("ramen-hsp-scan-hpidat-expression").toFile()
+        try {
+            val ax = File(directory, "start.ax")
+            ax.writeBytes(createAxWithUnknownHpidat(userDefAsCommand = false))
+            val report = Hsp3AxStaticScanner.scan(Hsp3BytecodeLoader().load(ax))
+            val command = report.unsupportedCommands.single {
+                it.tokenType == Hsp3BytecodeDecoder.TYPE_USERDEF && it.opcodeId == 7
+            }
+
+            assertTrue(command.detail.contains("wininet.dll"))
+            assertTrue(command.detail.contains("InternetOpenA"))
+            assertTrue(command.detail.contains("HPIDAT[7]"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+    @Test
     fun runtimeDiagnosticsAreIncludedInExistingScanJson() {
         val directory = Files.createTempDirectory("ramen-hsp-scan-runtime").toFile()
         try {
@@ -113,10 +131,10 @@ class Hsp3AxStaticScannerTest {
         }
     }
 
-    private fun createAxWithUnknownHpidat(): ByteArray {
+    private fun createAxWithUnknownHpidat(userDefAsCommand: Boolean = true): ByteArray {
         val data = "wininet.dll\u0000InternetOpenA\u0000".toByteArray(Charsets.US_ASCII)
         val csOffset = 0x60
-        val csSize = 8
+        val csSize = if (userDefAsCommand) 8 else 12
         val dsOffset = csOffset + csSize
         val otOffset = dsOffset + data.size
         val hpiOffset = otOffset + 4
@@ -136,11 +154,21 @@ class Hsp3AxStaticScannerTest {
         putU16(bytes, 84, hpiSize)
         putU16(bytes, 86, 0)
 
-        // Unknown TYPE_USERDEF / HPIDAT #7, followed by END.
-        putU16(bytes, csOffset, 0x2012)
-        putU16(bytes, csOffset + 2, 7)
-        putU16(bytes, csOffset + 4, 0x200F)
-        putU16(bytes, csOffset + 6, 0x10)
+        if (userDefAsCommand) {
+            // Unknown TYPE_USERDEF / HPIDAT #7 command, followed by END.
+            putU16(bytes, csOffset, 0x2012)
+            putU16(bytes, csOffset + 2, 7)
+            putU16(bytes, csOffset + 4, 0x200F)
+            putU16(bytes, csOffset + 6, 0x10)
+        } else {
+            // MES with a TYPE_USERDEF opaque expression argument, then END.
+            putU16(bytes, csOffset, 0x2009)
+            putU16(bytes, csOffset + 2, Hsp3CommandIds.MES)
+            putU16(bytes, csOffset + 4, 0x0012)
+            putU16(bytes, csOffset + 6, 7)
+            putU16(bytes, csOffset + 8, 0x200F)
+            putU16(bytes, csOffset + 10, 0x10)
+        }
         data.copyInto(bytes, dsOffset)
         // 32-bit HPIDAT records: put the named import at the exact referenced index #7.
         repeat(8) { index ->
