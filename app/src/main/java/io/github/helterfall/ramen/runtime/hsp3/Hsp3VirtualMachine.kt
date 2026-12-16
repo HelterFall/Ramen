@@ -1043,14 +1043,10 @@ class Hsp3VirtualMachine(
         fun intArg(index: Int, default: Int = 0) =
             arg(index, Hsp3RuntimeValue.IntegerValue(default)).asInt()
         fun surfaceDimensions(): Pair<Int, Int> {
-            // Some legacy HSP executables encode 0,0 for a new screen's size.
-            // Reuse the primary Android surface size rather than constructing an
-            // invalid zero-sized Bitmap. Negative dimensions remain invalid.
-            val primarySize = graphics.surfaceSize(0)
-            val requestedWidth = intArg(1, 640)
-            val requestedHeight = intArg(2, 480)
-            return (if (requestedWidth == 0) primarySize.first else requestedWidth) to
-                (if (requestedHeight == 0) primarySize.second else requestedHeight)
+            // Match OpenHSP code_getdi defaults: 640x480 apply only when an
+            // operand is omitted. An explicitly encoded zero must not silently
+            // inherit the primary Android surface dimensions.
+            return intArg(1, 640) to intArg(2, 480)
         }
         fun stringArg(index: Int, default: String = "") =
             arg(index, Hsp3RuntimeValue.StringValue(default)).asString()
@@ -1277,7 +1273,16 @@ class Hsp3VirtualMachine(
                 }
                 Hsp3CommandIds.SCREEN -> {
                     val screenId = intArg(0)
-                    val (width, height) = surfaceDimensions()
+                    val (requestedWidth, requestedHeight) = surfaceDimensions()
+                    val mode = intArg(3, 0)
+                    // OpenHSP permits hidden windows (mode bit 1) to be created
+                    // without a drawable client area. Android Bitmap cannot be
+                    // zero-sized, so retain a private 1x1 backing surface for
+                    // this non-presented window instead of aborting the VM.
+                    val isZeroSizedHiddenWindow =
+                        requestedWidth == 0 && requestedHeight == 0 && (mode and 2) != 0
+                    val width = if (isZeroSizedHiddenWindow) 1 else requestedWidth
+                    val height = if (isZeroSizedHiddenWindow) 1 else requestedHeight
                     try {
                         graphics.screen(screenId, width, height)
                     } catch (error: IllegalArgumentException) {
