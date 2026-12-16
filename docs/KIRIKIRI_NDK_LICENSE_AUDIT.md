@@ -6,7 +6,7 @@ The Android native build fetches immutable upstream revisions with CMake FetchCo
 
 | Component | Revision | Included source | Licence |
 |---|---|---|---|
-| KiriKiriZ core | `krkrz/krkrz@fd5c4baa6a2ef5978db1bd043634351f48667daf` | `tjs2/*.cpp`, `tjs2/*.cc`, `visual/LoadTLG.cpp`, `visual/tvpgl.c` | Upstream project licence; officially described as equivalent to BSD-3-Clause |
+| KiriKiriZ core | `krkrz/krkrz@fd5c4baa6a2ef5978db1bd043634351f48667daf` | `tjs2/*.cpp` and standalone `tjs2/*.cc` translation units (the generated include-only `tjsDateWordMap.cc` is excluded as a separate unit and remains included by `tjsDateParser.cpp`), `visual/LoadTLG.cpp`, `visual/tvpgl.c` | Upstream project licence; officially described as equivalent to BSD-3-Clause |
 | Oniguruma | `krkrz/oniguruma@cf93dc215068860343dc49b104806d50f967fada` | Upstream C regexp library used by TJS2 | BSD-2-Clause |
 | stb_vorbis | `nothings/stb@033efa1bcb750136ac98e997d53833b758e0089b` | Only `stb_vorbis.c`, for Ogg Vorbis decode | Public Domain; MIT alternative also supplied by upstream |
 
@@ -34,6 +34,23 @@ No GPL code is included in this native target. Android output uses NDK/system AP
 - **Fonts:** text is rasterized with Android's platform `Typeface`, `TextPaint`, `StaticLayout` and `Canvas`; no FreeType or bundled GPL font engine is used.
 - **TVP-shaped Android services:** `KirikiriTvpPlatformAdapters.kt` provides Surface-backed Window/Layer, XP3 Storages and Ogg-backed WaveSoundBuffer adapters. These are app-side Android adapters, not the upstream C++ `tTJSNC_Window`/`tTJSNC_Layer` and Win32 `WindowImpl`/`LayerImpl` classes. Full native TVP object registration and KAG3 bootstrap compatibility remain unfinished.
 - **XP3/SAF I/O:** Kotlin retains ownership of archive parsing and storage permissions. `KirikiriXp3ContentSource.openSaf` reads a SAF document to a bounded cache file, parses it with `Xp3ArchiveReader`, and exposes `readEntryBytes`/`readEntryText`. JNI requests script text via `readEntryText(String)`; native code does not open Android `content://` URIs.
+
+## Native TVP/KAG3 backend boundary
+
+The pinned upstream separates portable TVP interfaces from platform implementations. The current Android CMake target intentionally does not include these TVP implementation files:
+
+| TJS global | Portable upstream implementation | Platform factory/backend in the pinned tree | Android work still required |
+|---|---|---|---|
+| `Window` | `visual/WindowIntf.cpp`, `visual/WindowIntf.h` | `visual/win32/WindowImpl.cpp`, `visual/win32/WindowImpl.h` | Provide the platform `tTJSNI_Window` and draw-device integration against Android Surface/Canvas, including window events and lifecycle. |
+| `Layer` | `visual/LayerIntf.cpp`, `visual/LayerIntf.h` | `visual/win32/LayerImpl.cpp`, `visual/win32/LayerImpl.h` | Provide the Android `tTJSNI_Layer` and a bitmap/draw backend compatible with the upstream layer manager. |
+| `Storages` | `base/StorageIntf.cpp`, `base/StorageIntf.h` | `base/win32/StorageImpl.cpp`, `base/win32/StorageImpl.h` | Bind upstream storage streams and path/media lookup to the Kotlin XP3/SAF content provider rather than Win32 local-file and COM stream services. |
+| `WaveSoundBuffer` | `sound/WaveIntf.cpp`, `sound/WaveIntf.h` | `sound/win32/WaveImpl.cpp`, `sound/win32/WaveImpl.h` | Implement the upstream sound-buffer instance contract on top of the Android Ogg/AAudio path; the current Kotlin facade is not that native instance. |
+| `System` | `base/SystemIntf.cpp`, `base/SystemIntf.h` | `base/win32/SystemImpl.cpp` | Supply Android platform properties and the system services expected by the portable class. |
+| `Scripts` | `base/ScriptMgnIntf.cpp`, `base/ScriptMgnIntf.h` | The class is defined in the generic script manager; the manager's global initialization registers additional TVP classes and services. | Integrate the script-manager lifecycle with the Android VM and satisfy its registration dependencies; registering this class alone does not provide the KAG3 environment. |
+
+The upstream headers include platform-specific implementation headers (for example `WindowIntf.h` includes `WindowImpl.h`, `LayerIntf.h` includes `LayerImpl.h`, and `WaveIntf.h` includes `WaveImpl.h`). The corresponding Win32 sources depend on Windows UI, DirectSound, COM, and the desktop draw-device stack. They cannot be linked unchanged into the Android NDK target or made Android-compatible merely by adding the Kotlin adapters to the source list.
+
+The next native-port stage must add Android implementations of these upstream platform contracts, wire their factories into the TJS global registration/lifecycle, and validate a real KAG3 bootstrap plus representative `.ks` execution. Until those steps pass, the six globals and general KAG3 playability must remain marked as incomplete. The Kotlin adapter classes remain useful Android primitives, but they are not substitutes for upstream `tTJSNC_*`/`tTJSNI_*` registration.
 
 ## Runtime scope and limitations
 
