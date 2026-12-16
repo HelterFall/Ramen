@@ -141,31 +141,40 @@ object Hsp3AxStaticScanner {
         }
         val counts = heads.groupingBy { it.type to it.value }.eachCount()
         val instructions = Hsp3BytecodeDecoder().decode(program)
-        val unsupported = instructions.filterIsInstance<Hsp3Instruction.Unsupported>()
+        val decodedUnsupported = instructions.filterIsInstance<Hsp3Instruction.Unsupported>()
+            .filterNot { it.commandType == Hsp3BytecodeDecoder.TYPE_USERDEF }
             .map { instruction ->
-                val detail = if (instruction.commandType == Hsp3BytecodeDecoder.TYPE_USERDEF) {
-                    val plugin = program.externalLibraries.plugins.getOrNull(instruction.commandId)
-                    if (plugin != null) {
-                        "Unknown <hpidat #${instruction.commandId}>: DLL '${plugin.libraryName}', " +
-                            "function '${plugin.functionName}' (HPIDAT[${plugin.index}], " +
-                            "DS offsets ${plugin.libraryNameOffset}/${plugin.functionNameOffset})."
-                    } else {
-                        val candidates = program.externalLibraries.plugins.take(12).joinToString("; ") {
-                            "#${it.index} ${it.libraryName}!${it.functionName}"
-                        }
-                        "Unknown <hpidat #${instruction.commandId}>; no matching HPIDAT record." +
-                            if (candidates.isBlank()) " HPIDAT table is empty."
-                            else " DLL entries: $candidates"
-                    }
-                } else {
+                Hsp3ScannedUnsupportedCommand(
+                    instruction.commandType, instruction.commandId, instruction.codeOffset,
                     instruction.detail.ifBlank {
                         "Unsupported opcode type=${instruction.commandType} id=0x${instruction.commandId.toString(16)}"
                     }
-                }
-                Hsp3ScannedUnsupportedCommand(
-                    instruction.commandType, instruction.commandId, instruction.codeOffset, detail
                 )
             }
+        // TYPE_USERDEF can also occur inside expressions and be retained as an opaque
+        // value by the decoder. Inspect the CS tokens directly so every HPIDAT
+        // reference can still be resolved to its DLL filename from the DS.
+        val hpidatReferences = tokens.filter { it.type == Hsp3BytecodeDecoder.TYPE_USERDEF }
+            .map { token ->
+                val pluginIndex = token.value.toInt()
+                val plugin = program.externalLibraries.plugins.getOrNull(pluginIndex)
+                val detail = if (plugin != null) {
+                    "Unknown <hpidat #$pluginIndex>: DLL '${plugin.libraryName}', " +
+                        "function '${plugin.functionName}' (HPIDAT[${plugin.index}], " +
+                        "DS offsets ${plugin.libraryNameOffset}/${plugin.functionNameOffset})."
+                } else {
+                    val candidates = program.externalLibraries.plugins.take(12).joinToString("; ") {
+                        "#${it.index} ${it.libraryName}!${it.functionName}"
+                    }
+                    "Unknown <hpidat #$pluginIndex>; no matching HPIDAT record." +
+                        if (candidates.isBlank()) " HPIDAT table is empty."
+                        else " DLL entries: $candidates"
+                }
+                Hsp3ScannedUnsupportedCommand(
+                    Hsp3BytecodeDecoder.TYPE_USERDEF, pluginIndex, token.codeOffset, detail
+                )
+            }
+        val unsupported = (decodedUnsupported + hpidatReferences)
             .distinctBy { Triple(it.tokenType, it.opcodeId, it.codeOffset) }
             .sortedWith(compareBy({ it.codeOffset }, { it.tokenType }, { it.opcodeId }))
         val opcodes = counts.entries.map { (key, count) ->
