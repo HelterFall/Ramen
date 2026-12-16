@@ -113,6 +113,94 @@ class VisualNovelDetectorTest {
         }
     }
 
+
+    @Test
+    fun detectsNscripterEntryScriptWithoutClaimingRuntimeSupport() {
+        val root = Files.createTempDirectory("ramen-nscripter-entry").toFile()
+        try {
+            File(root, "0.txt").writeText("*define\\n*start\\n")
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("nscripter", result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("runtime is not bundled or invoked"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun detectsLegacyAndProtectedNscripterScriptFilesAsUnsupported() {
+        val candidates = listOf(
+            "00.txt", "nscript.dat", "nscr_sec.dat",
+            "nscript.___", "onscript.nt2", "onscript.nt3"
+        )
+        for (candidate in candidates) {
+            val root = Files.createTempDirectory("ramen-nscripter-protected").toFile()
+            try {
+                File(root, candidate).writeBytes(byteArrayOf(1, 2, 3))
+                val result = VisualNovelDetector().detect(root)
+                assertEquals(candidate, "nscripter", result.engineId)
+                assertEquals(candidate, "DETECTED_UNSUPPORTED", result.compatibilityStatus)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun archiveAloneDoesNotIdentifyNscripter() {
+        val root = Files.createTempDirectory("ramen-nscripter-archive-only").toFile()
+        try {
+            File(root, "arc.nsa").writeBytes(byteArrayOf(1, 2, 3))
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("unknown", result.engineId)
+            assertEquals("UNKNOWN", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun numberedScriptSegmentAloneDoesNotIdentifyNscripter() {
+        val root = Files.createTempDirectory("ramen-nscripter-numbered-only").toFile()
+        try {
+            File(root, "1.txt").writeText("This is not an entry script.")
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("unknown", result.engineId)
+            assertEquals("UNKNOWN", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun utfSuffixedFileIsNotTreatedAsTheUpstreamEntryScript() {
+        val root = Files.createTempDirectory("ramen-nscripter-utf-only").toFile()
+        try {
+            File(root, "0.utf").writeText("*define\\n")
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("unknown", result.engineId)
+            assertEquals("UNKNOWN", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nestedScriptFileIsNotTreatedAsTheRootEntryScript() {
+        val root = Files.createTempDirectory("ramen-nscripter-nested").toFile()
+        try {
+            val nested = File(root, "data")
+            nested.mkdirs()
+            File(nested, "0.txt").writeText("*define\\n")
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("unknown", result.engineId)
+            assertEquals("UNKNOWN", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun unknownContentStaysUnknown() {
         val root = Files.createTempDirectory("ramen-unknown-detect").toFile()

@@ -52,6 +52,31 @@ class VisualNovelDetector {
             )
         }
 
+
+        // ONScripter's own ScriptHandler::readScript() checks these root-level
+        // entry files. Archive names and numbered segments are not entry points.
+        // This is detection only: Ramen does not bundle or invoke the native
+        // ONScripter runtime, so never advertise this as parser/player support.
+        val nscripterEntry = listOf(
+            "0.txt",
+            "00.txt",
+            "nscr_sec.dat",
+            "nscript.___",
+            "nscript.dat",
+            "onscript.nt2",
+            "onscript.nt3"
+        ).firstOrNull { it in files }
+
+        if (nscripterEntry != null) {
+            return unsupported(
+                engineId = "nscripter",
+                engineLabel = "NScripter / ONScripter (обнаружен; runtime не подключён)",
+                evidence = "Found root-level NScripter entry candidate '$nscripterEntry'. " +
+                    "This is filename-based detection only; the upstream ONScripter runtime " +
+                    "is not bundled or invoked, so this game is not launchable in Ramen."
+            )
+        }
+
         val renpyScript = files.firstOrNull { path ->
             path.endsWith(".rpy") &&
                 (path.startsWith("game/") || path.contains("/game/"))
