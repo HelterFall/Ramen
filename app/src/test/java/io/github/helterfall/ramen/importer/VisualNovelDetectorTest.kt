@@ -134,6 +134,22 @@ class VisualNovelDetectorTest {
     }
 
     @Test
+    fun emptyDecoderOutputDoesNotProduceParserAvailableStatus() {
+        val root = Files.createTempDirectory("ramen-hsp3-empty-decoder").toFile()
+        try {
+            File(root, "game.exe").writeBytes(minimalPeWithOverlay(byteArrayOf()))
+            File(root, Hsp3RuntimeAdapter.START_SCRIPT_NAME).writeBytes(createMinimalAxFixture())
+
+            val result = VisualNovelDetector { _: Hsp3BytecodeDecoder, _ -> emptyList() }.detect(root)
+
+            assertEquals(Hsp3RuntimeAdapter.ENGINE_ID, result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("decoder returned an empty program"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+    @Test
     fun reportsDpmxStageFailureInsteadOfReturningGenericUnknown() {
         val root = Files.createTempDirectory("ramen-dpmx-diagnostic").toFile()
         try {
