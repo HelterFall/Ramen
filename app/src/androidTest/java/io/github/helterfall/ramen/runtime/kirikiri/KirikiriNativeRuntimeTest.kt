@@ -16,4 +16,19 @@ class KirikiriNativeRuntimeTest {
             )
         }
     }
+
+    @Test
+    fun androidSystemClassIsRegisteredInTjsGlobalScope() {
+        KirikiriNativeRuntime().use { runtime ->
+            runtime.execute(
+                source = """
+                    var ramen_android_platform = System.platformName;
+                    var ramen_android_os = System.osName;
+                    var ramen_android_bits = System.exeBits;
+                    var ramen_android_processors = System.processorNum;
+                """.trimIndent(),
+                sourceName = "ramen://android-system-registration-smoke.tjs"
+            )
+        }
+    }
 }
