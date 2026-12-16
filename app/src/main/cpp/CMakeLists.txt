@@ -211,7 +211,12 @@ add_library(kirikiri_tjs2 STATIC ${TJS2_SOURCES})
 target_include_directories(kirikiri_tjs2
     PUBLIC
         "${kirikiri_upstream_SOURCE_DIR}/tjs2"
+        "${kirikiri_upstream_SOURCE_DIR}/utils"
         "${kirikiri_oniguruma_SOURCE_DIR}/src"
+)
+target_sources(kirikiri_tjs2 PRIVATE
+    "${kirikiri_upstream_SOURCE_DIR}/utils/cp932_uni.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/utils/uni_cp932.cpp"
 )
 target_link_libraries(kirikiri_tjs2 PUBLIC onig)
 target_compile_features(kirikiri_tjs2 PUBLIC cxx_std_17)
