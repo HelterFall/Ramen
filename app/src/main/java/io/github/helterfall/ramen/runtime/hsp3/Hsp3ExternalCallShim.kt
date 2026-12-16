@@ -17,7 +17,7 @@ class Hsp3ExternalCallShim(
     )
 
     private val menuHandles = linkedSetOf<Long>()
-    private val windowStyles = mutableMapOf(MAIN_WINDOW_HANDLE to DEFAULT_WINDOW_STYLE)
+    private val windowStyles = mutableMapOf(VIRTUAL_VIRTUAL_MAIN_WINDOW_HANDLE to DEFAULT_WINDOW_STYLE)
     private var nextVirtualHandle = FIRST_MENU_HANDLE
 
     fun invoke(libraryName: String, functionName: String, argumentCount: Int): Result =
@@ -118,7 +118,7 @@ class Hsp3ExternalCallShim(
             }
             "getdesktopwindow" -> {
                 if (arguments.isNotEmpty()) return null
-                result(DESKTOP_WINDOW_HANDLE)
+                result(VIRTUAL_DESKTOP_WINDOW_HANDLE)
             }
             "iswindow" -> {
                 if (arguments.size != 1) return null
@@ -197,8 +197,10 @@ class Hsp3ExternalCallShim(
             "createwindowexw", "destroywindow", "registerclassa", "registerclassw"
         )
 
-        private const val MAIN_WINDOW_HANDLE = 0x10001L
-        private const val DESKTOP_WINDOW_HANDLE = 0x10002L
+        const val VIRTUAL_MAIN_WINDOW_HANDLE = 0x10001L
+        const val VIRTUAL_DESKTOP_WINDOW_HANDLE = 0x10002L
+        const val VIRTUAL_INSTANCE_HANDLE = 0x10003L
+        const val VIRTUAL_DEVICE_CONTEXT_HANDLE = 0x10004L
         private const val FIRST_MENU_HANDLE = 0x20000L
         private const val GWL_STYLE = -16
         private const val DEFAULT_WINDOW_STYLE = 0x00CF0000L
