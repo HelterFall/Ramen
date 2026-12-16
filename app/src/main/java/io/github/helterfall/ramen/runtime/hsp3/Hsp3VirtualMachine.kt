@@ -1775,20 +1775,39 @@ class Hsp3VirtualMachine(
         arguments: List<Hsp3RuntimeValue?>
     ): Hsp3RuntimeValue {
         if (commandType == Hsp3BytecodeDecoder.TYPE_EXTSYSVAR) {
-            val parameter = arguments.firstOrNull()?.asInt() ?: 0
-            return when (commandId) {
-                0x0100 -> {
-                    val mouse = input.mousePosition()
-                    Hsp3RuntimeValue.IntegerValue(when (parameter) {
-                        0 -> mouse.first
-                        1 -> mouse.second
-                        else -> graphics.info(parameter)
-                    })
+            fun parameter(index: Int, default: Int = 0): Int =
+                arguments.getOrNull(index)?.asInt() ?: default
+
+            // Match OpenHSP reffunc_sysvar(): IDs below 0x100 are system
+            // variables; IDs with bit 0x100 set are extended system functions.
+            if (commandId and 0x100 == 0) {
+                val mouse = input.mousePosition()
+                return when (commandId) {
+                    0x000 -> Hsp3RuntimeValue.IntegerValue(mouse.first) // mousex
+                    0x001 -> Hsp3RuntimeValue.IntegerValue(mouse.second) // mousey
+                    0x002 -> Hsp3RuntimeValue.IntegerValue(0) // mousew; Android touch host has no wheel
+                    0x003, 0x004, 0x005 -> Hsp3RuntimeValue.IntegerValue(0) // hwnd, hinstance, hdc
+                    else -> {
+                        vmDiagnostics += "Unsupported HSP external system variable ID $commandId."
+                        Hsp3RuntimeValue.IntegerValue(0)
+                    }
                 }
-                0x0102 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter))
-                0x0103 -> Hsp3RuntimeValue.IntegerValue(0)
+            }
+
+            return when (commandId and 0xFF) {
+                0x00 -> Hsp3RuntimeValue.IntegerValue(graphics.info(parameter(0))) // ginfo
+                0x01 -> {
+                    // Native HSP object controls are not present in the Canvas host.
+                    vmDiagnostics += "HSP objinfo requested, but native HSP objects are unavailable on Android."
+                    Hsp3RuntimeValue.IntegerValue(0)
+                }
+                0x02 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter(0))) // dirinfo
+                0x03 -> {
+                    vmDiagnostics += "HSP sysinfo is not implemented by the Android host."
+                    Hsp3RuntimeValue.StringValue("")
+                }
                 else -> {
-                    vmDiagnostics += "Unsupported HSP external system function 0x${commandId.toString(16)}; defaulted to 0."
+                    vmDiagnostics += "Unsupported HSP extended system function 0x${commandId.toString(16)}."
                     Hsp3RuntimeValue.IntegerValue(0)
                 }
             }
