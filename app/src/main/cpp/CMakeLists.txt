@@ -62,8 +62,47 @@ ramen_patch_upstream_file(
 ramen_patch_upstream_file(
     "tjs2/tjsHashSearch.h"
     "ChopLast(GetCount() - MaxCount);"
-    "ChopLast(this->GetCount() - MaxCount);"
-    "qualify dependent-base GetCount in template methods"
+    "this->ChopLast(this->GetCount() - MaxCount);"
+    "qualify dependent-base GetCount and ChopLast in template methods"
+)
+
+# The legacy dictionary code takes addresses of temporary callback closures.
+# Keep each closure alive for the synchronous EnumMembers call under Clang.
+ramen_patch_upstream_file(
+    "tjs2/tjsDictionary.cpp"
+    "dsp->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&countCallback, NULL), dsp);"
+    "tTJSVariantClosure countClosure(&countCallback, NULL);\n\t\tdsp->EnumMembers(TJS_IGNOREPROP, &countClosure, dsp);"
+    "store the member-count callback closure in a local variable"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsDictionary.cpp"
+    "dsp->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&callback, NULL), dsp);"
+    "tTJSVariantClosure callbackClosure(&callback, NULL);\n\t\tdsp->EnumMembers(TJS_IGNOREPROP, &callbackClosure, dsp);"
+    "store the dictionary assignment callback closure in a local variable"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsDictionary.cpp"
+    "Owner->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&callback, NULL), Owner);"
+    "tTJSVariantClosure callbackClosure(&callback, NULL);\n\t\tOwner->EnumMembers(TJS_IGNOREPROP, &callbackClosure, Owner);"
+    "store the structured data callback closure in a local variable"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsDictionary.cpp"
+    "Owner->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&countCallback, NULL), Owner);"
+    "tTJSVariantClosure countClosure(&countCallback, NULL);\n\t\tOwner->EnumMembers(TJS_IGNOREPROP, &countClosure, Owner);"
+    "store the structured count callback closure in a local variable"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsDictionary.cpp"
+    "dsp->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&countCallback, NULL), dsp);"
+    "tTJSVariantClosure countClosure(&countCallback, NULL);\n\t\tdsp->EnumMembers(TJS_IGNOREPROP, &countClosure, dsp);"
+    "store the dictionary structure count callback closure in a local variable"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsDictionary.cpp"
+    "dsp->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&callback, NULL), dsp);"
+    "tTJSVariantClosure callbackClosure(&callback, NULL);\n\t\tdsp->EnumMembers(TJS_IGNOREPROP, &callbackClosure, dsp);"
+    "store the dictionary structure callback closure in a local variable"
 )
 
 ramen_patch_upstream_file(
