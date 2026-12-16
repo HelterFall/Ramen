@@ -19,7 +19,7 @@ At project start, **no engine is supported yet**.
 | Self-contained HTML5 projects | MVP candidate | Test local assets, relative URLs, audio, orientation, and navigation inside a hardened WebView. |
 | TyranoScript HTML5 exports | MVP candidate | TyranoScript is HTML5-based; validate representative exported projects and their dependencies rather than assuming every export works. |
 | Ren'Py | Research | Official Android workflow is packaging-oriented and produces an APK/AAB for each game. Investigate whether a reusable embedded runtime is practical before promising folder-based playback. |
-| KiriKiri / KAG | **XP3 parser + native runtime foundation** | Ramen parses/extracts standard XP3, exposes SAF-backed entries to JNI, and builds upstream KiriKiriZ TJS2 plus TLG5/6 on Android NDK. This is not yet a full TVP/KAG runtime: game-specific encryption, TVP system objects, KAG scenarios, game audio/video, fonts, saves and lifecycle remain incomplete. See [XP3 support](KIRIKIRI_XP3_SUPPORT.md) and the [NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md). |
+| KiriKiri / KAG | **XP3 parser + partial Android host adapters** | Ramen parses/extracts standard XP3, bridges SAF-backed XP3 to JNI, and builds upstream TJS2/TLG5/6 plus pinned stb_vorbis. Android Typeface/Canvas and Surface-backed Window/Layer/Storages/WaveSoundBuffer adapters are available. Native upstream TVP class registration, complete KAG3 boot/scenario support, encryption, additional codecs, input/events, saves and lifecycle remain incomplete. See [XP3 support](KIRIKIRI_XP3_SUPPORT.md) and the [NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md). |
 | ONScripter | Later / research | Consider after the first runtime and compatibility test system exist. |
 | Native/proprietary Windows VN engines | Research | Start with PE architecture/import metadata and byte-level container identification. Each engine family requires independent format evidence and a feasibility report; no Windows executable is launched by the inspector. |
 | Unity-based visual novels | Later | Unity is a general-purpose engine; version and build variations make this a separate, substantial compatibility project. |
@@ -72,7 +72,7 @@ Official reference: https://www.renpy.org/doc/html/android.html
 The XP3 parser and a partial KiriKiriZ native foundation are now present. Remaining validation includes:
 
 - KiriKiri2, KiriKiri Z and vendor-fork compatibility;
-- full TVP/KAG platform services and KAG scenario execution;
+- native upstream TVP Window/Layer/Storages/WaveSoundBuffer registration and complete KAG3 bootstrap/scenario execution;
 - title-specific XP3 encryption, index obfuscation and EXE-embedded archives;
 - script encodings beyond UTF-8 / BOM-marked UTF-16 unless a caller supplies a charset;
 - game image formats beyond upstream TLG5/6, including licensed JPEG/PNG/JXR components;
@@ -80,9 +80,9 @@ The XP3 parser and a partial KiriKiriZ native foundation are now present. Remain
 - save data, orientation, pause/resume, lifecycle and device/ABI testing;
 - title-by-title runtime compatibility with legally obtained sample projects.
 
-The native host builds the upstream TJS2 VM and original TLG5/6 decoder, provides a bounded JNI bridge to Kotlin XP3/SAF content, and uses Android NDK `ANativeWindow` / `AAudio` for basic output. Plain TJS2 script execution is not equivalent to KAG support: the full TVP object model, storage manager, renderer, media codecs and platform services are not registered yet.
+The native host builds upstream TJS2 and original TLG5/6, with a pinned stb_vorbis Ogg decoder. Android Typeface/Canvas provides text rasterization; NDK `ANativeWindow` / `AAudio` provide output. Kotlin adapters model the basic TVP Window/Layer/Storages/WaveSoundBuffer responsibilities, but they are not yet the upstream C++ TVP classes and are not injected as the complete KAG3 TJS global object model. Plain TJS2 execution is not equivalent to KAG support.
 
-Only the audited BSD-style KiriKiriZ core and BSD-2-Clause Oniguruma are included in the native target. FreeType and plugin modules remain excluded. See [KiriKiri XP3 support](KIRIKIRI_XP3_SUPPORT.md) and the [NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md).
+Only the audited BSD-style KiriKiriZ core, BSD-2-Clause Oniguruma and the single stb_vorbis file (Public Domain/MIT) are included in the native target. FreeType and plugin modules remain excluded. See [KiriKiri XP3 support](KIRIKIRI_XP3_SUPPORT.md) and the [NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md).
 
 ## Compatibility record template
 

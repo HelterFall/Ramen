@@ -68,6 +68,32 @@ class KirikiriNativeRuntime : Closeable {
         nativePresentPixels(surface, image.width, image.height, image.pixelsBgra)
     }
 
+    /** Decodes an Ogg Vorbis stream with the upstream stb_vorbis decoder and plays it via AAudio. */
+    fun playOggVorbis(encoded: ByteArray) {
+        ensureOpen()
+        nativePlayOggVorbis(handle, encoded)
+    }
+
+    /** Renders text with Android's system Typeface/Canvas stack and presents it on the target Surface. */
+    fun drawText(
+        surface: Surface,
+        text: String,
+        textSizePx: Float = 32f,
+        colorArgb: Int = android.graphics.Color.WHITE,
+        maxWidthPx: Int = 1280,
+        fontFamily: String? = null
+    ) {
+        ensureOpen()
+        val image = KirikiriAndroidFontRenderer.render(
+            text = text,
+            textSizePx = textSizePx,
+            colorArgb = colorArgb,
+            maxWidthPx = maxWidthPx,
+            fontFamily = fontFamily
+        )
+        nativePresentPixels(surface, image.width, image.height, image.pixelsBgra)
+    }
+
     /** Starts a bounded native PCM tone via Android's AAudio output API. */
     fun playTone(frequencyHz: Float = 440f, durationMillis: Long = 350L, volume: Float = 0.15f) {
         ensureOpen()
@@ -104,6 +130,7 @@ class KirikiriNativeRuntime : Closeable {
         entryProvider: KirikiriXp3ContentSource,
         entryName: String
     ): ByteArray
+    private external fun nativePlayOggVorbis(handle: Long, encoded: ByteArray)
     private external fun nativeDecodeTlg(encoded: ByteArray): ByteArray
     private external fun nativePresentPixels(
         surface: Surface,

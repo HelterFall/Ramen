@@ -13,7 +13,11 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+
+#define STB_VORBIS_HEADER_ONLY
+#include "stb_vorbis.c"
 
 #include "tjs.h"
 #include "GraphicsLoaderIntf.h"
@@ -181,11 +185,21 @@ void PutLe32(uint8_t *target, uint32_t value) {
     target[3] = static_cast<uint8_t>((value >> 24) & 0xFF);
 }
 
+aaudio_data_callback_result_t AudioCallback(
+    AAudioStream *stream,
+    void *userData,
+    void *audioData,
+    int32_t numFrames
+);
+
 struct AudioState {
     double phase = 0.0;
     float frequency = 440.0f;
     float volume = 0.15f;
     int64_t framesRemaining = 0;
+    int64_t framePosition = 0;
+    int pcmChannels = 0;
+    std::vector<int16_t> pcm;
 };
 
 struct NativeRuntime {
@@ -204,42 +218,173 @@ struct NativeRuntime {
         }
     }
 
-    void StopAudio() {
-        std::lock_guard<std::mutex> guard(audioMutex);
+    void StopAudioLocked() {
         if (audioStream != nullptr) {
             AAudioStream_requestStop(audioStream);
             AAudioStream_close(audioStream);
             audioStream = nullptr;
         }
+        audioState.pcm.clear();
+        audioState.pcmChannels = 0;
+        audioState.framesRemaining = 0;
+        audioState.framePosition = 0;
+    }
+
+    void StopAudio() {
+        std::lock_guard<std::mutex> guard(audioMutex);
+        StopAudioLocked();
+    }
+
+    aaudio_result_t OpenOutputLocked(int32_t sampleRate) {
+        AAudioStreamBuilder *builder = nullptr;
+        aaudio_result_t result = AAudio_createStreamBuilder(&builder);
+        if (result != AAUDIO_OK || builder == nullptr) return result;
+
+        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+        AAudioStreamBuilder_setChannelCount(builder, 2);
+        AAudioStreamBuilder_setSampleRate(builder, sampleRate);
+        AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+        AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+        AAudioStreamBuilder_setDataCallback(builder, AudioCallback, &audioState);
+        result = AAudioStreamBuilder_openStream(builder, &audioStream);
+        AAudioStreamBuilder_delete(builder);
+        if (result != AAUDIO_OK || audioStream == nullptr) {
+            audioStream = nullptr;
+            return result;
+        }
+        result = AAudioStream_requestStart(audioStream);
+        if (result != AAUDIO_OK) {
+            AAudioStream_close(audioStream);
+            audioStream = nullptr;
+        }
+        return result;
+    }
+
+    void StartTone(float frequency, int64_t durationMillis, float volume) {
+        std::lock_guard<std::mutex> guard(audioMutex);
+        StopAudioLocked();
+        audioState.phase = 0.0;
+        audioState.frequency = frequency;
+        audioState.volume = std::max(0.0f, std::min(volume, 0.5f));
+        audioState.framesRemaining = 0;
+        const int32_t sampleRate = 48000;
+        audioState.framesRemaining =
+            static_cast<int64_t>(sampleRate) * durationMillis / 1000LL;
+        if (OpenOutputLocked(sampleRate) != AAUDIO_OK) {
+            StopAudioLocked();
+            throw std::runtime_error("AAudio could not start tone playback");
+        }
+    }
+
+    void StartPcm(std::vector<int16_t> samples, int channels, int sampleRate) {
+        std::lock_guard<std::mutex> guard(audioMutex);
+        StopAudioLocked();
+        if (channels != 1 && channels != 2) {
+            throw std::runtime_error("Only mono and stereo Ogg Vorbis are supported");
+        }
+        if (sampleRate < 8000 || sampleRate > 192000 || samples.empty() ||
+            samples.size() % static_cast<size_t>(channels) != 0) {
+            throw std::runtime_error("Decoded Ogg Vorbis stream has invalid PCM parameters");
+        }
+        audioState.pcm = std::move(samples);
+        audioState.pcmChannels = channels;
+        audioState.volume = 1.0f;
+        audioState.framePosition = 0;
+        audioState.framesRemaining =
+            static_cast<int64_t>(audioState.pcm.size() / static_cast<size_t>(channels));
+        if (OpenOutputLocked(sampleRate) != AAUDIO_OK) {
+            StopAudioLocked();
+            throw std::runtime_error("AAudio could not start Ogg Vorbis playback");
+        }
     }
 };
 
 aaudio_data_callback_result_t AudioCallback(
-    AAudioStream *stream,
+    AAudioStream * /* stream */,
     void *userData,
     void *audioData,
     int32_t numFrames
 ) {
     auto *state = static_cast<AudioState *>(userData);
     auto *output = static_cast<float *>(audioData);
-    const int32_t sampleRate = AAudioStream_getSampleRate(stream);
     constexpr double kTwoPi = 6.28318530717958647692;
 
     for (int32_t frame = 0; frame < numFrames; ++frame) {
-        float sample = 0.0f;
+        float left = 0.0f;
+        float right = 0.0f;
         if (state->framesRemaining > 0) {
-            sample = static_cast<float>(std::sin(state->phase)) * state->volume;
-            state->phase += kTwoPi * static_cast<double>(state->frequency) /
-                            static_cast<double>(std::max(sampleRate, 1));
-            if (state->phase >= kTwoPi) state->phase = std::fmod(state->phase, kTwoPi);
+            if (!state->pcm.empty()) {
+                const size_t index = static_cast<size_t>(state->framePosition) *
+                                     static_cast<size_t>(state->pcmChannels);
+                const float l = static_cast<float>(state->pcm[index]) / 32768.0f;
+                const float r = state->pcmChannels == 1
+                    ? l
+                    : static_cast<float>(state->pcm[index + 1]) / 32768.0f;
+                left = l * state->volume;
+                right = r * state->volume;
+                ++state->framePosition;
+            } else {
+                left = static_cast<float>(std::sin(state->phase)) * state->volume;
+                right = left;
+                state->phase += kTwoPi * static_cast<double>(state->frequency) / 48000.0;
+                if (state->phase >= kTwoPi) state->phase = std::fmod(state->phase, kTwoPi);
+            }
             --state->framesRemaining;
         }
-        output[frame * 2] = sample;
-        output[frame * 2 + 1] = sample;
+        output[frame * 2] = left;
+        output[frame * 2 + 1] = right;
     }
     return state->framesRemaining <= 0
         ? AAUDIO_CALLBACK_RESULT_STOP
         : AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+std::vector<int16_t> DecodeOggVorbis(
+    const uint8_t *bytes,
+    int byteCount,
+    int *outChannels,
+    int *outSampleRate
+) {
+    if (bytes == nullptr || byteCount <= 0 || outChannels == nullptr || outSampleRate == nullptr) {
+        throw std::runtime_error("Ogg Vorbis input is empty");
+    }
+    int error = 0;
+    stb_vorbis *decoder = stb_vorbis_open_memory(bytes, byteCount, &error, nullptr);
+    if (decoder == nullptr) throw std::runtime_error("stb_vorbis rejected the Ogg Vorbis stream");
+
+    const stb_vorbis_info info = stb_vorbis_get_info(decoder);
+    if ((info.channels != 1 && info.channels != 2) ||
+        info.sample_rate < 8000 || info.sample_rate > 192000) {
+        stb_vorbis_close(decoder);
+        throw std::runtime_error("Ogg Vorbis channel count or sample rate is unsupported");
+    }
+
+    constexpr size_t kMaxDecodedPcmBytes = 64ULL * 1024ULL * 1024ULL;
+    const size_t channels = static_cast<size_t>(info.channels);
+    std::vector<int16_t> output;
+    std::vector<int16_t> chunk(4096U * channels);
+    try {
+        for (;;) {
+            const int frames = stb_vorbis_get_samples_short_interleaved(
+                decoder, info.channels, chunk.data(), static_cast<int>(chunk.size())
+            );
+            if (frames <= 0) break;
+            const size_t sampleCount = static_cast<size_t>(frames) * channels;
+            if (sampleCount > (kMaxDecodedPcmBytes / sizeof(int16_t)) - output.size()) {
+                throw std::runtime_error("Decoded Ogg Vorbis data exceeds the 64 MiB PCM limit");
+            }
+            output.insert(output.end(), chunk.begin(), chunk.begin() + sampleCount);
+        }
+    } catch (...) {
+        stb_vorbis_close(decoder);
+        throw;
+    }
+    stb_vorbis_close(decoder);
+    if (output.empty()) throw std::runtime_error("Ogg Vorbis stream contains no decoded samples");
+    *outChannels = info.channels;
+    *outSampleRate = static_cast<int>(info.sample_rate);
+    return output;
 }
 
 NativeRuntime *GetRuntime(JNIEnv *env, jlong handle) {
@@ -478,46 +623,14 @@ Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeSta
         return;
     }
 
-    std::lock_guard<std::mutex> guard(runtime->audioMutex);
-    if (runtime->audioStream != nullptr) {
-        AAudioStream_requestStop(runtime->audioStream);
-        AAudioStream_close(runtime->audioStream);
-        runtime->audioStream = nullptr;
-    }
-
-    runtime->audioState.phase = 0.0;
-    runtime->audioState.frequency = frequency;
-    runtime->audioState.volume = std::max(0.0f, std::min(volume, 0.5f));
-    runtime->audioState.framesRemaining = 0;
-
-    AAudioStreamBuilder *builder = nullptr;
-    aaudio_result_t result = AAudio_createStreamBuilder(&builder);
-    if (result != AAUDIO_OK || builder == nullptr) {
-        ThrowIllegalState(env, "AAudio stream builder could not be created");
-        return;
-    }
-
-    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
-    AAudioStreamBuilder_setChannelCount(builder, 2);
-    AAudioStreamBuilder_setSampleRate(builder, 48000);
-    AAudioStreamBuilder_setDataCallback(builder, AudioCallback, &runtime->audioState);
-    result = AAudioStreamBuilder_openStream(builder, &runtime->audioStream);
-    AAudioStreamBuilder_delete(builder);
-    if (result != AAUDIO_OK || runtime->audioStream == nullptr) {
-        runtime->audioStream = nullptr;
-        ThrowIllegalState(env, "AAudio could not open an output stream");
-        return;
-    }
-
-    const int32_t sampleRate = AAudioStream_getSampleRate(runtime->audioStream);
-    runtime->audioState.framesRemaining =
-        static_cast<int64_t>(sampleRate) * durationMillis / 1000LL;
-    result = AAudioStream_requestStart(runtime->audioStream);
-    if (result != AAUDIO_OK) {
-        AAudioStream_close(runtime->audioStream);
-        runtime->audioStream = nullptr;
-        ThrowIllegalState(env, "AAudio could not start playback");
+    try {
+        runtime->StartTone(
+            frequency,
+            durationMillis,
+            std::max(0.0f, std::min(volume, 0.5f))
+        );
+    } catch (...) {
+        ThrowIllegalState(env, "AAudio could not start tone playback");
     }
 }
 
@@ -559,4 +672,41 @@ Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeRea
     env->DeleteLocalRef(providerClass);
     if (env->ExceptionCheck() || bytes == nullptr) return nullptr;
     return bytes;
+}
+
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativePlayOggVorbis(
+    JNIEnv *env,
+    jobject /* thiz */,
+    jlong handle,
+    jbyteArray encoded
+) {
+    NativeRuntime *runtime = GetRuntime(env, handle);
+    if (runtime == nullptr) return;
+    if (encoded == nullptr) {
+        ThrowIllegalArgument(env, "Ogg Vorbis input must not be null");
+        return;
+    }
+    const jsize length = env->GetArrayLength(encoded);
+    if (length <= 0 || static_cast<size_t>(length) > 64ULL * 1024ULL * 1024ULL) {
+        ThrowIllegalArgument(env, "Ogg Vorbis input exceeds the 64 MiB compressed-data limit");
+        return;
+    }
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
+    env->GetByteArrayRegion(
+        encoded, 0, length, reinterpret_cast<jbyte *>(bytes.data())
+    );
+    if (env->ExceptionCheck()) return;
+
+    try {
+        int channels = 0;
+        int sampleRate = 0;
+        std::vector<int16_t> pcm = DecodeOggVorbis(
+            bytes.data(), static_cast<int>(bytes.size()), &channels, &sampleRate
+        );
+        runtime->StartPcm(std::move(pcm), channels, sampleRate);
+    } catch (...) {
+        ThrowIllegalArgument(env, "Ogg Vorbis decode or playback failed");
+    }
 }

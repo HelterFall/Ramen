@@ -62,6 +62,13 @@ ramen_patch_upstream_file(
     "qualify dependent-base GetCount in template methods"
 )
 
+ramen_patch_upstream_file(
+    "tjs2/tjsConfig.cpp"
+    "void TJSRestoreFPUE()\n{\n\tif(!TJSFPUInit) return;\n#if defined(__WIN32__) && !defined(__GNUC__)"
+    "void TJSRestoreFPUE()\n{\n#if defined(__WIN32__) && !defined(__GNUC__)\n\tif(!TJSFPUInit) return;"
+    "keep the Win32-only FPU state guard inside its platform conditional"
+)
+
 
 # TJS2's GNU configuration calls wsnprintf, which is not part of Android's
 # bionic libc. Android provides the equivalent wide-character swprintf API.
@@ -86,6 +93,33 @@ FetchContent_Declare(
     GIT_SUBMODULES_RECURSE FALSE
 )
 FetchContent_MakeAvailable(kirikiri_oniguruma)
+
+
+# Build only stb_vorbis.c from the pinned stb repository. Other stb single-file
+# modules are not fetched into a target and are not linked.
+FetchContent_Declare(
+    ramen_stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG 033efa1bcb750136ac98e997d53833b758e0089b
+    GIT_SHALLOW FALSE
+    GIT_SUBMODULES ""
+    GIT_SUBMODULES_RECURSE FALSE
+)
+FetchContent_GetProperties(ramen_stb)
+if(NOT ramen_stb_POPULATED)
+    FetchContent_Populate(ramen_stb)
+endif()
+
+add_library(ramen_stb_vorbis STATIC "${ramen_stb_SOURCE_DIR}/stb_vorbis.c")
+target_compile_definitions(ramen_stb_vorbis PRIVATE
+    STB_VORBIS_NO_STDIO
+    STB_VORBIS_NO_COMMENTS
+    STB_VORBIS_MAX_CHANNELS=2
+)
+set_target_properties(ramen_stb_vorbis PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED YES
+)
 
 file(GLOB TJS2_SOURCES CONFIGURE_DEPENDS
     "${kirikiri_upstream_SOURCE_DIR}/tjs2/*.cpp"
@@ -147,8 +181,14 @@ add_library(ramen_kirikiri SHARED ramen_kirikiri_jni.cpp)
 target_include_directories(ramen_kirikiri PRIVATE
     "${kirikiri_upstream_SOURCE_DIR}/tjs2"
     "${kirikiri_upstream_SOURCE_DIR}/visual"
+    "${ramen_stb_SOURCE_DIR}"
 )
 target_compile_features(ramen_kirikiri PRIVATE cxx_std_17)
+target_compile_definitions(ramen_kirikiri PRIVATE
+    STB_VORBIS_NO_STDIO
+    STB_VORBIS_NO_COMMENTS
+    STB_VORBIS_MAX_CHANNELS=2
+)
 target_compile_options(ramen_kirikiri PRIVATE
     -Wall -Wextra -Wno-unused-parameter
     $<$<COMPILE_LANGUAGE:CXX>:-include>
@@ -157,6 +197,7 @@ target_compile_options(ramen_kirikiri PRIVATE
 target_link_libraries(ramen_kirikiri PRIVATE
     kirikiri_tjs2
     kirikiri_tlg
+    ramen_stb_vorbis
     android
     log
     aaudio
