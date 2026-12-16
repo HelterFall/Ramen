@@ -109,6 +109,19 @@ class VisualNovelDetector(
         }
 
         successfulHsp?.let { (prepared, decodedInstructions) ->
+            val fatalDecodeFailures = decodedInstructions.filterIsInstance<Hsp3Instruction.Unsupported>()
+                .filter { it.fatal }
+            if (fatalDecodeFailures.isNotEmpty()) {
+                val details = fatalDecodeFailures.take(8).joinToString(" | ") { failure ->
+                    "CS+0x${failure.codeOffset.toString(16)}: ${failure.detail}"
+                }
+                return GameDetection(
+                    engineId = Hsp3RuntimeAdapter.ENGINE_ID,
+                    engineLabel = Hsp3RuntimeAdapter.ENGINE_LABEL,
+                    compatibilityStatus = "DETECTED_UNSUPPORTED",
+                    evidence = "HSP3 bytecode loaded, but the decoder reported ${fatalDecodeFailures.size} fatal command error(s): $details"
+                )
+            }
             val unsupportedCount = decodedInstructions.count { it is Hsp3Instruction.Unsupported }
             return GameDetection(
                 engineId = Hsp3RuntimeAdapter.ENGINE_ID,
