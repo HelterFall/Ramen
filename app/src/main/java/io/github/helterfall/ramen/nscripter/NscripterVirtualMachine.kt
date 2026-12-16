@@ -1263,18 +1263,29 @@ class NscripterVirtualMachine(
 
     private fun executeSpriteLoad(instruction: NscripterInstruction, args: List<String>) {
         requireArgs(instruction, args, 4)
+        if (args.size > 5) {
+            throw IOException(instruction.command + " accepts four required arguments and one optional transparency value.")
+        }
         val number = value(args[0])
         if (number !in 0..999) throw IOException("lsp sprite number must be in 0..999.")
+
+        // Upstream lsp/lsph read filename, x, y, then an optional 0..255
+        // transparency amount. The :a/:l/:r/:c/:m/:# modes are filename tags.
+        val imageTag = NscripterImageTagParser.parse(resolveString(args[1]))
+        val opacity = args.getOrNull(4)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::value)
+            ?.coerceIn(0, 255) ?: 255
         val sprite = NscripterSpriteState(
             number = number,
-            image = resolveString(args[1]),
+            image = imageTag.fileName,
             x = value(args[2]),
             y = value(args[3]),
-            opacity = args.getOrNull(5)?.let(::value)?.coerceIn(0, 255) ?: 255,
+            opacity = opacity,
             visible = instruction.command == "lsp",
-            transparency = args.getOrNull(4)?.let(::resolveString)?.lowercase() ?: "a",
-            maskFile = args.getOrNull(6)?.let(::resolveString),
-            colorKey = args.getOrNull(7)?.let(::resolveString)
+            transparency = imageTag.transparency,
+            maskFile = imageTag.maskFile,
+            colorKey = imageTag.colorKey
         )
         scene = scene.copy(sprites = scene.sprites.filterNot { it.number == number } + sprite)
     }

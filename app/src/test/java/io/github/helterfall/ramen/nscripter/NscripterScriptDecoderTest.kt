@@ -59,26 +59,59 @@ class NscripterScriptDecoderTest {
     }
 
     @Test
-    fun loadsUtf8OnscripterEntryAndNumberedSegmentsWithCyrillic() {
+    fun readsUtf8EntryTextUsingEngineEncodingOption() {
         val root = Files.createTempDirectory("onscripter-utf8-script").toFile()
         try {
-            File(root, "0.utf").writeText(
+            File(root, "0.txt").writeText(
                 ";mode800\n*define\n*start\nn \"Привет, мир!\"\n",
                 Charsets.UTF_8
             )
-            File(root, "01.utf").writeText("bg \"room.bmp\",1\n", Charsets.UTF_8)
-            File(root, "2.utf").writeText("end\n", Charsets.UTF_8)
+            File(root, "1.txt").writeText("end\n", Charsets.UTF_8)
 
-            val scripts = decoder.loadScripts(root)
+            val scripts = NscripterScriptDecoder(preferredEncoding = "utf8").loadScripts(root)
 
-            assertEquals(listOf("0.utf", "01.utf", "2.utf"), scripts.map { it.relativePath })
+            assertEquals(listOf("0.txt", "1.txt"), scripts.map { it.relativePath })
             assertEquals("UTF-8", scripts.first().encoding)
-            assertEquals("utf8-script", scripts.first().mode)
+            assertEquals("plain-text", scripts.first().mode)
             assertTrue(scripts.first().text.contains("Привет, мир!"))
             assertTrue(scripts.first().text.contains(";mode800"))
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun doesNotTreatUtfExtensionAsAnEntryScript() {
+        val root = Files.createTempDirectory("onscripter-no-utf-entry").toFile()
+        try {
+            File(root, "0.utf").writeText("*start\nend\n")
+            assertTrue(decoder.findScriptFiles(root).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun decodesNscrSecMagicByteTransform() {
+        val plain = "*start\nend\n".toByteArray(Charsets.UTF_8)
+        val magic = intArrayOf(0x79, 0x57, 0x0D, 0x80, 0x04)
+        val encoded = ByteArray(plain.size) { index ->
+            (plain[index].toInt() xor magic[index % magic.size]).toByte()
+        }
+        val decoded = decoder.decodeScriptBytes("nscr_sec.dat", encoded)
+        assertEquals(plain.toString(Charsets.UTF_8), decoded.text)
+        assertEquals("nscr-sec-magic", decoded.mode)
+    }
+
+    @Test
+    fun decodesOnscriptNt2Transform() {
+        val plain = "*start\nend\n".toByteArray(Charsets.UTF_8)
+        val encoded = ByteArray(plain.size) { index ->
+            (((plain[index].toInt() and 0xFF) + 1) xor 0x85).toByte()
+        }
+        val decoded = decoder.decodeScriptBytes("onscript.nt2", encoded)
+        assertEquals(plain.toString(Charsets.UTF_8), decoded.text)
+        assertEquals("onscript-nt2", decoded.mode)
     }
 
     @Test

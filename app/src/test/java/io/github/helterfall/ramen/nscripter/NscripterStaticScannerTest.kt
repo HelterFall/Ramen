@@ -68,7 +68,7 @@ class NscripterStaticScannerTest {
     fun NarcissuHeaderCompatibilityDirectivesAreNotReportedUnsupported() {
         val root = Files.createTempDirectory("narcissu-compatibility-scan").toFile()
         try {
-            File(root, "0.utf").writeText(
+            File(root, "0.txt").writeText(
                 """
                 *define
                 spi "jpgplgin.dll|jpg"
@@ -103,7 +103,7 @@ class NscripterStaticScannerTest {
     fun countsAllDefineHeaderDirectivesIncludingUnprefixedOnes() {
         val root = Files.createTempDirectory("nscripter-define-header").toFile()
         try {
-            File(root, "0.utf").writeText(
+            File(root, "0.txt").writeText(
                 "*define\n" +
                     "caption \"NarcissuRus\"\n" +
                     "spi \"jpgplgin.dll|jpg\"\n" +
@@ -166,20 +166,19 @@ class NscripterStaticScannerTest {
     }
 
     @Test
-    fun discoversUtf8ScriptInsideArcNsaWhenNoLooseScriptExists() {
-        val root = Files.createTempDirectory("nscripter-utf8-archive-script").toFile()
+    fun archiveScriptLikeFilesAreNotMistakenForRootEntryScripts() {
+        val root = Files.createTempDirectory("nscripter-archive-script-is-resource-only").toFile()
         try {
-            val script = ";mode800\n*define\n*start\nn \"Привет, мир!\"\nbg \"room.bmp\",1\nend\n"
+            val script = "*start\nn \"not a root entry\"\nend\n"
             File(root, "arc.nsa").writeBytes(
-                createNsa("0.utf", script.toByteArray(Charsets.UTF_8), compression = 0)
+                createNsa("0.txt", script.toByteArray(Charsets.UTF_8), compression = 0)
             )
 
             val report = NscripterStaticScanner().scan(root)
 
-            assertEquals(listOf("arc.nsa!/0.utf"), report.scriptFiles)
-            assertEquals(1, report.commandCounts["n"])
-            assertEquals(1, report.commandCounts["bg"])
-            assertTrue(report.parseErrors.isEmpty())
+            assertTrue(report.scriptFiles.isEmpty())
+            assertTrue(report.commandCounts.isEmpty())
+            assertTrue(report.parseErrors.any { it.contains("game root") })
         } finally {
             root.deleteRecursively()
         }

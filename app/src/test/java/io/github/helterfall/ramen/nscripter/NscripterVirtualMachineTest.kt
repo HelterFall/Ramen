@@ -438,8 +438,8 @@ class NscripterVirtualMachineTest {
             game
             *start
             bg "bg.jpg", 1
-            lsp 1, "sprite.png", 0, 0, :c
-            lsph 2, "hidden.png", 2, 2, :a
+            lsp 1, ":csprite.png", 0, 0, 255
+            lsph 2, ":ahidden.png", 2, 2, 200
             csp 1
             print
             windowback

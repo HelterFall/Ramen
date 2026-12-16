@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
@@ -203,7 +204,8 @@ fun NscripterPlayerScreen(
                             .size(
                                 width = maxWidth * (bitmap.width.toFloat() / screenWidth.coerceAtLeast(1)),
                                 height = maxHeight * (bitmap.height.toFloat() / screenHeight.coerceAtLeast(1))
-                            ),
+                            )
+                            .graphicsLayer(alpha = sprite.opacity.coerceIn(0, 255) / 255f),
                         contentScale = ContentScale.Fit
                     )
                 }

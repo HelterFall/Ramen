@@ -14,6 +14,8 @@ import androidx.compose.runtime.setValue
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
+import io.github.helterfall.ramen.library.GameStorage
+import io.github.helterfall.ramen.library.LibraryRepository
 
 class NscripterPlayerActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -191,9 +193,29 @@ class NscripterPlayerActivity : ComponentActivity() {
             fail("Некорректный идентификатор игры.")
             return
         }
+        val game = LibraryRepository(applicationContext).load().firstOrNull {
+            it.id == gameId && it.engineId == "nscripter"
+        }
+        if (game == null) {
+            fail("Игра отсутствует в библиотеке или не распознана как NScripter.")
+            return
+        }
+        val gameDirectory = try {
+            GameStorage.resolveGameDirectory(applicationContext, game)
+        } catch (failure: Exception) {
+            fail(failure.message ?: "Не удалось открыть папку NScripter-игры.")
+            return
+        }
+        val gameDataDirectory = try {
+            GameStorage.dataDirectory(applicationContext, game)
+        } catch (failure: Exception) {
+            fail(failure.message ?: "Не удалось подготовить папку данных NScripter.")
+            return
+        }
+
         activeGameId = gameId
         traceRecorder = NscripterSceneTraceIO(
-            File(filesDir, "diagnostics/nscripter/$gameId")
+            File(gameDataDirectory, "diagnostics/nscripter")
         )
         traceRecorder?.recordTrace(
             "session_created",
@@ -201,23 +223,24 @@ class NscripterPlayerActivity : ComponentActivity() {
                 "gameId" to gameId,
                 "sdk" to android.os.Build.VERSION.SDK_INT,
                 "manufacturer" to android.os.Build.MANUFACTURER,
-                "model" to android.os.Build.MODEL
+                "model" to android.os.Build.MODEL,
+                "externalGameDirectory" to (game.externalDirectory != null)
             )
         )
         startupExecutor.execute {
             try {
-                val directory = resolveGameDirectory(gameId)
+                val directory = gameDirectory
                 val decoder = NscripterScriptDecoder()
-                val sources = decoder.loadScripts(directory).ifEmpty {
-                    loadScriptsFromArchives(directory, decoder)
+                val sources = decoder.loadScripts(directory)
+                if (sources.isEmpty()) {
+                    throw IOException("В корне игры не найден NScripter entry-файл: 0.txt, 00.txt, nscr_sec.dat, nscript.___, nscript.dat, onscript.nt2 или onscript.nt3.")
                 }
-                if (sources.isEmpty()) throw IOException("Не найден сценарий .utf/.txt/nscript.dat в папке или arc.nsa.")
                 val program = NscripterScriptProgram.parse(sources.joinToString("\n") { it.text })
                 val resourceRepository = NscripterResourceRepository(
                     directory,
                     File(cacheDir, "nscripter-$gameId")
                 )
-                val saveStore = FileNscripterSaveStore(File(filesDir, "saves/nscripter/$gameId"))
+                val saveStore = FileNscripterSaveStore(File(gameDataDirectory, "saves/nscripter"))
                 val virtualMachine = NscripterVirtualMachine(program, saveStore, traceRecorder)
                 val audio = NscripterAudioPlayer(this, resourceRepository)
                 mainHandler.post {
@@ -255,47 +278,20 @@ class NscripterPlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun loadScriptsFromArchives(
-        directory: File,
-        decoder: NscripterScriptDecoder
-    ): List<NscripterScriptSource> {
-        val archives = directory.listFiles().orEmpty()
-            .filter { it.isFile && it.extension.equals("nsa", true) }
-            .sortedWith(compareBy<File> { if (it.name.equals("arc.nsa", true)) 0 else 1 }.thenBy { it.name })
-        val reader = NscripterArchiveReader()
-        for (archive in archives) {
-            val index = reader.readIndex(archive)
-            val candidates = index.entries.filter { entry ->
-                entry.name.substringAfterLast('/').lowercase().let { name ->
-                    name == "0.utf" || name == "00.utf" || name == "0.txt" ||
-                        name == "00.txt" || name == "nscript.dat" ||
-                        Regex("^(?:[1-9]|[1-9][0-9])\\.utf$").matches(name) ||
-                        Regex("^(?:[1-9]|[1-9][0-9])\\.txt$").matches(name)
-                }
-            }.sortedWith(compareBy<NscripterArchiveEntry> {
-                when (it.name.substringAfterLast('/').lowercase()) {
-                    "0.utf" -> 0
-                    "00.utf" -> 1
-                    "0.txt" -> 2
-                    "00.txt" -> 3
-                    "nscript.dat" -> 4
-                    else -> 5 + (it.name.substringAfterLast('/').substringBefore('.').toIntOrNull() ?: 99)
-                }
-            })
-            if (candidates.isEmpty()) continue
-            val entryFiles = candidates.map { entry ->
-                val bytes = reader.readEntry(archive, entry)
-                val decoded = decoder.decodeScriptBytes(entry.name, bytes)
-                NscripterScriptSource(
-                    relativePath = archive.name + "/" + entry.name,
-                    text = decoded.text,
-                    encoding = decoded.encoding,
-                    mode = decoded.mode
-                )
-            }
-            return entryFiles
+    private fun isScriptArchiveName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower == "arc.sar" || lower == "arc.nsa" ||
+            Regex("^arc[1-9]\\.nsa$").matches(lower)
+    }
+
+    private fun scriptArchivePriority(name: String): Int {
+        val lower = name.lowercase()
+        return when {
+            lower == "arc.sar" -> 0
+            lower == "arc.nsa" -> 1
+            lower.startsWith("arc") -> 2 + (lower.substringAfter("arc").substringBefore('.').toIntOrNull() ?: 99)
+            else -> 100
         }
-        return emptyList()
     }
 
     private fun advance() {
@@ -453,18 +449,6 @@ class NscripterPlayerActivity : ComponentActivity() {
         transitionDuration = 0
         menuVisible = false
         advance()
-    }
-
-    private fun resolveGameDirectory(gameId: String): File {
-        if (gameId.any { it.isISOControl() || it == '/' || it == '\\' }) {
-            throw IOException("Некорректный идентификатор игры.")
-        }
-        val root = File(filesDir, "games").canonicalFile
-        val candidate = File(root, gameId).canonicalFile
-        if (!candidate.toPath().startsWith(root.toPath()) || !candidate.isDirectory) {
-            throw IOException("Папка игры отсутствует в библиотеке.")
-        }
-        return candidate
     }
 
     private fun fail(message: String) {

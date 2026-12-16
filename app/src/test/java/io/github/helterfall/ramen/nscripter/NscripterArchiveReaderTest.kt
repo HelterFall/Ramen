@@ -120,6 +120,23 @@ class NscripterArchiveReaderTest {
         }
     }
 
+    @Test
+    fun rejectsExtendedNs2HeaderInsteadOfGuessingClassicNsaDirectory() {
+        val directory = Files.createTempDirectory("nscripter-ns2-header").toFile()
+        try {
+            val archive = File(directory, "arc.nsa")
+            archive.writeBytes(byteArrayOf(0, 0, 0, 0, 0, 12, 0, 0))
+            try {
+                reader.readIndex(archive)
+                throw AssertionError("Expected explicit NS2 format rejection.")
+            } catch (expected: IOException) {
+                assertTrue(expected.message?.contains("NS2") == true)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun createSar(name: String, payload: ByteArray): ByteArray {
         val encodedName = name.toByteArray(Charset.forName("Shift_JIS"))
         val baseOffset = 6 + encodedName.size + 1 + 8

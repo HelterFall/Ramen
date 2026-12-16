@@ -206,6 +206,9 @@ class NscripterScriptDecoder {
         )
     }
 
+    private fun normalizeLineEndings(text: String): String =
+        text.replace("\r\n", "\n").replace('\r', '\n')
+
     private fun stripUtf8Bom(bytes: ByteArray): ByteArray {
         val hasUtf8Bom = bytes.size >= UTF8_BOM.size &&
             UTF8_BOM.indices.all { bytes[it] == UTF8_BOM[it] }
@@ -230,7 +233,7 @@ class NscripterScriptDecoder {
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(bytes))
                     .toString()
-                return text to charset.name()
+                return normalizeLineEndings(text) to charset.name()
             } catch (error: CharacterCodingException) {
                 lastError = error
             }

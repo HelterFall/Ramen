@@ -90,6 +90,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("org.apache.commons:commons-compress:1.28.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.documentfile)

@@ -140,12 +140,12 @@ class NscripterStaticScanner(
                         (error.message ?: error.javaClass.simpleName)
                 }
             }
-        } else {
-            scriptSources += readScriptSourcesFromArchives(
-                gameDirectory = gameDirectory,
-                indexedArchives = indexedArchives,
-                parseErrors = parseErrors
-            )
+        } else if (indexedArchives.any { (_, index) ->
+            index.entries.any { entry ->
+                entry.name.substringAfterLast('/').lowercase(Locale.ROOT) in ARCHIVE_ONLY_SCRIPT_MARKERS
+            }
+        }) {
+            parseErrors += "script-like entries were found inside SAR/NSA archives, but upstream ONScripter selects its entry script from the game root; archive contents are treated as resources only."
         }
 
         for (source in scriptSources) {
@@ -266,79 +266,11 @@ class NscripterStaticScanner(
     }
 
 
-    private fun readScriptSourcesFromArchives(
-        gameDirectory: File,
-        indexedArchives: List<Pair<File, NscripterArchiveIndex>>,
-        parseErrors: MutableList<String>
-    ): List<NscripterScriptSource> {
-        val orderedArchives = indexedArchives.sortedWith(
-            compareBy<Pair<File, NscripterArchiveIndex>>(
-                { if (relativePath(gameDirectory, it.first).startsWith("patch/", ignoreCase = true)) 0 else 1 },
-                { archivePriority(it.first.name) },
-                { relativePath(gameDirectory, it.first) }
-            )
-        )
-
-        for ((archiveFile, index) in orderedArchives) {
-            val archivePath = relativePath(gameDirectory, archiveFile)
-            val scriptEntries = index.entries.map { entry ->
-                val normalizedName = entry.name.replace('\\', '/').trimStart('/')
-                entry to normalizedName.substringAfterLast('/').lowercase(Locale.ROOT)
-            }
-
-            val entryPriority = listOf("0.utf", "00.utf", "0.txt", "00.txt", "nscript.dat")
-            val mainEntry = entryPriority.firstNotNullOfOrNull { candidate ->
-                scriptEntries.firstOrNull { (_, leafName) -> leafName == candidate }?.first
-            } ?: continue
-
-            val mainLeaf = mainEntry.name.replace('\\', '/').substringAfterLast('/').lowercase(Locale.ROOT)
-            val extension = when {
-                mainLeaf.endsWith(".utf") -> "utf"
-                mainLeaf.endsWith(".txt") -> "txt"
-                else -> "dat"
-            }
-            val selectedEntries = buildList {
-                add(mainEntry)
-                if (extension != "dat") {
-                    for (number in 1..99) {
-                        val unpadded = "$number.$extension"
-                        val padded = number.toString().padStart(2, '0') + ".$extension"
-                        val segment = scriptEntries.firstOrNull { (_, leafName) ->
-                            leafName == unpadded
-                        }?.first ?: scriptEntries.firstOrNull { (_, leafName) ->
-                            leafName == padded
-                        }?.first
-                        if (segment != null) add(segment)
-                    }
-                }
-            }
-
-            val sources = mutableListOf<NscripterScriptSource>()
-            for (entry in selectedEntries) {
-                val sourcePath = "$archivePath!/${entry.name}"
-                try {
-                    val bytes = archiveReader.readEntry(archiveFile, entry)
-                    val decoded = scriptDecoder.decodeScriptBytes(entry.name, bytes)
-                    sources += NscripterScriptSource(
-                        relativePath = sourcePath,
-                        text = decoded.text,
-                        encoding = decoded.encoding,
-                        mode = decoded.mode
-                    )
-                } catch (error: Exception) {
-                    parseErrors += "$sourcePath: archived script decoding/parsing failed: " +
-                        (error.message ?: error.javaClass.simpleName)
-                }
-            }
-            return sources
-        }
-        return emptyList()
-    }
-
     private fun archivePriority(fileName: String): Int {
-        if (fileName.equals("arc.nsa", ignoreCase = true)) return 0
+        if (fileName.equals("arc.sar", ignoreCase = true)) return 0
+        if (fileName.equals("arc.nsa", ignoreCase = true)) return 1
         val match = EXTRA_ARCHIVE_NAME_PATTERN.matchEntire(fileName)
-        return match?.groupValues?.get(1)?.toIntOrNull() ?: 100
+        return 2 + (match?.groupValues?.get(1)?.toIntOrNull() ?: 100)
     }
 
     private fun countCommands(
@@ -526,6 +458,9 @@ class NscripterStaticScanner(
     }
 
     companion object {
+        private val ARCHIVE_ONLY_SCRIPT_MARKERS = setOf(
+            "0.txt", "00.txt", "nscr_sec.dat", "nscript.___", "nscript.dat", "onscript.nt2", "onscript.nt3"
+        )
         private const val SPB_COMPRESSION = 1
         private val EXTRA_ARCHIVE_NAME_PATTERN = Regex("^arc([1-9])?\\.nsa$", RegexOption.IGNORE_CASE)
         private val GRAPHICS_EXTENSIONS = setOf(
