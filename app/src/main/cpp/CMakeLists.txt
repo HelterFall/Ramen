@@ -129,6 +129,9 @@ file(GLOB TJS2_SOURCES CONFIGURE_DEPENDS
     "${kirikiri_upstream_SOURCE_DIR}/tjs2/*.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/tjs2/*.cc"
 )
+# tjsDateWordMap.cc is generated parser source included from tjsDateParser.cpp;
+# compiling it independently puts its switch statement at file scope.
+list(FILTER TJS2_SOURCES EXCLUDE REGEX "/tjsDateWordMap\\.cc$")
 if(NOT TJS2_SOURCES)
     message(FATAL_ERROR "Pinned KiriKiriZ checkout did not contain TJS2 sources")
 endif()
