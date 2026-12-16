@@ -241,10 +241,12 @@ class Hsp3Program internal constructor(
  * supplied maximum; the loader never materializes unrelated file bytes.
  */
 class Hsp3BytecodeLoader(
-    private val maxSegmentSizeBytes: Int = DEFAULT_MAX_SEGMENT_SIZE_BYTES
+    private val maxSegmentSizeBytes: Int = DEFAULT_MAX_SEGMENT_SIZE_BYTES,
+    private val maxTotalSegmentSizeBytes: Long = DEFAULT_MAX_TOTAL_SEGMENT_SIZE_BYTES
 ) {
     init {
         require(maxSegmentSizeBytes >= HSPHED_SIZE_BYTES)
+        require(maxTotalSegmentSizeBytes >= HSPHED_SIZE_BYTES.toLong())
     }
 
     @Throws(IOException::class)
@@ -280,6 +282,7 @@ class Hsp3BytecodeLoader(
         if (header.maxValueCount > MAX_VARIABLES) {
             throw IOException("HSPHED max_val exceeds the configured VM limit.")
         }
+        validateTotalSegmentSize(header)
 
         val code = readSegment(source, header.allSizeBytes, header.codeOffset, header.codeSizeBytes, "CS")
         val data = readSegment(source, header.allSizeBytes, header.dataOffset, header.dataSizeBytes, "DS")
@@ -308,9 +311,12 @@ class Hsp3BytecodeLoader(
         if (code.sizeBytes % 2 != 0) {
             throw IOException("The HSP3 Code Segment must contain complete 16-bit words.")
         }
+        val isHsp64 = (header.bootOptions and HSPHED_BOOTOPT_HSP64) != 0L
+        val hpiRecordSizeBytes = if (isHsp64) HPIDAT_RECORD_BYTES_64 else HPIDAT_RECORD_BYTES_32
         val externalLibraries = Hsp3ExternalLibraryManifest.parse(
             data.bytes, libraryInfo.bytes, moduleInfo.bytes, functionInfo.bytes,
-            functionInfo2.bytes, hpiData.bytes, header.maxVariableHpi
+            functionInfo2.bytes, hpiData.bytes, header.maxVariableHpi,
+            hpiRecordSizeBytes = hpiRecordSizeBytes
         )
         return Hsp3Program(
             header, code, data, objectTemp, debug,
@@ -344,6 +350,30 @@ class Hsp3BytecodeLoader(
         bootOptions = readUInt32(bytes, 88),
         runtimeNameOffset = readUInt32(bytes, 92)
     )
+
+    private fun validateTotalSegmentSize(header: Hsp3Header) {
+        val declaredSizes = longArrayOf(
+            header.codeSizeBytes,
+            header.dataSizeBytes,
+            header.objectTempSizeBytes,
+            header.debugInfoSizeBytes,
+            header.libraryInfoSizeBytes,
+            header.functionInfoSizeBytes,
+            header.moduleInfoSizeBytes,
+            header.functionInfo2SizeBytes,
+            header.maxHpiBytes.toLong()
+        )
+        var totalBytes = 0L
+        for (segmentBytes in declaredSizes) {
+            if (segmentBytes > maxTotalSegmentSizeBytes - totalBytes) {
+                throw IOException(
+                    "The HSP3 declared segments exceed the configured aggregate memory limit of " +
+                        maxTotalSegmentSizeBytes + " bytes."
+                )
+            }
+            totalBytes += segmentBytes
+        }
+    }
 
     private fun readSegment(
         source: ReadOnlyRandomAccessSource,
@@ -395,6 +425,10 @@ class Hsp3BytecodeLoader(
         const val HSP3_VERSION_31 = 0x00000301L
         private const val MIN_SUPPORTED_VERSION = HSP3_VERSION_31
         private const val DEFAULT_MAX_SEGMENT_SIZE_BYTES = 64 * 1024 * 1024
+        private const val DEFAULT_MAX_TOTAL_SEGMENT_SIZE_BYTES = 128L * 1024L * 1024L
+        private const val HSPHED_BOOTOPT_HSP64 = 0x00040000L
+        private const val HPIDAT_RECORD_BYTES_32 = 12
+        private const val HPIDAT_RECORD_BYTES_64 = 16
         private const val MAX_VARIABLES = 1_000_000L
         private val HSP3_MAGIC = byteArrayOf(0x48, 0x53, 0x50, 0x33)
     }
