@@ -296,30 +296,23 @@ class Hsp3VirtualMachineTest {
         fun integer(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
         )
-        fun command(id: Int, vararg args: Hsp3Expression?) = Hsp3Instruction.NativeCommand(
-            Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, id, args.toList()
+        fun external(id: Int, vararg args: Hsp3Expression?) = Hsp3Expression(
+            Hsp3ExpressionNode.ExternalFunction(
+                Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, id, args.toList()
+            )
         )
         val graphics = RecordingGraphics()
-        val snapshot = Hsp3VirtualMachine(
-            graphics,
-            input = object : Hsp3InputProvider {
-                override fun isKeyDown(keyCode: Int) = false
-                override fun mousePosition() = 17 to 29
-            },
-            fileStorage = MemoryFileStorage(directory = "/game")
-        ).runSlice(
+        val input = object : Hsp3InputProvider {
+            override fun stickMask() = 0
+            override fun mousePosition() = 17 to 29
+        }
+        val snapshot = Hsp3VirtualMachine(graphics, input = input).runSlice(
             listOf(
-                Hsp3Instruction.Assign(10, Hsp3BytecodeDecoder.CALCCODE_EQ,
-                    Hsp3Expression(Hsp3ExpressionNode.ExternalFunction(
-                        Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, 0, emptyList()
-                    ))),
-                Hsp3Instruction.Assign(11, Hsp3BytecodeDecoder.CALCCODE_EQ,
-                    Hsp3Expression(Hsp3ExpressionNode.ExternalFunction(
-                        Hsp3BytecodeDecoder.TYPE_EXTSYSVAR, 1, emptyList()
-                    ))),
-                command(3),
-                command(0x100, integer(10)),
-                command(0x102, integer(0)),
+                Hsp3Instruction.Assign(10, Hsp3BytecodeDecoder.CALCCODE_EQ, external(0)),
+                Hsp3Instruction.Assign(11, Hsp3BytecodeDecoder.CALCCODE_EQ, external(1)),
+                Hsp3Instruction.Assign(12, Hsp3BytecodeDecoder.CALCCODE_EQ, external(3)),
+                Hsp3Instruction.Assign(13, Hsp3BytecodeDecoder.CALCCODE_EQ, external(0x100, integer(10))),
+                Hsp3Instruction.Assign(14, Hsp3BytecodeDecoder.CALCCODE_EQ, external(0x102, integer(0))),
                 Hsp3Instruction.End
             )
         )
@@ -327,6 +320,9 @@ class Hsp3VirtualMachineTest {
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
         assertEquals(17, snapshot.variables[10])
         assertEquals(29, snapshot.variables[11])
+        assertEquals(0, snapshot.variables[12])
+        assertEquals(0, snapshot.variables[13])
+        assertEquals(Hsp3RuntimeValue.StringValue(""), snapshot.values[14])
         assertTrue(snapshot.diagnostics.none { it.contains("external system variable ID 3") })
     }
 
