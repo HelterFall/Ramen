@@ -18,7 +18,7 @@ jobs:
   tests:
     name: Unit tests only
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Check out source
@@ -37,6 +37,11 @@ jobs:
 
       - name: Verify Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v6
+
+      - name: Install the pinned Android NDK and CMake
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Run local unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest

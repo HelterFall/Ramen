@@ -19,7 +19,7 @@ At project start, **no engine is supported yet**.
 | Self-contained HTML5 projects | MVP candidate | Test local assets, relative URLs, audio, orientation, and navigation inside a hardened WebView. |
 | TyranoScript HTML5 exports | MVP candidate | TyranoScript is HTML5-based; validate representative exported projects and their dependencies rather than assuming every export works. |
 | Ren'Py | Research | Official Android workflow is packaging-oriented and produces an APK/AAB for each game. Investigate whether a reusable embedded runtime is practical before promising folder-based playback. |
-| KiriKiri / KAG | **XP3 parser available; runtime research** | Ramen validates standard XP3 headers, raw/zlib index blocks, continuation pointers, File/info/segm/adlr/time metadata, v3 hnfn filename aliases and raw/zlib file segments. Game-specific encryption is detected but not decrypted. TJS2/KAG execution, rendering, audio, saves and Android lifecycle remain unimplemented. See [KiriKiri XP3 support](KIRIKIRI_XP3_SUPPORT.md). |
+| KiriKiri / KAG | **XP3 parser + native runtime foundation** | Ramen parses/extracts standard XP3, exposes SAF-backed entries to JNI, and builds upstream KiriKiriZ TJS2 plus TLG5/6 on Android NDK. This is not yet a full TVP/KAG runtime: game-specific encryption, TVP system objects, KAG scenarios, game audio/video, fonts, saves and lifecycle remain incomplete. See [XP3 support](KIRIKIRI_XP3_SUPPORT.md) and the [NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md). |
 | ONScripter | Later / research | Consider after the first runtime and compatibility test system exist. |
 | Native/proprietary Windows VN engines | Research | Start with PE architecture/import metadata and byte-level container identification. Each engine family requires independent format evidence and a feasibility report; no Windows executable is launched by the inspector. |
 | Unity-based visual novels | Later | Unity is a general-purpose engine; version and build variations make this a separate, substantial compatibility project. |
@@ -69,17 +69,20 @@ Official reference: https://www.renpy.org/doc/html/android.html
 
 ## KiriKiri validation questions
 
-The XP3 parser is the first KiriKiri-specific layer. Remaining runtime research includes:
+The XP3 parser and a partial KiriKiriZ native foundation are now present. Remaining validation includes:
 
 - KiriKiri2, KiriKiri Z and vendor-fork compatibility;
-- TJS2 and KAG parsing/execution semantics;
-- title-specific XP3 encryption and index obfuscation;
-- XP3 embedded in EXE containers;
-- image codecs (including TLG), audio/codecs, movies and font handling;
-- rendering, input, orientation, save data and Android lifecycle;
-- existing mobile runtimes, native library requirements, Android ABI/API coverage and licence obligations.
+- full TVP/KAG platform services and KAG scenario execution;
+- title-specific XP3 encryption, index obfuscation and EXE-embedded archives;
+- script encodings beyond UTF-8 / BOM-marked UTF-16 unless a caller supplies a charset;
+- game image formats beyond upstream TLG5/6, including licensed JPEG/PNG/JXR components;
+- game audio codecs, movie playback, font rendering and input mapping;
+- save data, orientation, pause/resume, lifecycle and device/ABI testing;
+- title-by-title runtime compatibility with legally obtained sample projects.
 
-A mobile runtime project such as PocketKrKr remains a research lead; no external runtime has been copied into this repository or linked into the app. Review licence obligations before integrating any existing engine implementation.
+The native host builds the upstream TJS2 VM and original TLG5/6 decoder, provides a bounded JNI bridge to Kotlin XP3/SAF content, and uses Android NDK `ANativeWindow` / `AAudio` for basic output. Plain TJS2 script execution is not equivalent to KAG support: the full TVP object model, storage manager, renderer, media codecs and platform services are not registered yet.
+
+Only the audited BSD-style KiriKiriZ core and BSD-2-Clause Oniguruma are included in the native target. FreeType and plugin modules remain excluded. See [KiriKiri XP3 support](KIRIKIRI_XP3_SUPPORT.md) and the [NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md).
 
 ## Compatibility record template
 

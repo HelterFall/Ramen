@@ -1,0 +1,136 @@
+package io.github.helterfall.ramen.runtime.kirikiri
+
+import android.view.Surface
+import java.io.Closeable
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Minimal Android host for the upstream KiriKiriZ TJS2 VM and TLG5/6 decoder.
+ *
+ * The current native build intentionally does not include the full TVP/KAG platform layer.
+ * It can execute plain TJS2 scripts, load script text through an XP3 provider, decode TLG
+ * images, present decoded pixels to an Android Surface, and play a short PCM test tone.
+ */
+class KirikiriNativeRuntime : Closeable {
+    private var handle: Long = nativeCreate()
+
+    val version: String
+        get() = nativeVersion()
+
+    init {
+        check(handle != 0L) { "Could not initialize the KiriKiri native runtime." }
+    }
+
+    fun execute(source: String, sourceName: String = "ramen://script") {
+        ensureOpen()
+        nativeExecute(handle, source, sourceName)
+    }
+
+    /**
+     * Executes a script extracted by [KirikiriXp3ContentSource].
+     * JNI calls the provider's readEntryText(String) method; XP3 parsing remains in Kotlin.
+     */
+    fun executeXp3Entry(
+        provider: KirikiriXp3ContentSource,
+        entryName: String,
+        sourceName: String = entryName
+    ) {
+        ensureOpen()
+        nativeExecuteXp3Entry(handle, provider, entryName, sourceName)
+    }
+
+    /** Reads any decompressed XP3 entry through the Kotlin parser and JNI callback. */
+    fun readXp3Entry(provider: KirikiriXp3ContentSource, entryName: String): ByteArray {
+        ensureOpen()
+        return nativeReadXp3Entry(provider, entryName)
+    }
+
+    /** Decodes a standard upstream KiriKiriZ TLG5/6 image to tightly packed BGRA8888 pixels. */
+    fun decodeTlg(encoded: ByteArray): DecodedTlgImage {
+        ensureOpen()
+        val decoded = nativeDecodeTlg(encoded)
+        require(decoded.size >= HEADER_BYTES) { "Native TLG decoder returned a truncated result." }
+        val header = ByteBuffer.wrap(decoded, 0, HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        val width = header.int
+        val height = header.int
+        require(width > 0 && height > 0) { "Native TLG decoder returned invalid dimensions." }
+        val expectedBytes = width.toLong() * height.toLong() * 4L
+        require(expectedBytes == decoded.size.toLong() - HEADER_BYTES) {
+            "Native TLG pixel buffer does not match its dimensions."
+        }
+        return DecodedTlgImage(width, height, decoded.copyOfRange(HEADER_BYTES, decoded.size))
+    }
+
+    /** Presents decoded TLG pixels on an Android Surface using NDK ANativeWindow. */
+    fun present(surface: Surface, image: DecodedTlgImage) {
+        ensureOpen()
+        nativePresentPixels(surface, image.width, image.height, image.pixelsBgra)
+    }
+
+    /** Starts a bounded native PCM tone via Android's AAudio output API. */
+    fun playTone(frequencyHz: Float = 440f, durationMillis: Long = 350L, volume: Float = 0.15f) {
+        ensureOpen()
+        nativeStartTone(handle, frequencyHz, durationMillis, volume)
+    }
+
+    fun stopAudio() {
+        if (handle != 0L) nativeStopTone(handle)
+    }
+
+    override fun close() {
+        val current = handle
+        if (current != 0L) {
+            handle = 0L
+            nativeDestroy(current)
+        }
+    }
+
+    private fun ensureOpen() {
+        check(handle != 0L) { "KiriKiri native runtime is closed." }
+    }
+
+    private external fun nativeCreate(): Long
+    private external fun nativeDestroy(handle: Long)
+    private external fun nativeVersion(): String
+    private external fun nativeExecute(handle: Long, source: String, sourceName: String)
+    private external fun nativeExecuteXp3Entry(
+        handle: Long,
+        entryProvider: KirikiriXp3ContentSource,
+        entryName: String,
+        sourceName: String
+    )
+    private external fun nativeReadXp3Entry(
+        entryProvider: KirikiriXp3ContentSource,
+        entryName: String
+    ): ByteArray
+    private external fun nativeDecodeTlg(encoded: ByteArray): ByteArray
+    private external fun nativePresentPixels(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        pixelsBgra: ByteArray
+    )
+    private external fun nativeStartTone(
+        handle: Long,
+        frequencyHz: Float,
+        durationMillis: Long,
+        volume: Float
+    )
+    private external fun nativeStopTone(handle: Long)
+
+    companion object {
+        private const val HEADER_BYTES = 8
+
+        init {
+            System.loadLibrary("ramen_kirikiri")
+        }
+    }
+}
+
+data class DecodedTlgImage(
+    val width: Int,
+    val height: Int,
+    /** Tightly packed BGRA8888 bytes returned by KiriKiriZ's original TLG decoder. */
+    val pixelsBgra: ByteArray
+)

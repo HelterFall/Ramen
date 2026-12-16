@@ -2,7 +2,7 @@
 
 ## Scope and compatibility status
 
-This branch adds a read-only XP3 archive index parser and a segmented-file extractor. It does **not** make KiriKiri games playable yet.
+This branch adds a read-only XP3 archive parser/extractor, a Kotlin SAF-aware content provider, and a partial KiriKiriZ native runtime foundation. It still does **not** make arbitrary KiriKiri/KAG games playable.
 
 Current state:
 
@@ -16,7 +16,13 @@ Current state:
 - Bounded sizes, checked offsets, malformed-index rejection and a configurable parser limit set.
 - Encrypted files remain visible in the index, but extraction fails explicitly until a title-specific cipher is implemented.
 
-The parser does not currently handle EXE-embedded XP3 discovery, game-specific index or file encryption, LZ4/custom codecs, script compilation/decompilation, TJS2 execution, KAG command semantics, TLG images, audio/video codecs, saves, rendering or lifecycle integration. A valid XP3 archive therefore yields `PARSER_AVAILABLE`, not `SUPPORTED_RUNTIME`.
+The parser itself does not handle EXE-embedded XP3 discovery, game-specific index or file encryption, LZ4/custom codecs, or script compilation/decompilation. The Android native host now builds upstream TJS2 and the original TLG5/6 decoder; JNI retrieves XP3 script text and resource bytes from the Kotlin provider. Full TVP/KAG services, game-specific ciphers, audio/video decoders, fonts, saves and lifecycle integration remain incomplete. A valid XP3 archive therefore yields `PARSER_AVAILABLE`, not `SUPPORTED_RUNTIME`.
+
+## Native runtime foundation
+
+The Android NDK/CMake target fetches pinned upstream KiriKiriZ and BSD-2-Clause Oniguruma sources. It builds the TJS2 VM and reuses the upstream TLG5/6 decoder; it does not reimplement either algorithm. JNI requests script text through `KirikiriXp3ContentSource.readEntryText` and arbitrary entry bytes through the Kotlin XP3 provider. SAF-selected XP3 files are copied to a bounded app-cache file before the same positional XP3 parser reads them.
+
+The host can execute plain TJS2 scripts, decode TLG5/6 images, present decoded pixels through `ANativeWindow`, and emit a short PCM tone through `AAudio`. It is not yet a full TVP/KAG runtime and cannot be considered game-compatible without title-specific tests. The exact upstream revisions, included files, exclusions and licence notices are recorded in [KiriKiri NDK licence audit](KIRIKIRI_NDK_LICENSE_AUDIT.md).
 
 ## Format notes
 

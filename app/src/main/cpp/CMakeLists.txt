@@ -1,0 +1,117 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(ramen_kirikiri_native LANGUAGES C CXX)
+
+include(FetchContent)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+# Fetch the upstream engine at an immutable revision. Empty GIT_SUBMODULES is
+# deliberate: no optional platform backend or third-party submodule is pulled in.
+FetchContent_Declare(
+    kirikiri_upstream
+    GIT_REPOSITORY https://github.com/krkrz/krkrz.git
+    GIT_TAG fd5c4baa6a2ef5978db1bd043634351f48667daf
+    GIT_SHALLOW FALSE
+    GIT_SUBMODULES ""
+    GIT_SUBMODULES_RECURSE FALSE
+)
+FetchContent_GetProperties(kirikiri_upstream)
+if(NOT kirikiri_upstream_POPULATED)
+    FetchContent_Populate(kirikiri_upstream)
+endif()
+
+# TJS2's GNU configuration calls wsnprintf, which is not part of Android's
+# bionic libc. Android provides the equivalent wide-character swprintf API.
+set(TJS_CONFIG_HEADER "${kirikiri_upstream_SOURCE_DIR}/tjs2/tjsConfig.h")
+file(READ "${TJS_CONFIG_HEADER}" TJS_CONFIG_CONTENT)
+string(REPLACE
+    "#define TJS_snprintf wsnprintf"
+    "#define TJS_snprintf swprintf"
+    TJS_CONFIG_CONTENT
+    "${TJS_CONFIG_CONTENT}"
+)
+file(WRITE "${TJS_CONFIG_HEADER}" "${TJS_CONFIG_CONTENT}")
+
+# TJS2 uses Oniguruma for its built-in RegExp class. This exact KiriKiriZ
+# submodule revision carries its own BSD-2-Clause COPYING file.
+FetchContent_Declare(
+    kirikiri_oniguruma
+    GIT_REPOSITORY https://github.com/krkrz/oniguruma.git
+    GIT_TAG cf93dc215068860343dc49b104806d50f967fada
+    GIT_SHALLOW FALSE
+    GIT_SUBMODULES ""
+    GIT_SUBMODULES_RECURSE FALSE
+)
+FetchContent_MakeAvailable(kirikiri_oniguruma)
+
+file(GLOB TJS2_SOURCES CONFIGURE_DEPENDS
+    "${kirikiri_upstream_SOURCE_DIR}/tjs2/*.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/tjs2/*.cc"
+)
+if(NOT TJS2_SOURCES)
+    message(FATAL_ERROR "Pinned KiriKiriZ checkout did not contain TJS2 sources")
+endif()
+
+add_library(kirikiri_tjs2 STATIC ${TJS2_SOURCES})
+target_include_directories(kirikiri_tjs2
+    PUBLIC
+        "${kirikiri_upstream_SOURCE_DIR}/tjs2"
+        "${kirikiri_oniguruma_SOURCE_DIR}/src"
+)
+target_link_libraries(kirikiri_tjs2 PUBLIC onig)
+target_compile_features(kirikiri_tjs2 PUBLIC cxx_std_17)
+target_compile_options(kirikiri_tjs2 PRIVATE
+    -Wno-deprecated-declarations
+    -Wno-register
+)
+
+# Reuse the upstream TLG5/6 decoder and its portable pixel primitives. A tiny
+# compatibility MsgIntf header supplies only the error hooks needed by LoadTLG;
+# no Windows UI, plugins, FreeType, JPEG, PNG, JXR, SDL or FAudio are compiled.
+add_library(kirikiri_tlg STATIC
+    "${kirikiri_upstream_SOURCE_DIR}/visual/LoadTLG.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/tvpgl.c"
+    tlg_portable_compat/tlg_message_stubs.cpp
+)
+target_include_directories(kirikiri_tlg
+    BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tlg_portable_compat"
+)
+target_include_directories(kirikiri_tlg
+    PUBLIC
+        "${kirikiri_upstream_SOURCE_DIR}/tjs2"
+        "${kirikiri_upstream_SOURCE_DIR}/visual"
+        "${kirikiri_upstream_SOURCE_DIR}/msg"
+)
+target_link_libraries(kirikiri_tlg PUBLIC kirikiri_tjs2)
+target_compile_features(kirikiri_tlg PUBLIC cxx_std_17)
+target_compile_options(kirikiri_tlg PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-include>
+    $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/tlg_portable_compat/android_tjs_global_using.h>
+)
+set_target_properties(kirikiri_tlg PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED YES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED YES
+)
+
+add_library(ramen_kirikiri SHARED ramen_kirikiri_jni.cpp)
+target_include_directories(ramen_kirikiri PRIVATE
+    "${kirikiri_upstream_SOURCE_DIR}/tjs2"
+    "${kirikiri_upstream_SOURCE_DIR}/visual"
+)
+target_compile_features(ramen_kirikiri PRIVATE cxx_std_17)
+target_compile_options(ramen_kirikiri PRIVATE
+    -Wall -Wextra -Wno-unused-parameter
+    $<$<COMPILE_LANGUAGE:CXX>:-include>
+    $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/tlg_portable_compat/android_tjs_global_using.h>
+)
+target_link_libraries(ramen_kirikiri PRIVATE
+    kirikiri_tjs2
+    kirikiri_tlg
+    android
+    log
+    aaudio
+)
