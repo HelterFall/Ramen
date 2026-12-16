@@ -77,6 +77,9 @@ class VisualNovelDetector(
                 // Decoder failures are compatibility failures, not an empty program.
                 // Do not silently upgrade them to PARSER_AVAILABLE.
                 val instructions = decodeHspProgram(decoder, prepared.program)
+                if (instructions.isEmpty()) {
+                    throw IOException("The HSP3 instruction decoder returned an empty program.")
+                }
                 Triple(prepared, instructions, decoder.diagnostics)
             }
             val loaded=attempt.getOrNull()
