@@ -260,7 +260,7 @@ class Hsp3BytecodeLoaderTest {
         putUInt32(bytes, 72, 0xB6L) // FINFO2
         putUInt32(bytes, 76, 0L)
         putUInt32(bytes, 80, 0xB6L) // HPIDAT
-        putUInt16(bytes, 84, 16)
+        putUInt16(bytes, 84, 12) // PE32 HSP3 uses 12-byte HPIDAT records.
         putUInt16(bytes, 86, 0)
 
         putUInt16(bytes, 0x60, 4)
