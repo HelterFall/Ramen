@@ -21,6 +21,48 @@ if(NOT kirikiri_upstream_POPULATED)
     FetchContent_Populate(kirikiri_upstream)
 endif()
 
+
+# The pinned legacy TJS2 sources predate C++17/libc++ on Android. Apply a small,
+# deterministic source-compatibility patch to the fetched build tree only. This
+# does not fork or reimplement VM logic; it repairs dependent-base lookup and
+# two source-level defects in the upstream snapshot.
+function(ramen_patch_upstream_file relative_path old_text new_text description)
+    set(file_path "${kirikiri_upstream_SOURCE_DIR}/${relative_path}")
+    file(READ "${file_path}" file_content)
+    string(FIND "${file_content}" "${old_text}" found_at)
+    if(found_at EQUAL -1)
+        message(FATAL_ERROR "KiriKiriZ compatibility patch did not match ${relative_path}: ${description}")
+    endif()
+    string(REPLACE "${old_text}" "${new_text}" file_content "${file_content}")
+    file(WRITE "${file_path}" "${file_content}")
+endfunction()
+
+ramen_patch_upstream_file(
+    "tjs2/tjsArray.cpp"
+    "dsp->EnumMembers(TJS_IGNOREPROP, &tTJSVariantClosure(&callback, NULL), dsp);"
+    "tTJSVariantClosure closure(&callback, NULL);\n\t\tdsp->EnumMembers(TJS_IGNOREPROP, &closure, dsp);"
+    "avoid taking the address of a temporary callback closure"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsArray.cpp"
+    "stream>Write(TJS_W(\"(const) [\\n\"));"
+    "stream.Write(TJS_W(\"(const) [\\n\"));"
+    "correct the legacy stream member-access typo"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsHashSearch.h"
+    "if(GetCount() > MaxCount)"
+    "if(this->GetCount() > MaxCount)"
+    "qualify dependent-base GetCount in template methods"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsHashSearch.h"
+    "ChopLast(GetCount() - MaxCount);"
+    "ChopLast(this->GetCount() - MaxCount);"
+    "qualify dependent-base GetCount in template methods"
+)
+
+
 # TJS2's GNU configuration calls wsnprintf, which is not part of Android's
 # bionic libc. Android provides the equivalent wide-character swprintf API.
 set(TJS_CONFIG_HEADER "${kirikiri_upstream_SOURCE_DIR}/tjs2/tjsConfig.h")
@@ -61,6 +103,10 @@ target_include_directories(kirikiri_tjs2
 )
 target_link_libraries(kirikiri_tjs2 PUBLIC onig)
 target_compile_features(kirikiri_tjs2 PUBLIC cxx_std_17)
+target_compile_definitions(kirikiri_tjs2
+    PUBLIC UNICODE _UNICODE
+    PRIVATE _LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION
+)
 target_compile_options(kirikiri_tjs2 PRIVATE
     -Wno-deprecated-declarations
     -Wno-register
