@@ -45,6 +45,29 @@ class Hsp3AxStaticScannerTest {
     }
 
     @Test
+    fun unknownHpidatOpcodeIncludesRealDllAndFunctionNamesInStaticScanJson() {
+        val directory = Files.createTempDirectory("ramen-hsp-scan-hpidat").toFile()
+        try {
+            val ax = File(directory, "start.ax")
+            ax.writeBytes(createAxWithUnknownHpidat())
+            val report = Hsp3AxStaticScanner.scan(Hsp3BytecodeLoader().load(ax))
+            val command = report.unsupportedCommands.single {
+                it.tokenType == Hsp3BytecodeDecoder.TYPE_USERDEF && it.opcodeId == 0x07
+            }
+            val json = report.toJson()
+
+            assertTrue(command.detail.contains("<hpidat #7>"))
+            assertTrue(command.detail.contains("wininet.dll"))
+            assertTrue(command.detail.contains("InternetOpenA"))
+            assertTrue(command.detail.contains("HPIDAT[0]"))
+            assertTrue(json.contains("wininet.dll"))
+            assertTrue(json.contains("InternetOpenA"))
+            assertTrue(json.contains("DS offsets 0/12"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+    @Test
     fun runtimeDiagnosticsAreIncludedInExistingScanJson() {
         val directory = Files.createTempDirectory("ramen-hsp-scan-runtime").toFile()
         try {
@@ -90,6 +113,42 @@ class Hsp3AxStaticScannerTest {
         }
     }
 
+    private fun createAxWithUnknownHpidat(): ByteArray {
+        val data = "wininet.dll\u0000InternetOpenA\u0000".toByteArray(Charsets.US_ASCII)
+        val csOffset = 0x60
+        val csSize = 8
+        val dsOffset = csOffset + csSize
+        val otOffset = dsOffset + data.size
+        val hpiOffset = otOffset + 4
+        val hpiSize = 12
+        val bytes = ByteArray(hpiOffset + hpiSize)
+        "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes)
+        putU32(bytes, 4, 0x301)
+        putU32(bytes, 8, 32)
+        putU32(bytes, 12, bytes.size)
+        putU32(bytes, 16, csOffset)
+        putU32(bytes, 20, csSize)
+        putU32(bytes, 24, dsOffset)
+        putU32(bytes, 28, data.size)
+        putU32(bytes, 32, otOffset)
+        putU32(bytes, 36, 4)
+        putU32(bytes, 80, hpiOffset)
+        putU16(bytes, 84, hpiSize)
+        putU16(bytes, 86, 0)
+
+        // Unknown TYPE_USERDEF / HPIDAT #7, followed by END.
+        putU16(bytes, csOffset, 0x2012)
+        putU16(bytes, csOffset + 2, 7)
+        putU16(bytes, csOffset + 4, 0x200F)
+        putU16(bytes, csOffset + 6, 0x10)
+        data.copyInto(bytes, dsOffset)
+        // 32-bit HPIDAT record: flag, option, library DS offset, function DS offset.
+        putU16(bytes, hpiOffset, 2)
+        putU16(bytes, hpiOffset + 2, 0)
+        putU32(bytes, hpiOffset + 4, 0)
+        putU32(bytes, hpiOffset + 8, 12)
+        return bytes
+    }
     private fun createAx(): ByteArray {
         val bytes = ByteArray(0x78)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes)
