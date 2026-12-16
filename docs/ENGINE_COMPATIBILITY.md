@@ -20,7 +20,8 @@ At project start, **no engine is supported yet**.
 | Ren'Py | Research | Official Android workflow is packaging-oriented and produces an APK/AAB for each game. Investigate whether a reusable embedded runtime is practical before promising folder-based playback. |
 | KiriKiri / KAG | Research | Evaluate available mobile runtime projects, supported versions, formats, build requirements, and licence obligations. |
 | NScripter / ONScripter | Detected only; not launchable | Use the existing ONScripter-Yuri Android native runtime rather than a Kotlin reimplementation. Integration is blocked on the app's GPL-2.0 licensing decision and Android runtime adaptation; see [NScripter Runtime Decision](NSCRIPTER_RUNTIME.md). |
-| Native/proprietary Windows VN engines | Research | Start with PE architecture/import metadata and byte-level container identification. Each engine family requires independent format evidence and a feasibility report; no Windows executable is launched by the inspector. |\n| Unity-based visual novels | Later | Unity is a general-purpose engine; version and build variations make this a separate, substantial compatibility project. |
+| Native/proprietary Windows VN engines | Research | Start with PE architecture/import metadata and byte-level container identification. Each engine family requires independent format evidence and a feasibility report; no Windows executable is launched by the inspector. |
+| Unity-based visual novels | Later | Unity is a general-purpose engine; version and build variations make this a separate, substantial compatibility project. |
 
 ## Native / proprietary engine research
 
