@@ -1,6 +1,10 @@
 package io.github.helterfall.ramen.importer
 
+import io.github.helterfall.ramen.runtime.hsp3.Hsp3BytecodeDecoder
+import io.github.helterfall.ramen.runtime.hsp3.Hsp3Instruction
+import io.github.helterfall.ramen.runtime.hsp3.Hsp3RuntimeAdapter
 import java.io.File
+import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -110,6 +114,26 @@ class VisualNovelDetectorTest {
     }
 
     @Test
+    fun decoderExceptionDoesNotProduceParserAvailableStatus() {
+        val root = Files.createTempDirectory("ramen-hsp3-decoder-failure").toFile()
+        try {
+            File(root, "game.exe").writeBytes(minimalPeWithOverlay(byteArrayOf()))
+            File(root, Hsp3RuntimeAdapter.START_SCRIPT_NAME).writeBytes(createMinimalAxFixture())
+
+            val result = VisualNovelDetector { _: Hsp3BytecodeDecoder, _ ->
+                throw IOException("synthetic decoder failure")
+            }.detect(root)
+
+            assertEquals(Hsp3RuntimeAdapter.ENGINE_ID, result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("preparation/decoding failed"))
+            assertTrue(result.evidence.contains("synthetic decoder failure"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun reportsDpmxStageFailureInsteadOfReturningGenericUnknown() {
         val root = Files.createTempDirectory("ramen-dpmx-diagnostic").toFile()
         try {
@@ -158,6 +182,20 @@ class VisualNovelDetectorTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    private fun createMinimalAxFixture(): ByteArray {
+        val bytes = ByteArray(0x64)
+        "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes)
+        putUInt32(bytes, 4, 0x301)
+        putUInt32(bytes, 8, 16)
+        putUInt32(bytes, 12, bytes.size)
+        putUInt32(bytes, 16, 0x60)
+        putUInt32(bytes, 20, 4)
+        // One valid TYPE_PROGCMD=end token. The detector's injected decoder fails after load.
+        putUInt16(bytes, 0x60, 0x200F)
+        putUInt16(bytes, 0x62, 0x10)
+        return bytes
     }
 
     private fun minimalPeWithOverlay(marker: ByteArray): ByteArray {
