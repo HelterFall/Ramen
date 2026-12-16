@@ -105,6 +105,20 @@ ramen_patch_upstream_file(
     "store the dictionary structure callback closure in a local variable"
 )
 
+# Two more TJS2 helpers also pass temporary callback closures by address.
+ramen_patch_upstream_file(
+    "tjs2/tjsInterCodeExec.cpp"
+    "EnumMembers(TJS_IGNOREPROP,\n\t\t&tTJSVariantClosure(&callback, (iTJSDispatch2*)NULL), this);"
+    "tTJSVariantClosure callbackClosure(&callback, (iTJSDispatch2*)NULL);\n\tEnumMembers(TJS_IGNOREPROP,\n\t\t&callbackClosure, this);"
+    "keep the inter-code member-enumeration callback closure alive"
+)
+ramen_patch_upstream_file(
+    "tjs2/tjsNative.cpp"
+    "EnumMembers(TJS_IGNOREPROP,\n\t\t&tTJSVariantClosure(&callback, (iTJSDispatch2*)NULL), this);"
+    "tTJSVariantClosure callbackClosure(&callback, (iTJSDispatch2*)NULL);\n\tEnumMembers(TJS_IGNOREPROP,\n\t\t&callbackClosure, this);"
+    "keep the native property member-enumeration callback closure alive"
+)
+
 ramen_patch_upstream_file(
     "tjs2/tjsConfig.cpp"
     "void TJSRestoreFPUE()\n{\n\tif(!TJSFPUInit) return;\n#if defined(__WIN32__) && !defined(__GNUC__)"
