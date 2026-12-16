@@ -54,6 +54,21 @@ class Hsp3BytecodeLoaderTest {
     }
 
     @Test
+    fun parsesHsp64HpiPluginMetadataUsingSixteenByteRecords() {
+        val bytes = createExternalLibraryProgramBytes(hsp64 = true)
+        withBytes(bytes) { file ->
+            val program = Hsp3BytecodeLoader().load(file)
+            val plugin = program.externalLibraries.plugins.single()
+
+            assertEquals(16, program.hpiDataSegment.sizeBytes)
+            assertEquals("kernel32.dll", plugin.libraryName)
+            assertEquals("GetTickCount", plugin.functionName)
+            assertEquals(0, plugin.libraryNameOffset)
+            assertEquals(13, plugin.functionNameOffset)
+        }
+    }
+
+    @Test
     fun decodesWindows31jExtensionCharactersFromTheDataSegment() {
         val bytes = createProgramBytes().apply {
             // CP932 0x8740 is U+2460 CIRCLED DIGIT ONE; strict Shift_JIS rejects it.
@@ -236,8 +251,9 @@ class Hsp3BytecodeLoaderTest {
         return bytes
     }
 
-    private fun createExternalLibraryProgramBytes(): ByteArray {
-        val bytes = ByteArray(0xC2)
+    private fun createExternalLibraryProgramBytes(hsp64: Boolean = false): ByteArray {
+        val hpiRecordSizeBytes = if (hsp64) 16 else 12
+        val bytes = ByteArray(0xB6 + hpiRecordSizeBytes)
         "HSP3".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0)
         putUInt32(bytes, 4, 0x360L)
         putUInt32(bytes, 8, 1032L)
@@ -260,8 +276,9 @@ class Hsp3BytecodeLoaderTest {
         putUInt32(bytes, 72, 0xB6L) // FINFO2
         putUInt32(bytes, 76, 0L)
         putUInt32(bytes, 80, 0xB6L) // HPIDAT
-        putUInt16(bytes, 84, 12) // PE32 HSP3 uses 12-byte HPIDAT records.
+        putUInt16(bytes, 84, hpiRecordSizeBytes)
         putUInt16(bytes, 86, 0)
+        if (hsp64) putUInt32(bytes, 88, 0x00040000L) // HSPHED_BOOTOPT_HSP64
 
         putUInt16(bytes, 0x60, 4)
         putUInt16(bytes, 0x62, 0)
@@ -289,6 +306,7 @@ class Hsp3BytecodeLoaderTest {
         putUInt16(bytes, 0xB8, 0)
         putUInt32(bytes, 0xBA, 0L)
         putUInt32(bytes, 0xBE, 13L)
+        if (hsp64) putUInt32(bytes, 0xC2, 0L) // 64-bit library handle placeholder
         return bytes
     }
 
