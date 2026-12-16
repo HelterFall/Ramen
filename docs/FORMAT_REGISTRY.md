@@ -25,24 +25,31 @@ Evidence must only move forward when new bytes, documentation, or repeatable tes
 | Ogg | `OggS` | Ogg stream | Page structure and codec are not parsed by this inspector. |
 | PNG | `89 50 4E 47 0D 0A 1A 0A` | PNG image | Signature only. |
 | JPEG | `FF D8 FF` | JPEG image | Start marker only. |
+| XP3 | `58 50 33 0D 0A 20 0A 1A 8B 67 01` | XP3/KiriKiri archive | Signature-backed format. `Xp3ArchiveReader` validates original and extended pointer headers, raw/zlib index chunks, continuation blocks, File/info/segm/adlr/time chunks, v3 hnfn filename aliases and raw/zlib data segments. Encrypted entries are indexed but not decrypted. |
 
 Implementation: `app/src/main/java/io/github/helterfall/ramen/inspection/BinaryArtifactInspector.kt`.
 
 The inspector accepts either a `File` convenience wrapper or an open `ReadOnlyRandomAccessSource`; the caller owns the source lifetime. `Sha256FileHasher` computes per-file fingerprints incrementally. `DirectoryInventoryScanner` combines relative paths, sizes, hashes, and artifact reports under bounded file-count, depth, and total-hash budgets.
 
+## XP3 parser implementation
+
+Implementation: `app/src/main/java/io/github/helterfall/ramen/inspection/Xp3ArchiveReader.kt`.
+
+Tests use synthetic archives only: `app/src/test/java/io/github/helterfall/ramen/inspection/Xp3ArchiveReaderTest.kt`. They cover raw and zlib indices, original and extended pointer headers, index continuation, multi-segment raw/zlib extraction, adlr/time metadata, filename-hash aliases, encrypted-entry refusal, and malformed offsets.
+
+See [KiriKiri XP3 support](KIRIKIRI_XP3_SUPPORT.md) for the format notes, source references and limits.
+
 ## Unverified extension observations
 
-The following were visible together in a user-provided directory listing. No sample bytes have been inspected.
+The following pairs were visible in a user-provided directory listing. Their formats were established separately from those observations.
 
 | Candidate ID | Observed extensions | Evidence | Unknowns |
 |---|---|---|---|
-| `observed-gpk-gtb` | `.gpk`, `.gtb` | Both extensions appeared as repeated pairs in one resource directory. | Whether these are archive/data/index pairs, their endianness, compression, record layout, or whether the extensions share one format. |
-| `observed-vpk-vtb` | `.vpk`, `.vtb` | Both extensions appeared as repeated pairs in another resource directory. | Same unknowns; do not assume the pair has the same structure as GPK/GTB. |
-| `observed-xtx` | `.xtx` | Multiple files appeared in an initialization directory. | Whether these are text, bytecode, configuration, indexes, or binary resources. |
+| `observed-gpk-gtb` | `.gpk`, `.gtb` | Both extensions appeared as repeated pairs in one resource directory. | Pairing, endianness and record layout must be supported by the relevant parser and fixtures. |
+| `observed-vpk-vtb` | `.vpk`, `.vtb` | Both extensions appeared as repeated pairs in another game-data directory. | Do not assume the pair has the same structure as GPK/GTB. |
+| `observed-xtx` | `.xtx` | Multiple `.xtx` files appeared in an initialization directory. | Their meaning remains title/engine dependent. |
 
-Implementation: `app/src/main/java/io/github/helterfall/ramen/inspection/ContainerFormatRegistry.kt`.
-
-These observations are not a decoder specification. File names and file sizes can help prioritize later inspection, but they cannot establish a binary format.
+These observations are not a decoder specification. File names and sizes cannot establish a binary format.
 
 ## Registry entry template
 
