@@ -337,6 +337,32 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun virtualWin32MenuAndWindowCallsReturnValidSandboxHandles() {
+        fun int(value: Int) = Hsp3RuntimeValue.IntegerValue(value)
+        val shim = Hsp3ExternalCallShim()
+        val mainWindow = Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE
+        val menu = shim.invoke("user32.dll", "CreatePopupMenu", emptyList())
+        assertTrue(menu.recognized)
+        assertTrue(menu.returnValue > 0L)
+
+        assertEquals(1L, shim.invoke(
+            "user32.dll", "AppendMenuA", listOf(int(menu.returnValue.toInt()), int(0), int(10), int(0))
+        ).returnValue)
+        assertEquals(1L, shim.invoke(
+            "user32.dll", "SetMenu", listOf(int(mainWindow.toInt()), int(menu.returnValue.toInt()))
+        ).returnValue)
+        assertEquals(1L, shim.invoke(
+            "user32.dll", "DrawMenuBar", listOf(int(mainWindow.toInt()))
+        ).returnValue)
+
+        val wrongArity = shim.invoke(
+            "user32.dll", "SetWindowPos", listOf(int(mainWindow.toInt()), int(0))
+        )
+        assertTrue(!wrongArity.recognized)
+        assertTrue(wrongArity.diagnostic.contains("Unknown external call"))
+    }
+
+    @Test
     fun unsupportedHspCommandIsLoggedAndSkippedWithoutStoppingTheVm() {
         val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
             listOf(
