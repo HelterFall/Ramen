@@ -1786,7 +1786,9 @@ class Hsp3VirtualMachine(
                     0x000 -> Hsp3RuntimeValue.IntegerValue(mouse.first) // mousex
                     0x001 -> Hsp3RuntimeValue.IntegerValue(mouse.second) // mousey
                     0x002 -> Hsp3RuntimeValue.IntegerValue(0) // mousew; Android touch host has no wheel
-                    0x003, 0x004, 0x005 -> Hsp3RuntimeValue.IntegerValue(0) // hwnd, hinstance, hdc
+                    0x003 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt()) // virtual hwnd
+                    0x004 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_INSTANCE_HANDLE.toInt()) // virtual hinstance
+                    0x005 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_DEVICE_CONTEXT_HANDLE.toInt()) // virtual hdc
                     else -> {
                         vmDiagnostics += "Unsupported HSP external system variable ID $commandId."
                         Hsp3RuntimeValue.IntegerValue(0)
@@ -1823,7 +1825,7 @@ class Hsp3VirtualMachine(
                 ?.let { it.libraryName to it.functionName }
                 ?: ("<HPIDAT #$commandId>" to "<unknown plugin function>")
         }
-        val result = externalCallShim.invoke(import.first, import.second, arguments.size)
+        val result = externalCallShim.invoke(import.first, import.second, arguments)
         val key = "$commandType:${import.first}!${import.second}"
         if (handledExternalCallKeys.add(key)) vmDiagnostics += result.diagnostic
         hspStat = result.returnValue.toInt()
