@@ -21,6 +21,8 @@
 
 #include "tjs.h"
 #include "GraphicsLoaderIntf.h"
+#include "SystemImpl.h"
+#include "SystemIntf.h"
 
 using namespace TJS;
 
@@ -208,11 +210,20 @@ struct NativeRuntime {
     AudioState audioState;
     std::mutex audioMutex;
 
-    NativeRuntime() : vm(new TJS::tTJS()) {}
+    NativeRuntime() : vm(new TJS::tTJS()) {
+        try {
+            TVPAndroidRegisterSystem(vm);
+        } catch (...) {
+            vm->Release();
+            vm = nullptr;
+            throw;
+        }
+    }
 
     ~NativeRuntime() {
         StopAudio();
         if (vm != nullptr) {
+            TVPAndroidUnregisterSystem(vm);
             vm->Release();
             vm = nullptr;
         }
