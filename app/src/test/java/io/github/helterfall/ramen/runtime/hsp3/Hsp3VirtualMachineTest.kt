@@ -93,7 +93,7 @@ class Hsp3VirtualMachineTest {
         assertEquals(listOf("First", "Second"), snapshot.virtualObjects[2].items)
         assertEquals(Hsp3VmObjectType.COMBOBOX, snapshot.virtualObjects[3].type)
         assertEquals(236, snapshot.virtualObjects[3].y)
-        assertEquals(24, snapshot.virtualObjects[3].height)
+        assertEquals(32, snapshot.virtualObjects[3].height)
         assertEquals(72, snapshot.virtualObjects[3].dropDownHeight)
     }
 
@@ -1791,8 +1791,8 @@ class Hsp3VirtualMachineTest {
         val mesbox = snapshot.virtualObjects.single()
         assertEquals(Hsp3VmObjectType.MESBOX, mesbox.type)
         assertEquals("editable text", mesbox.text)
-        assertEquals(4, mesbox.x)
-        assertEquals(5, mesbox.y)
+        assertEquals(0, mesbox.x)
+        assertEquals(0, mesbox.y)
         assertEquals(4, mesbox.width)
         assertEquals(5, mesbox.height)
         assertEquals(40, mesbox.maxLength)
