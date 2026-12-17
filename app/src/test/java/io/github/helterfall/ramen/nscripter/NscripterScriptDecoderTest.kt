@@ -166,17 +166,19 @@ class NscripterScriptDecoderTest {
     }
 
     @Test
-    fun rejectsProtectedScriptInsteadOfFallingThroughToNscriptDat() {
+    fun rejectsExeKeyedScriptInsteadOfFallingThroughToNscriptDat() {
         val root = Files.createTempDirectory("nscripter-protected-priority").toFile()
         try {
-            File(root, "nscr_sec.dat").writeBytes(byteArrayOf(1, 2, 3))
+            // nscr_sec.dat is a supported byte-transform format. The executable-keyed
+            // nscript.___ entry is the format that must be rejected explicitly.
+            File(root, "nscript.___").writeBytes(byteArrayOf(1, 2, 3))
             File(root, "nscript.dat").writeBytes(byteArrayOf(1, 2, 3))
 
             try {
                 decoder.findScriptFiles(root)
                 throw AssertionError("Expected an explicit unsupported-format error.")
             } catch (expected: UnsupportedNscripterScriptFormatException) {
-                assertEquals("nscr_sec.dat", expected.fileName)
+                assertEquals("nscript.___", expected.fileName)
             }
         } finally {
             root.deleteRecursively()

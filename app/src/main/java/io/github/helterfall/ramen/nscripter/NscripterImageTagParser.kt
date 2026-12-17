@@ -21,7 +21,7 @@ data class NscripterImageTag(
 object NscripterImageTagParser {
     private val animationPrefix = Regex("""^/(\d+)(?:,(\d+),([0-3]))?;(.+)$""")
     private val animationSuffix = Regex(
-        """(?i)^(.+\.(?:bmp|png|jpe?g|gif|webp|spb))/(\d+)(?:,(\d+),([0-3]))?;?$"""
+        """(?i)^/?(.+\.(?:bmp|png|jpe?g|gif|webp|spb))/(\d+)(?:,(\d+),([0-3]))?;?$"""
     )
 
     fun parse(rawValue: String): NscripterImageTag {

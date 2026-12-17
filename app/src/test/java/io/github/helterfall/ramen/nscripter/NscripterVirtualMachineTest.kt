@@ -440,7 +440,14 @@ class NscripterVirtualMachineTest {
             bg "bg.jpg", 1
             lsp 1, ":csprite.png", 0, 0, 255
             lsph 2, ":ahidden.png", 2, 2, 200
+            lsp2 3, ":a/4,120,2;affine.png", 3, 3, 255
+            msp 1, 10, 20
+            msp2 3, 10, 20, 100, 100, 0
             csp 1
+            csp2 3
+            quake 4, 300
+            quakey 4, 300
+            quakex 4, 300
             print
             windowback
             windoweffect 10, 200
