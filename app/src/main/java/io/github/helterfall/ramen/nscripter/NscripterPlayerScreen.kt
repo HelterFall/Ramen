@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -29,12 +31,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
@@ -49,6 +56,9 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun NscripterPlayerScreen(
@@ -59,6 +69,11 @@ fun NscripterPlayerScreen(
     timedWaitMillis: Int?,
     timerToken: Int,
     transitionDurationMillis: Int,
+    transitionType: Int = 10,
+    transitionMaskFile: String? = null,
+    transitionColor: String? = null,
+    transitionToken: Int = 0,
+    transitionFromScene: NscripterSceneState? = null,
     canOpenSystemMenu: Boolean,
     onRequestSystemMenu: () -> Unit,
     isLoading: Boolean,
@@ -88,6 +103,67 @@ fun NscripterPlayerScreen(
         }
     }
 
+    val transitionProgress = remember { Animatable(1f) }
+    LaunchedEffect(transitionToken, transitionDurationMillis) {
+        if (transitionToken > 0 && transitionDurationMillis > 0) {
+            transitionProgress.snapTo(0f)
+            transitionProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = transitionDurationMillis.coerceIn(1, 10000),
+                    easing = LinearEasing
+                )
+            )
+        } else {
+            transitionProgress.snapTo(1f)
+        }
+    }
+
+    val transitionMaskBitmap = remember(transitionMaskFile, resources) {
+        transitionMaskFile?.let { resources?.loadBitmap(it) }
+    }
+    val sourceTransitionBitmap = remember(transitionFromScene?.background, resources) {
+        transitionFromScene?.background?.let { resources?.loadBitmap(it) }
+    }
+    val targetTransitionBitmap = remember(scene.background, resources) {
+        scene.background?.let { resources?.loadBitmap(it) }
+    }
+    if (transitionMaskBitmap != null) {
+        DisposableEffect(transitionMaskBitmap) { onDispose { transitionMaskBitmap.recycleIfNeeded() } }
+    }
+    if (sourceTransitionBitmap != null) {
+        DisposableEffect(sourceTransitionBitmap) { onDispose { sourceTransitionBitmap.recycleIfNeeded() } }
+    }
+    if (targetTransitionBitmap != null) {
+        DisposableEffect(targetTransitionBitmap) { onDispose { targetTransitionBitmap.recycleIfNeeded() } }
+    }
+
+    var quakeOffset by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(scene.quakeSequence) {
+        if (scene.quakeDurationMillis <= 0 || scene.quakeAmplitude <= 0) {
+            quakeOffset = Offset.Zero
+            return@LaunchedEffect
+        }
+        val startedAt = android.os.SystemClock.uptimeMillis()
+        while (true) {
+            val elapsed = android.os.SystemClock.uptimeMillis() - startedAt
+            val progress = (elapsed.toFloat() / scene.quakeDurationMillis.coerceAtLeast(1)).coerceIn(0f, 1f)
+            if (progress >= 1f) break
+            val envelope = (1f - progress)
+            val amplitude = scene.quakeAmplitude * 2f * envelope
+            val phase = elapsed / 32.0
+            val x = if (scene.quakeAxis == "x" || scene.quakeAxis == "both") {
+                (sin(phase) * amplitude).toFloat()
+            } else 0f
+            val y = if (scene.quakeAxis == "y" || scene.quakeAxis == "both") {
+                (cos(phase * 0.83) * amplitude).toFloat()
+            } else 0f
+            quakeOffset = Offset(x, y)
+            delay(16L)
+        }
+        quakeOffset = Offset.Zero
+    }
+
     val screenInteractionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -102,6 +178,10 @@ fun NscripterPlayerScreen(
                     matchHeightConstraintsFirst = true
                 )
                 .background(Color.Black)
+                .graphicsLayer {
+                    translationX = quakeOffset.x
+                    translationY = quakeOffset.y
+                }
                 .pointerInput(canOpenSystemMenu, onRequestSystemMenu) {
                     if (canOpenSystemMenu) {
                         awaitEachGesture {
@@ -182,7 +262,7 @@ fun NscripterPlayerScreen(
                 )
             }
 
-            displayScene.sprites.filter { it.visible }.forEach { sprite ->
+            displayScene.sprites.filter { it.visible }.sortedBy { it.layer }.forEach { sprite ->
                 val bitmap = remember(sprite, resources) {
                     resources?.loadBitmap(
                         sprite.image,
@@ -191,23 +271,89 @@ fun NscripterPlayerScreen(
                         sprite.colorKey
                     )
                 }
+                var animationCell by remember(
+                    sprite.number, sprite.layer, sprite.image, sprite.cellCount,
+                    sprite.frameDurationsMillis, sprite.loopMode
+                ) { mutableIntStateOf(0) }
+                LaunchedEffect(
+                    sprite.number, sprite.layer, sprite.cellCount,
+                    sprite.frameDurationsMillis, sprite.loopMode, sprite.visible
+                ) {
+                    val count = sprite.cellCount.coerceIn(1, 256)
+                    if (count <= 1 || sprite.loopMode == 3 || sprite.frameDurationsMillis.isEmpty()) {
+                        animationCell = 0
+                        return@LaunchedEffect
+                    }
+                    var cell = 0
+                    var direction = 1
+                    while (true) {
+                        val duration = sprite.frameDurationsMillis.getOrElse(cell) {
+                            sprite.frameDurationsMillis.lastOrNull() ?: 0
+                        }
+                        if (duration <= 0) break
+                        delay(duration.toLong())
+                        var next = cell + direction
+                        if (next >= count) {
+                            when (sprite.loopMode) {
+                                0 -> next = 0
+                                1 -> {
+                                    animationCell = count - 1
+                                    break
+                                }
+                                else -> {
+                                    direction = -1
+                                    next = (count - 2).coerceAtLeast(0)
+                                }
+                            }
+                        } else if (next < 0) {
+                            direction = 1
+                            next = 1.coerceAtMost(count - 1)
+                        }
+                        cell = next
+                        animationCell = cell
+                    }
+                }
                 if (bitmap != null) {
                     DisposableEffect(bitmap) { onDispose { bitmap.recycleIfNeeded() } }
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "NScripter sprite " + sprite.number,
-                        modifier = Modifier
-                            .offset(
-                                x = maxWidth * (sprite.x.toFloat() / screenWidth.coerceAtLeast(1)),
-                                y = maxHeight * (sprite.y.toFloat() / screenHeight.coerceAtLeast(1))
+                    val actualCells = sprite.cellCount.coerceIn(1, bitmap.width.coerceAtLeast(1))
+                    val cellWidth = (bitmap.width / actualCells).coerceAtLeast(1)
+                    val frameIndex = animationCell.coerceIn(0, actualCells - 1)
+                    val frameBitmap = remember(bitmap, frameIndex, actualCells) {
+                        if (actualCells <= 1) bitmap else runCatching {
+                            Bitmap.createBitmap(
+                                bitmap,
+                                frameIndex * cellWidth,
+                                0,
+                                cellWidth.coerceAtMost(bitmap.width - frameIndex * cellWidth),
+                                bitmap.height
                             )
-                            .size(
-                                width = maxWidth * (bitmap.width.toFloat() / screenWidth.coerceAtLeast(1)),
-                                height = maxHeight * (bitmap.height.toFloat() / screenHeight.coerceAtLeast(1))
-                            )
-                            .graphicsLayer(alpha = sprite.opacity.coerceIn(0, 255) / 255f),
-                        contentScale = ContentScale.Fit
-                    )
+                        }.getOrNull()
+                    }
+                    if (frameBitmap != null) {
+                        if (frameBitmap !== bitmap) {
+                            DisposableEffect(frameBitmap) { onDispose { frameBitmap.recycleIfNeeded() } }
+                        }
+                        Image(
+                            bitmap = frameBitmap.asImageBitmap(),
+                            contentDescription = "NScripter sprite " + sprite.number,
+                            modifier = Modifier
+                                .offset(
+                                    x = maxWidth * (sprite.x.toFloat() / screenWidth.coerceAtLeast(1)),
+                                    y = maxHeight * (sprite.y.toFloat() / screenHeight.coerceAtLeast(1))
+                                )
+                                .size(
+                                    width = maxWidth * (frameBitmap.width.toFloat() / screenWidth.coerceAtLeast(1)),
+                                    height = maxHeight * (frameBitmap.height.toFloat() / screenHeight.coerceAtLeast(1))
+                                )
+                                .graphicsLayer(
+                                    alpha = sprite.opacity.coerceIn(0, 255) / 255f,
+                                    scaleX = sprite.scaleX.coerceIn(1, 1000) / 100f,
+                                    scaleY = sprite.scaleY.coerceIn(1, 1000) / 100f,
+                                    rotationZ = sprite.rotationDegrees.toFloat()
+                                ),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                 }
             }
 
@@ -520,6 +666,17 @@ fun NscripterPlayerScreen(
 
         }
             }
+            NscripterTransitionOverlay(
+                effectType = transitionType,
+                progress = transitionProgress.value,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                effectColor = transitionColor,
+                maskBitmap = transitionMaskBitmap,
+                sourceBitmap = sourceTransitionBitmap,
+                targetBitmap = targetTransitionBitmap,
+                modifier = Modifier.fillMaxSize()
+            )
         }
             if (!isLoading && errorMessage == null) {
                 Column(

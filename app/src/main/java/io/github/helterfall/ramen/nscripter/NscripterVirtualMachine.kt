@@ -8,7 +8,10 @@ import java.util.Locale
 data class NscripterSpriteState(
     val number: Int, val image: String, val x: Int, val y: Int,
     val opacity: Int = 255, val visible: Boolean = true,
-    val transparency: String = "a", val maskFile: String? = null, val colorKey: String? = null
+    val transparency: String = "a", val maskFile: String? = null, val colorKey: String? = null,
+    val layer: Int = 0, val scaleX: Int = 100, val scaleY: Int = 100,
+    val rotationDegrees: Int = 0, val cellCount: Int = 1,
+    val frameDurationsMillis: List<Int> = emptyList(), val loopMode: Int = 3
 ) : Serializable
 
 data class NscripterHotspot(
@@ -35,7 +38,8 @@ data class NscripterMenuWindowStyle(
     val color: String = "#999999"
 ) : Serializable
 data class NscripterEffectDefinition(
-    val effectType: Int, val durationMillis: Int, val maskFile: String? = null
+    val effectType: Int, val durationMillis: Int, val maskFile: String? = null,
+    val effectColor: String? = null
 ) : Serializable
 
 data class NscripterTextWindow(
@@ -75,7 +79,9 @@ data class NscripterSceneState(
     val clickIndicatorX: Int = 0, val clickIndicatorY: Int = 0,
     val isTyping: Boolean = false,
     val menuWindowStyle: NscripterMenuWindowStyle = NscripterMenuWindowStyle(),
-    val useWheel: Boolean = false
+    val useWheel: Boolean = false,
+    val quakeAmplitude: Int = 0, val quakeDurationMillis: Int = 0,
+    val quakeAxis: String = "both", val quakeSequence: Int = 0
 ) : Serializable
 
 data class NscripterSavedGame(
@@ -94,7 +100,9 @@ sealed class NscripterVmYield {
     data class Frame(
         val scene: NscripterSceneState,
         val effectDurationMillis: Int = 0,
-        val effectType: Int = 1
+        val effectType: Int = 1,
+        val effectMaskFile: String? = null,
+        val effectColor: String? = null
     ) : NscripterVmYield()
     data class Dialogue(val scene: NscripterSceneState) : NscripterVmYield()
     data class TimedWait(val milliseconds: Int, val scene: NscripterSceneState) : NscripterVmYield()
@@ -292,20 +300,22 @@ class NscripterVirtualMachine(
                     }
                     resolveEffectFrame(effect)?.let { return it }
                 }
-                "lsp", "lsph" -> executeSpriteLoad(instruction, args)
-                "csp" -> {
-                    val number = value(args.firstOrNull() ?: "0")
-                    scene = scene.copy(sprites = if (number < 0) emptyList()
-                        else scene.sprites.filterNot { it.number == number })
-                }
+                "lsp", "lsph" -> executeSpriteLoad(instruction, args, affine = false)
+                "lsp2" -> executeSpriteLoad(instruction, args, affine = true)
+                "msp", "msp2" -> executeSpriteMove(instruction, args, affine = instruction.command == "msp2")
+                "csp", "csp2" -> executeSpriteClear(
+                    value(args.firstOrNull() ?: "0"),
+                    affine = instruction.command == "csp2"
+                )
                 "vsp" -> {
                     requireArgs(instruction, args, 2)
                     val number = value(args[0])
                     val visible = value(args[1]) != 0
                     scene = scene.copy(sprites = scene.sprites.map { sprite ->
-                        if (sprite.number == number) sprite.copy(visible = visible) else sprite
+                        if (sprite.layer == 0 && sprite.number == number) sprite.copy(visible = visible) else sprite
                     })
                 }
+                "quake", "quakey", "quakex" -> return executeQuake(instruction, args)
                 "textclear" -> scene = scene.copy(
                     dialogue = "", speaker = null, textButtons = emptyList(),
                     textButtonWaitActive = false, clickIndicatorVisible = false,
@@ -314,7 +324,8 @@ class NscripterVirtualMachine(
                 "repaint" -> return NscripterVmYield.Frame(scene)
                 "print" -> {
                     val effectId = args.firstOrNull()?.let(::value) ?: 1
-                    resolveEffectFrame(effectId)?.let { return it }
+                    val color = args.getOrNull(1)?.let(::resolveString)?.takeIf { it.startsWith("#") }
+                    resolveEffectFrame(effectId, color)?.let { return it }
                 }
                 "windowback" -> scene = scene.copy(windowBack = true)
                 "btndef" -> {
@@ -460,10 +471,12 @@ class NscripterVirtualMachine(
                     val effectType = value(args[1])
                     val duration = args.getOrNull(2)?.let(::value) ?: 0
                     val mask = args.getOrNull(3)?.let(::resolveString)
+                    val color = args.getOrNull(4)?.let(::resolveString)?.takeIf { it.startsWith("#") }
                     effectDefinitions[id] = NscripterEffectDefinition(
                         effectType = effectType,
                         durationMillis = duration.coerceIn(0, 10000),
-                        maskFile = mask
+                        maskFile = mask,
+                        effectColor = color
                     )
                 }
                 "textgosub" -> {
@@ -1182,19 +1195,25 @@ class NscripterVirtualMachine(
                     scene.copy(background = image, backgroundColor = null, backgroundEffect = effect)
                 }
             }
-            "lsp", "lsph" -> executeSpriteLoad(action, args)
-            "csp" -> {
-                val number = value(args.firstOrNull() ?: "0")
-                scene = scene.copy(sprites = if (number < 0) emptyList()
-                    else scene.sprites.filterNot { it.number == number })
-            }
+            "lsp", "lsph" -> executeSpriteLoad(action, args, affine = false)
+            "lsp2" -> executeSpriteLoad(action, args, affine = true)
+            "msp", "msp2" -> executeSpriteMove(action, args, affine = command == "msp2")
+            "csp", "csp2" -> executeSpriteClear(
+                value(args.firstOrNull() ?: "0"), affine = command == "csp2"
+            )
             "vsp" -> {
                 requireArgs(action, args, 2)
                 val number = value(args[0])
                 val visible = value(args[1]) != 0
                 scene = scene.copy(sprites = scene.sprites.map {
-                    if (it.number == number) it.copy(visible = visible) else it
+                    if (it.layer == 0 && it.number == number) it.copy(visible = visible) else it
                 })
+            }
+            "quake", "quakey", "quakex" -> return executeQuake(action, args)
+            "print" -> {
+                val effectId = args.firstOrNull()?.let(::value) ?: 1
+                val color = args.getOrNull(1)?.let(::resolveString)?.takeIf { it.startsWith("#") }
+                resolveEffectFrame(effectId, color)?.let { return it }
             }
             "textshow" -> scene = scene.copy(textWindowVisible = true)
             "texthide" -> scene = scene.copy(textWindowVisible = false)
@@ -1261,18 +1280,21 @@ class NscripterVirtualMachine(
         return null
     }
 
-    private fun executeSpriteLoad(instruction: NscripterInstruction, args: List<String>) {
-        requireArgs(instruction, args, 4)
-        if (args.size > 5) {
-            throw IOException(instruction.command + " accepts four required arguments and one optional transparency value.")
+    private fun executeSpriteLoad(
+        instruction: NscripterInstruction,
+        args: List<String>,
+        affine: Boolean
+    ) {
+        val required = if (affine) 7 else 4
+        requireArgs(instruction, args, required)
+        if (args.size > required + 1) {
+            throw IOException(instruction.command + " accepts $required required arguments and one optional transparency value.")
         }
         val number = value(args[0])
-        if (number !in 0..999) throw IOException("lsp sprite number must be in 0..999.")
+        if (number !in 0..999) throw IOException(instruction.command + " sprite number must be in 0..999.")
 
-        // Upstream lsp/lsph read filename, x, y, then an optional 0..255
-        // transparency amount. The :a/:l/:r/:c/:m/:# modes are filename tags.
         val imageTag = NscripterImageTagParser.parse(resolveString(args[1]))
-        val opacity = args.getOrNull(4)
+        val opacity = args.getOrNull(required)
             ?.takeIf { it.isNotBlank() }
             ?.let(::value)
             ?.coerceIn(0, 255) ?: 255
@@ -1282,12 +1304,84 @@ class NscripterVirtualMachine(
             x = value(args[2]),
             y = value(args[3]),
             opacity = opacity,
-            visible = instruction.command == "lsp",
+            visible = instruction.command == "lsp" || instruction.command == "lsp2",
             transparency = imageTag.transparency,
             maskFile = imageTag.maskFile,
-            colorKey = imageTag.colorKey
+            colorKey = imageTag.colorKey,
+            layer = if (affine) 1 else 0,
+            scaleX = if (affine) value(args[4]).coerceIn(1, 1000) else 100,
+            scaleY = if (affine) value(args[5]).coerceIn(1, 1000) else 100,
+            rotationDegrees = if (affine) value(args[6]) else 0,
+            cellCount = imageTag.cellCount,
+            frameDurationsMillis = imageTag.frameDurationsMillis,
+            loopMode = imageTag.loopMode
         )
-        scene = scene.copy(sprites = scene.sprites.filterNot { it.number == number } + sprite)
+        scene = scene.copy(
+            sprites = scene.sprites.filterNot { it.number == number && it.layer == sprite.layer } + sprite
+        )
+    }
+
+    private fun executeSpriteMove(
+        instruction: NscripterInstruction,
+        args: List<String>,
+        affine: Boolean
+    ) {
+        val required = if (affine) 6 else 3
+        requireArgs(instruction, args, required)
+        if (args.size > required + 1) {
+            throw IOException(instruction.command + " accepts $required required arguments and one optional transparency delta.")
+        }
+        val number = value(args[0])
+        val deltaOpacity = args.getOrNull(required)?.let(::value)
+        val targetLayer = if (affine) 1 else 0
+        scene = scene.copy(sprites = scene.sprites.map { sprite ->
+            if (sprite.number != number || sprite.layer != targetLayer) {
+                sprite
+            } else {
+                val nextOpacity = deltaOpacity?.let { delta ->
+                    (if (sprite.opacity < 0) 255 + delta else sprite.opacity + delta).coerceIn(0, 255)
+                } ?: sprite.opacity
+                sprite.copy(
+                    x = sprite.x + value(args[1]),
+                    y = sprite.y + value(args[2]),
+                    scaleX = if (affine) (sprite.scaleX + value(args[3])).coerceIn(1, 1000) else sprite.scaleX,
+                    scaleY = if (affine) (sprite.scaleY + value(args[4])).coerceIn(1, 1000) else sprite.scaleY,
+                    rotationDegrees = if (affine) sprite.rotationDegrees + value(args[5]) else sprite.rotationDegrees,
+                    opacity = nextOpacity
+                )
+            }
+        })
+    }
+
+    private fun executeSpriteClear(number: Int, affine: Boolean) {
+        val layer = if (affine) 1 else 0
+        scene = scene.copy(
+            sprites = scene.sprites.filterNot { sprite ->
+                sprite.layer == layer && (number < 0 || sprite.number == number)
+            }
+        )
+    }
+
+    private fun executeQuake(
+        instruction: NscripterInstruction,
+        args: List<String>
+    ): NscripterVmYield.TimedWait {
+        requireArgs(instruction, args, 2)
+        val amplitude = value(args[0]).coerceIn(0, 64)
+        val duration = value(args[1]).coerceIn(amplitude * 4, 60000)
+        scene = scene.copy(
+            quakeAmplitude = amplitude,
+            quakeDurationMillis = duration,
+            quakeAxis = when (instruction.command) {
+                "quakey" -> "y"
+                "quakex" -> "x"
+                else -> "both"
+            },
+            quakeSequence = scene.quakeSequence + 1
+        )
+        waitState = WaitState.TIMER
+        pendingWaitMillis = duration
+        return NscripterVmYield.TimedWait(duration, scene)
     }
 
     private fun jumpToMarker(backward: Boolean) {
@@ -1498,14 +1592,31 @@ class NscripterVirtualMachine(
         waitState = destinationWait
     }
 
-    private fun resolveEffectFrame(effectId: Int): NscripterVmYield.Frame? {
+    private fun resolveEffectFrame(
+        effectId: Int,
+        colorOverride: String? = null
+    ): NscripterVmYield.Frame? {
         if (effectId <= 1) return null
         val definition = effectDefinitions[effectId]
         val directType = effectId.takeIf { it in 2..18 }
         val duration = definition?.durationMillis ?: if (directType != null) 500 else 0
         if (duration <= 0) return null
         val type = definition?.effectType ?: directType ?: 1
-        return NscripterVmYield.Frame(scene, duration.coerceIn(0, 10000), type)
+        val mask = definition?.maskFile
+        if (type == 15 || type == 18) {
+            if (mask.isNullOrBlank()) {
+                // The renderer's deterministic fallback for a mask-less effect
+                // is the ordinary crossfade, matching upstream's non-mask fallback.
+                return NscripterVmYield.Frame(scene, duration.coerceIn(0, 10000), 10)
+            }
+        }
+        return NscripterVmYield.Frame(
+            scene = scene,
+            effectDurationMillis = duration.coerceIn(0, 10000),
+            effectType = type,
+            effectMaskFile = mask,
+            effectColor = colorOverride ?: definition?.effectColor
+        )
     }
 
     private fun textCursor(text: String): Pair<Int, Int> {

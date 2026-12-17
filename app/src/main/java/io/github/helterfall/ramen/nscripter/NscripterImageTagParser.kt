@@ -6,18 +6,24 @@ data class NscripterImageTag(
     val fileName: String,
     val transparency: String,
     val maskFile: String? = null,
-    val colorKey: String? = null
+    val colorKey: String? = null,
+    val cellCount: Int = 1,
+    val frameDurationsMillis: List<Int> = emptyList(),
+    val loopMode: Int = 3
 )
 
 /**
- * Parses the image tags consumed by ONScripter's parseTaggedString().
+ * Parses ONScripter's image tag and horizontal animation-cell suffix.
  *
- * The Kotlin renderer currently implements alpha, top-left/top-right colour key,
- * opaque-copy, external-mask and direct-colour-key modes. Animated cells, palette
- * effects, layer handlers and text sprites are reported instead of being mistaken
- * for filenames.
+ * Animated image sheets use /N[,duration,loop];filename. Loop modes follow
+ * AnimationInfo: 0 loops, 1 plays once, 2 ping-pongs, and 3 is static.
  */
 object NscripterImageTagParser {
+    private val animationPrefix = Regex("""^/(\d+)(?:,(\d+),([0-3]))?;(.+)$""")
+    private val animationSuffix = Regex(
+        """(?i)^(.+\.(?:bmp|png|jpe?g|gif|webp|spb))/(\d+)(?:,(\d+),([0-3]))?;?$"""
+    )
+
     fun parse(rawValue: String): NscripterImageTag {
         var value = rawValue.trim()
         if (value.isEmpty()) throw IOException("NScripter image filename is empty.")
@@ -34,20 +40,8 @@ object NscripterImageTagParser {
             value = value.drop(1).trimStart()
             if (value.isEmpty()) throw IOException("NScripter image tag has no mode or filename.")
             when (value.first().lowercaseChar()) {
-                'a' -> {
-                    mode = "a"
-                    value = value.drop(1)
-                }
-                'l' -> {
-                    mode = "l"
-                    value = value.drop(1)
-                }
-                'r' -> {
-                    mode = "r"
-                    value = value.drop(1)
-                }
-                'c' -> {
-                    mode = "c"
+                'a', 'l', 'r', 'c' -> {
+                    mode = value.first().lowercaseChar().toString()
                     value = value.drop(1)
                 }
                 'm' -> {
@@ -67,7 +61,7 @@ object NscripterImageTagParser {
                         throw IOException("Invalid NScripter direct-colour key: #$rgb.")
                     }
                     mode = "direct"
-                    colorKey = "#" + rgb
+                    colorKey = "#$rgb"
                     value = value.drop(7)
                 }
                 's' -> throw IOException("NScripter string-sprite (:s) rendering is not implemented yet.")
@@ -79,24 +73,51 @@ object NscripterImageTagParser {
         value = value.trim()
         if (value.isEmpty()) throw IOException("NScripter image tag has no image filename.")
 
-        // ONScripter parses /N,... and ; animation-cell suffixes separately
-        // from the image name. Avoid interpreting ordinary path separators as
-        // animation markers; only reject separators after a recognized extension.
-        val animationMarker = Regex(
-            """(?i)\.(?:bmp|png|jpe?g|gif|webp|spb)(?:/[0-9]+|;[0-9]+|/[0-9]+,)"""
-        ).find(value)
-        if (animationMarker != null) {
-            throw IOException("Animated NScripter image cells are not implemented yet: $rawValue")
+        var cells = 1
+        var durations = emptyList<Int>()
+        var loop = 3
+
+        val prefix = animationPrefix.matchEntire(value)
+        if (prefix != null) {
+            cells = prefix.groupValues[1].toIntOrNull()
+                ?: throw IOException("Invalid NScripter animation cell count.")
+            val duration = prefix.groupValues[2].toIntOrNull()
+            loop = prefix.groupValues[3].toIntOrNull() ?: 3
+            value = prefix.groupValues[4]
+            if (duration != null) durations = List(cells.coerceIn(1, 256)) { duration.coerceIn(0, 60000) }
+        } else {
+            val suffix = animationSuffix.matchEntire(value)
+            if (suffix != null) {
+                cells = suffix.groupValues[2].toIntOrNull()
+                    ?: throw IOException("Invalid NScripter animation cell count.")
+                val duration = suffix.groupValues[3].toIntOrNull()
+                loop = suffix.groupValues[4].toIntOrNull() ?: 3
+                value = suffix.groupValues[1]
+                if (duration != null) durations = List(cells.coerceIn(1, 256)) { duration.coerceIn(0, 60000) }
+            } else if (value.startsWith("/") || value.contains(";")) {
+                throw IOException("Malformed NScripter animation-cell suffix: $rawValue")
+            }
         }
-        if (value.endsWith(";") || value.contains(";")) {
-            throw IOException("NScripter image cell/tag suffix is not implemented yet: $rawValue")
+
+        if (cells !in 1..256) throw IOException("NScripter animation cell count must be between 1 and 256.")
+        if (loop !in 0..3) throw IOException("NScripter animation loop mode must be 0, 1, 2 or 3.")
+        if (cells == 1) {
+            loop = 3
+            durations = emptyList()
         }
+        if (durations.isNotEmpty() && durations.size != cells) {
+            throw IOException("NScripter animation timing does not match its cell count.")
+        }
+        if (value.isBlank()) throw IOException("NScripter image tag has no image filename.")
 
         return NscripterImageTag(
             fileName = value,
             transparency = mode,
             maskFile = mask,
-            colorKey = colorKey
+            colorKey = colorKey,
+            cellCount = cells,
+            frameDurationsMillis = durations,
+            loopMode = loop
         )
     }
 }

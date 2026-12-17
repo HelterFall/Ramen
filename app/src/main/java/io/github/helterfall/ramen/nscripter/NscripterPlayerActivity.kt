@@ -32,6 +32,11 @@ class NscripterPlayerActivity : ComponentActivity() {
     private var timedWait by mutableStateOf<Int?>(null)
     private var timedWaitToken by mutableStateOf(0)
     private var transitionDuration by mutableStateOf(0)
+    private var transitionType by mutableStateOf(10)
+    private var transitionMaskFile by mutableStateOf<String?>(null)
+    private var transitionColor by mutableStateOf<String?>(null)
+    private var transitionToken by mutableStateOf(0)
+    private var transitionFromScene by mutableStateOf<NscripterSceneState?>(null)
     private var menuVisible by mutableStateOf(false)
     private var traceRecorder: NscripterSceneTraceIO? = null
     private var activeGameId: String? = null
@@ -84,6 +89,11 @@ class NscripterPlayerActivity : ComponentActivity() {
                     timedWaitMillis = timedWait,
                     timerToken = timedWaitToken,
                     transitionDurationMillis = transitionDuration,
+                    transitionType = transitionType,
+                    transitionMaskFile = transitionMaskFile,
+                    transitionColor = transitionColor,
+                    transitionToken = transitionToken,
+                    transitionFromScene = transitionFromScene,
                     canOpenSystemMenu = vm?.canHandleRightClick() == true,
                     onRequestSystemMenu = { requestSystemMenu(fromRightClick = true) },
                     isLoading = loading,
@@ -146,6 +156,9 @@ class NscripterPlayerActivity : ComponentActivity() {
                         timedWait = null
                         timedWaitToken++
                         transitionDuration = 0
+                        transitionFromScene = null
+                        transitionMaskFile = null
+                        transitionColor = null
                         advance()
                     },
                     traceRecording = traceRecording,
@@ -313,7 +326,12 @@ class NscripterPlayerActivity : ComponentActivity() {
             )
             when (yield) {
                 is NscripterVmYield.Frame -> {
+                    transitionFromScene = scene
                     transitionDuration = yield.effectDurationMillis
+                    transitionType = yield.effectType
+                    transitionMaskFile = yield.effectMaskFile
+                    transitionColor = yield.effectColor
+                    transitionToken++
                     scene = yield.scene
                     applyAudioActions(engine)
                     if (yield.effectDurationMillis > 0) {
@@ -325,11 +343,17 @@ class NscripterPlayerActivity : ComponentActivity() {
                 }
                 is NscripterVmYield.Dialogue -> {
                     transitionDuration = 0
+                    transitionFromScene = null
+                    transitionMaskFile = null
+                    transitionColor = null
                     scene = yield.scene
                     applyAudioActions(engine)
                 }
                 is NscripterVmYield.TimedWait -> {
                     transitionDuration = 0
+                    transitionFromScene = null
+                    transitionMaskFile = null
+                    transitionColor = null
                     scene = yield.scene
                     timedWait = yield.milliseconds
                     timedWaitToken++
@@ -337,16 +361,25 @@ class NscripterPlayerActivity : ComponentActivity() {
                 }
                 is NscripterVmYield.ButtonWait -> {
                     transitionDuration = 0
+                    transitionFromScene = null
+                    transitionMaskFile = null
+                    transitionColor = null
                     scene = yield.scene
                     applyAudioActions(engine)
                 }
                 is NscripterVmYield.ChoiceWait -> {
                     transitionDuration = 0
+                    transitionFromScene = null
+                    transitionMaskFile = null
+                    transitionColor = null
                     scene = yield.scene
                     applyAudioActions(engine)
                 }
                 is NscripterVmYield.Finished -> {
                     transitionDuration = 0
+                    transitionFromScene = null
+                    transitionMaskFile = null
+                    transitionColor = null
                     scene = yield.scene
                     ended = true
                     applyAudioActions(engine)

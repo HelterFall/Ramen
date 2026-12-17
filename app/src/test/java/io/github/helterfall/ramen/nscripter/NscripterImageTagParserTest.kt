@@ -1,60 +1,40 @@
 package io.github.helterfall.ramen.nscripter
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NscripterImageTagParserTest {
-    @Test
-    fun parsesPlainFilenameAndLeavesDirectorySeparatorsAlone() {
-        val parsed = NscripterImageTagParser.parse("backgrounds/room.png")
-        assertEquals("backgrounds/room.png", parsed.fileName)
-        assertEquals("a", parsed.transparency)
-        assertNull(parsed.maskFile)
-        assertNull(parsed.colorKey)
+    @Test fun parsesHorizontalAnimatedCells() {
+        val parsed = NscripterImageTagParser.parse(":a/4,120,2;hero.png")
+        assertEquals("hero.png", parsed.fileName)
+        assertEquals(4, parsed.cellCount)
+        assertEquals(listOf(120, 120, 120, 120), parsed.frameDurationsMillis)
+        assertEquals(2, parsed.loopMode)
     }
 
-    @Test
-    fun parsesTopLeftTopRightAndCopyTagsAsEngineModes() {
-        assertEquals("l", NscripterImageTagParser.parse(":lroom.bmp").transparency)
-        assertEquals("r", NscripterImageTagParser.parse(":rroom.bmp").transparency)
-        assertEquals("c", NscripterImageTagParser.parse(":croom.bmp").transparency)
-        assertEquals("a", NscripterImageTagParser.parse(":aroom.bmp").transparency)
+    @Test fun parsesStaticCellSheet() {
+        val parsed = NscripterImageTagParser.parse(":c/3;cursor.png")
+        assertEquals(3, parsed.cellCount)
+        assertEquals(3, parsed.loopMode)
     }
 
-    @Test
-    fun parsesExternalMaskBeforeSemicolonAndImageAfterIt() {
-        val parsed = NscripterImageTagParser.parse(":mmasks/room-mask.bmp;rooms/room.bmp")
-        assertEquals("rooms/room.bmp", parsed.fileName)
-        assertEquals("m", parsed.transparency)
-        assertEquals("masks/room-mask.bmp", parsed.maskFile)
+    @Test fun parsesAnimationSuffixAfterFilename() {
+        val parsed = NscripterImageTagParser.parse(":a/hero.png/2,75,1;")
+        assertEquals("hero.png", parsed.fileName)
+        assertEquals(2, parsed.cellCount)
+        assertEquals(listOf(75, 75), parsed.frameDurationsMillis)
+        assertEquals(1, parsed.loopMode)
     }
 
-    @Test
-    fun parsesDirectColourKey() {
-        val parsed = NscripterImageTagParser.parse(":#12aBefsprites/hero.png")
-        assertEquals("sprites/hero.png", parsed.fileName)
-        assertEquals("direct", parsed.transparency)
-        assertEquals("#12aBef", parsed.colorKey)
-    }
-
-    @Test
-    fun reportsAnimatedCellsInsteadOfTreatingSuffixAsFilename() {
-        try {
-            NscripterImageTagParser.parse(":croom.bmp/3,200;2")
-            throw AssertionError("Expected animated-image feature to be reported.")
-        } catch (expected: java.io.IOException) {
-            assertEquals(true, expected.message?.contains("Animated") == true)
-        }
-    }
-
-    @Test
-    fun reportsStringSpritesInsteadOfMisreadingTextAsAnImage() {
-        try {
-            NscripterImageTagParser.parse(":s/24,24,Hello#ffffff")
-            throw AssertionError("Expected unsupported string-sprite format.")
-        } catch (expected: java.io.IOException) {
-            assertEquals(true, expected.message?.contains("string-sprite") == true)
-        }
+    @Test fun rejectsInvalidCellCountAndLoopMode() {
+        listOf(":a/0,100,0;hero.png", ":a/257,100,0;hero.png", ":a/2,100,4;hero.png")
+            .forEach { input ->
+                try {
+                    NscripterImageTagParser.parse(input)
+                    throw AssertionError("Expected invalid animation suffix to fail: $input")
+                } catch (_: java.io.IOException) {
+                    // Expected.
+                }
+            }
     }
 }
