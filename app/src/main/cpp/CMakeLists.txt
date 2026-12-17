@@ -359,8 +359,8 @@ ramen_patch_upstream_file(
 			position += replacement.length();
 		}
 	};
-	replaceAll(str, L"%DATE%", TVPCompileDate);
-	replaceAll(str, L"%TIME%", TVPCompileTime);]]
+	replaceAll(str, L"%DATE%", L"Android");
+	replaceAll(str, L"%TIME%", L"");]]
     "preserve version metadata substitution without the desktop path helper"
 )
 ramen_patch_upstream_file(
