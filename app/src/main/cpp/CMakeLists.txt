@@ -29,6 +29,9 @@ endif()
 function(ramen_patch_upstream_file relative_path old_text new_text description)
     set(file_path "${kirikiri_upstream_SOURCE_DIR}/${relative_path}")
     file(READ "${file_path}" file_content)
+    # Some pinned upstream headers are stored with CRLF line endings. Normalize
+    # before exact compatibility patches so the same patch applies on Linux CI.
+    string(REPLACE "\r\n" "\n" file_content "${file_content}")
     string(FIND "${file_content}" "${old_text}" found_at)
     if(found_at EQUAL -1)
         string(FIND "${file_content}" "${new_text}" already_patched_at)
