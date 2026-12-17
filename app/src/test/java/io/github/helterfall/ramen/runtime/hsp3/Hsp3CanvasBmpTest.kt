@@ -33,7 +33,7 @@ class Hsp3CanvasBmpTest {
 
             renderer.gsel(0)
             assertEquals(1 to 1, renderer.currentPosition())
-            renderer.boxf(1, 1, 1, 1)
+            renderer.boxf(0, 0, 0, 0)
 
             // New ARGB_8888 surfaces begin transparent; the game window composites
             // that untouched area over black when it is presented.
