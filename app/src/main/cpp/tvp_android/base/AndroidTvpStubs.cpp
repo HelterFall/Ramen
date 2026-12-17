@@ -74,8 +74,9 @@ tjs_error TJS_INTF_METHOD LayerDrawText(
     tTJSVariant *result, tjs_int numparams, tTJSVariant **param, iTJSDispatch2 *objthis
 ) {
     (void)objthis;
-    if (numparams < 1) return TJS_E_BADPARAMCOUNT;
-    const ttstr text(*param[0]);
+    // Match KiriKiriZ Layer.drawText(x, y, text, color, ...): the text is param[2].
+    if (numparams < 4) return TJS_E_BADPARAMCOUNT;
+    const ttstr text(*param[2]);
     const bool rendered = TVPAndroidDrawTjsText(text);
     if (result) *result = rendered;
     return TJS_S_OK;
