@@ -1,4 +1,4 @@
-extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) {\n    TVPAndroidSetJavaVm(vm);\n    return JNI_VERSION_1_6;\n}\n\n#include <jni.h>
+#include <jni.h>
 
 #include <aaudio/AAudio.h>
 #include <android/native_window_jni.h>
@@ -24,6 +24,11 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) 
 #include "SystemImpl.h"
 #include "SystemIntf.h"
 #include "StorageImpl.h"
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) {
+    TVPAndroidSetJavaVm(vm);
+    return JNI_VERSION_1_6;
+}
 
 using namespace TJS;
 
