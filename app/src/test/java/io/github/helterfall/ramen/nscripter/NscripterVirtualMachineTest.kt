@@ -1238,10 +1238,12 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
-    fun cellcheckspbtnUsesNormalizedAnimatedSpritePathAndOnlyRegistersMultiCellSprites() {
+    fun cellcheckspbtnIsClickableAfterMiniTitleWithNormalizedAnimatedSpritePath() {
         val program = NscripterScriptProgram.parse(
             """
             *start
+            goto *mini_title
+            *mini_title
             lsp 149, ":a/2,0,3;system\chapters\chap01.bmp", 150, 100
             cellcheckspbtn 149, 1
             lsp 150, ":cchapters\single.bmp", 200, 100
