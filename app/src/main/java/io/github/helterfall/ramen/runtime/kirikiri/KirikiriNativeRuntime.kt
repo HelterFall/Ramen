@@ -18,6 +18,8 @@ import java.nio.ByteOrder
  */
 class KirikiriNativeRuntime : Closeable {
     private var handle: Long = nativeCreate()
+    @Volatile
+    private var attachedSurface: Surface? = null
 
     val version: String
         get() = nativeVersion()
@@ -111,6 +113,24 @@ class KirikiriNativeRuntime : Closeable {
         return DecodedTlgImage(width, height, decoded.copyOfRange(HEADER_BYTES, decoded.size))
     }
 
+    /** Attaches the player Surface for native TJS Window/Layer adapter callbacks. */
+    fun attachSurface(surface: Surface) {
+        ensureOpen()
+        require(surface.isValid) { "The Android rendering Surface is not valid." }
+        attachedSurface = surface
+    }
+
+    /** Called synchronously from the native TJS Layer.drawText adapter. */
+    fun renderTextFromTjs(text: String) {
+        val target = attachedSurface ?: return
+        if (handle == 0L || !target.isValid) return
+        drawText(target, text, textSizePx = 28f, maxWidthPx = 1280)
+    }
+
+    fun detachSurface() {
+        attachedSurface = null
+    }
+
     /** Presents decoded TLG pixels on an Android Surface using NDK ANativeWindow. */
     fun present(surface: Surface, image: DecodedTlgImage) {
         ensureOpen()
@@ -157,6 +177,7 @@ class KirikiriNativeRuntime : Closeable {
         val current = handle
         if (current != 0L) {
             handle = 0L
+            attachedSurface = null
             nativeDestroy(current)
         }
     }
