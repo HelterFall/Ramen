@@ -177,6 +177,47 @@ ramen_patch_upstream_file(
     "separate the additive-alpha channel assignments from the local declaration"
 )
 
+
+# The six explicit specializations in argb.h are defined in a header and are
+# included by multiple translation units. Mark each definition inline to obey
+# the one-definition rule and allow the shared visual code to link.
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "template <>\nvoid tTVPARGB<tjs_uint8>::Zero()"
+    "template <>\ninline void tTVPARGB<tjs_uint8>::Zero()"
+    "make the uint8 ARGB zero specialization ODR-safe"
+)
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "template <>\nvoid tTVPARGB<tjs_uint8>::operator = (tjs_uint32 v)"
+    "template <>\ninline void tTVPARGB<tjs_uint8>::operator = (tjs_uint32 v)"
+    "make the uint8 ARGB assignment specialization ODR-safe"
+)
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "template <>\ntTVPARGB<tjs_uint8>::operator tjs_uint32() const"
+    "template <>\ninline tTVPARGB<tjs_uint8>::operator tjs_uint32() const"
+    "make the uint8 ARGB conversion specialization ODR-safe"
+)
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "template <>\nvoid tTVPARGB<tjs_uint8>::average(tjs_int n)"
+    "template <>\ninline void tTVPARGB<tjs_uint8>::average(tjs_int n)"
+    "make the uint8 ARGB average specialization ODR-safe"
+)
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "template <>\nvoid tTVPARGB<tjs_uint16>::average(tjs_int n)"
+    "template <>\ninline void tTVPARGB<tjs_uint16>::average(tjs_int n)"
+    "make the uint16 ARGB average specialization ODR-safe"
+)
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "template <>\nvoid tTVPARGB<tjs_uint32>::average(tjs_int n)"
+    "template <>\ninline void tTVPARGB<tjs_uint32>::average(tjs_int n)"
+    "make the uint32 ARGB average specialization ODR-safe"
+)
+
 ramen_patch_upstream_file(
     "visual/LayerBitmapIntf.cpp"
     "typedef tARGB::base_int_type base_type;"
