@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Surface
 import java.io.Closeable
@@ -67,7 +68,7 @@ class KirikiriTvpWindow(
             .filter { it.visible }
             .sortedBy { it.zOrder }
             .forEach { layer ->
-                frameCanvas.drawBitmap(layer.bitmapForComposite(), layer.x.toFloat(), layer.y.toFloat(), null)
+                frameCanvas.drawBitmap(layer.bitmapForComposite(), layer.x.toFloat(), layer.y.toFloat(), layer.compositePaint)
             }
         runtime.present(surface, frame.toNativeImage())
     }
@@ -115,6 +116,9 @@ class KirikiriTvpLayer internal constructor(
         private set
     private var canvas = Canvas(bitmap)
     private var closed = false
+    internal var opacity: Int = 255
+        private set
+    internal val compositePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     fun setPosition(x: Int, y: Int) {
         ensureOpen()
@@ -127,6 +131,38 @@ class KirikiriTvpLayer internal constructor(
     fun setVisible(visible: Boolean) {
         ensureOpen()
         this.visible = visible
+        window.invalidate()
+    }
+
+    fun setOpacity(value: Int) {
+        ensureOpen()
+        opacity = value.coerceIn(0, 255)
+        compositePaint.alpha = opacity
+        window.invalidate()
+    }
+
+    fun setZOrder(value: Int) {
+        ensureOpen()
+        zOrder = value
+        window.invalidate()
+    }
+
+    fun fillRect(x: Int, y: Int, width: Int, height: Int, colorArgb: Int) {
+        ensureOpen()
+        if (width <= 0 || height <= 0) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorArgb }
+        canvas.drawRect(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat(), paint)
+        window.invalidate()
+    }
+
+    fun drawBitmap(image: Bitmap, x: Int = 0, y: Int = 0, width: Int = 0, height: Int = 0) {
+        ensureOpen()
+        val dst = if (width > 0 && height > 0) {
+            Rect(x, y, x + width, y + height)
+        } else {
+            Rect(x, y, x + image.width, y + image.height)
+        }
+        canvas.drawBitmap(image, null, dst, null)
         window.invalidate()
     }
 
