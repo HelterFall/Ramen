@@ -97,6 +97,25 @@ class KirikiriNativeRuntimeTest {
         }
     }
 
+    @Test
+    fun androidTvpCompatibilityClassesAndCommonPluginLinksAreRegistered() {
+        KirikiriNativeRuntime().use { runtime ->
+            runtime.execute(
+                source = """
+                    var ramen_window_stub = new Window();
+                    var ramen_layer_stub = new Layer();
+                    var ramen_wave_stub = new WaveSoundBuffer();
+                    if (!Plugins.link("fstat.dll")) throw new Error("fstat link failed");
+                    if (!Plugins.link("csvParser.dll")) throw new Error("csvParser link failed");
+                    if (!Plugins.link("wuvorbis.dll")) throw new Error("wuvorbis link failed");
+                    if (!Plugins.link("extrans.dll")) throw new Error("extrans link failed");
+                    if (Plugins.link("unknown-plugin.dll")) throw new Error("unknown plugin was accepted");
+                """.trimIndent(),
+                sourceName = "ramen://android-tvp-stub-registration-smoke.tjs"
+            )
+        }
+    }
+
     private fun buildSingleEntryXp3(entryName: String, script: String): ByteArray {
         val archive = ByteArrayOutputStream()
         archive.write(XP3_MAGIC)
