@@ -64,15 +64,17 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN,
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP,
                         MotionEvent.ACTION_CANCEL -> {
-                            val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
-                            player.dispatchTouchFromView(
-                                event.actionMasked,
-                                event.getX(index),
-                                event.getY(index),
-                                event.getPointerId(index),
-                                target.width,
-                                target.height
-                            )
+                            if (event.pointerCount > 0) {
+                                val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
+                                player.dispatchTouchFromView(
+                                    event.actionMasked,
+                                    event.getX(index),
+                                    event.getY(index),
+                                    event.getPointerId(index),
+                                    target.width,
+                                    target.height
+                                )
+                            }
                         }
                     }
                 }
