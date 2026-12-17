@@ -1,6 +1,7 @@
 package io.github.helterfall.ramen.runtime.kirikiri
 
 import android.view.Surface
+import java.io.File
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -59,6 +60,25 @@ class KirikiriNativeRuntime : Closeable {
     /** Removes the mounted archive after flushing TVP's archive-object cache. */
     fun unmountXp3Provider() {
         if (handle != 0L) nativeUnmountXp3Provider(handle)
+    }
+
+    /**
+     * Mounts an existing game folder as a read-only TVP storage media.
+     *
+     * Resolve external library records with GameStorage.resolveGameDirectory(context, record)
+     * before calling this method. The native VFS exposes files below game://active/.
+     */
+    fun mountGameDirectory(gameDirectory: File) {
+        ensureOpen()
+        val root = gameDirectory.canonicalFile
+        require(root.isDirectory && root.canRead()) {
+            "The game directory must be an existing readable folder."
+        }
+        nativeMountGameDirectory(handle, root.absolutePath)
+    }
+
+    fun unmountGameDirectory() {
+        if (handle != 0L) nativeUnmountGameDirectory(handle)
     }
 
     /** Reads any decompressed XP3 entry through the Kotlin parser and JNI callback. */
@@ -153,6 +173,8 @@ class KirikiriNativeRuntime : Closeable {
         archiveStorageName: String
     )
     private external fun nativeUnmountXp3Provider(handle: Long)
+    private external fun nativeMountGameDirectory(handle: Long, absolutePath: String)
+    private external fun nativeUnmountGameDirectory(handle: Long)
     private external fun nativeReadXp3Entry(
         entryProvider: KirikiriXp3ContentSource,
         entryName: String
