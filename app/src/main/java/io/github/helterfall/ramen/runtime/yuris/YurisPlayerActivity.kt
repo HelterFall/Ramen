@@ -19,12 +19,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -32,10 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import io.github.helterfall.ramen.inspection.FileRandomAccessSource
 import io.github.helterfall.ramen.inspection.ImageEncoding
 import io.github.helterfall.ramen.inspection.YurisAssetDecoder
@@ -58,11 +67,31 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+private data class YurisRenderedLayer(
+    val bitmap: Bitmap,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Int = 0,
+    val width: Int? = null,
+    val height: Int? = null,
+    val opacity: Int = 256,
+    val rotationDegrees: Double = 0.0,
+    val saturation: Int = 256,
+    val brightness: Int = 256,
+    val transitionAlpha: Int = 256,
+    val transitionMode: Int = 0,
+    val blendMode: Int = 0
+)
+
 private data class YurisPlayerUiState(
     val status: String = "Подготовка игры…",
     val message: String = "",
     val speaker: String? = null,
-    val layers: Map<String, Bitmap> = emptyMap(),
+    val layers: Map<String, YurisRenderedLayer> = emptyMap(),
+    val choices: List<YurisMenuOption> = emptyList(),
+    val history: List<String> = emptyList(),
+    val showHistory: Boolean = false,
+    val flashColor: Int? = null,
     val waitingForInput: Boolean = false,
     val finished: Boolean = false,
     val error: String? = null
@@ -120,6 +149,10 @@ class YurisPlayerActivity : ComponentActivity() {
                     onContinue = ::continueExecution,
                     onSave = { saveGame("quick") },
                     onLoad = { loadGame("quick") },
+                    onMenuChoice = ::selectMenuOption,
+                    onToggleHistory = { open ->
+                        uiState.value = uiState.value.copy(showHistory = open)
+                    },
                     onExit = ::finish
                 )
             }
@@ -271,9 +304,12 @@ class YurisPlayerActivity : ComponentActivity() {
     private fun handleEvent(event: YurisRuntimeEvent) {
         when (event) {
             is YurisRuntimeEvent.ShowText -> {
+                val historyEntry = event.speaker?.takeIf { it.isNotBlank() }
+                    ?.let { "$it\n${event.text}" } ?: event.text
                 uiState.value = uiState.value.copy(
                     message = event.text,
                     speaker = event.speaker,
+                    history = (uiState.value.history + historyEntry).takeLast(MAX_HISTORY_ENTRIES),
                     waitingForInput = true,
                     status = "Нажмите «Далее»"
                 )
@@ -291,7 +327,20 @@ class YurisPlayerActivity : ComponentActivity() {
                         .onSuccess { bitmap ->
                             mainHandler.post {
                                 uiState.value = uiState.value.copy(
-                                    layers = uiState.value.layers + (event.layer to bitmap),
+                                    layers = uiState.value.layers + (
+                                        event.layer to YurisRenderedLayer(
+                                            bitmap = bitmap,
+                                            x = event.x,
+                                            y = event.y,
+                                            z = event.z,
+                                            width = event.width,
+                                            height = event.height,
+                                            opacity = event.opacity,
+                                            transitionAlpha = event.transitionAlpha,
+                                            transitionMode = event.transitionMode,
+                                            blendMode = event.blendMode
+                                        )
+                                    ),
                                     status = "Загрузка изображения"
                                 )
                                 continueExecution()
@@ -307,9 +356,42 @@ class YurisPlayerActivity : ComponentActivity() {
                         }
                 }
             }
+            is YurisRuntimeEvent.TransformLayer -> {
+                val old = uiState.value.layers[event.layer]
+                if (old != null) {
+                    val updated = old.copy(
+                        x = event.x ?: old.x,
+                        y = event.y ?: old.y,
+                        width = event.width ?: old.width,
+                        height = event.height ?: old.height,
+                        rotationDegrees = event.rotationDegrees ?: old.rotationDegrees,
+                        opacity = event.opacity ?: old.opacity,
+                        saturation = event.saturation ?: old.saturation,
+                        brightness = event.brightness ?: old.brightness
+                    )
+                    uiState.value = uiState.value.copy(layers = uiState.value.layers + (event.layer to updated))
+                }
+                continueExecution()
+            }
             is YurisRuntimeEvent.ClearLayer -> {
                 uiState.value = uiState.value.copy(layers = uiState.value.layers - event.layer)
                 continueExecution()
+            }
+            is YurisRuntimeEvent.ShowChoices -> {
+                uiState.value = uiState.value.copy(
+                    choices = event.options,
+                    waitingForInput = true,
+                    status = "Выберите вариант"
+                )
+            }
+            is YurisRuntimeEvent.ScreenFlash -> {
+                uiState.value = uiState.value.copy(flashColor = event.argb, status = "Эффект перехода")
+                mainHandler.postDelayed({
+                    if (uiState.value.flashColor == event.argb) {
+                        uiState.value = uiState.value.copy(flashColor = null)
+                    }
+                    continueExecution()
+                }, event.durationMillis.coerceIn(1L, MAX_RUNTIME_DELAY))
             }
             is YurisRuntimeEvent.PlayAudio -> {
                 playAudio(event.fileName, event.isBgm)
@@ -338,6 +420,28 @@ class YurisPlayerActivity : ComponentActivity() {
             YurisRuntimeEvent.Finished -> {
                 uiState.value = uiState.value.copy(status = "Сценарий завершён", finished = true, waitingForInput = false)
                 stopAudio()
+            }
+        }
+    }
+
+    private fun selectMenuOption(option: YurisMenuOption) {
+        val current = runtime ?: return
+        worker.execute {
+            val selected = runCatching { current.selectMenuCode(option.code) }.getOrDefault(false)
+            mainHandler.post {
+                if (!selected) {
+                    uiState.value = uiState.value.copy(
+                        status = "Для меню не найдено системное описание @_MENUCODE в YSCD/YSVR.",
+                        waitingForInput = true
+                    )
+                } else {
+                    uiState.value = uiState.value.copy(
+                        choices = emptyList(),
+                        waitingForInput = false,
+                        status = "Переход по выбранному пункту…"
+                    )
+                    continueExecution()
+                }
             }
         }
     }
@@ -499,6 +603,7 @@ class YurisPlayerActivity : ComponentActivity() {
         private const val FOLDER_SCOPE = 3
         private const val SYSTEM_SCOPE_EXTENSION = 0
         private const val MAX_PROJECT_SCRIPTS = 4_096
+        private const val MAX_HISTORY_ENTRIES = 500
         private const val MAX_ARCHIVES = 24
         private const val MAX_RESOURCE_DEPTH = 10
         private const val MAX_RESOURCE_FILES = 30_000
@@ -519,9 +624,13 @@ private fun YurisPlayerScreen(
     onContinue: () -> Unit,
     onSave: () -> Unit,
     onLoad: () -> Unit,
+    onMenuChoice: (YurisMenuOption) -> Unit,
+    onToggleHistory: (Boolean) -> Unit,
     onExit: () -> Unit
 ) {
-    BackHandler(onBack = onExit)
+    BackHandler(onBack = {
+        if (state.showHistory) onToggleHistory(false) else onExit()
+    })
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF101216)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -533,8 +642,8 @@ private fun YurisPlayerScreen(
                     Text(title, color = Color(0xFFF4F1EA), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(state.status, color = Color(0xFFA8ADB7), fontSize = 11.sp)
                 }
+                TextButton(onClick = { onToggleHistory(true) }) { Text("История") }
                 OutlinedButton(onClick = onSave) { Text("Сохранить") }
-                Spacer(modifier = Modifier.height(1.dp))
                 OutlinedButton(onClick = onLoad) { Text("Загрузить") }
                 OutlinedButton(onClick = onExit) { Text("Выход") }
             }
@@ -542,13 +651,62 @@ private fun YurisPlayerScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                state.layers.toSortedMap().forEach { (_, bitmap) ->
+                state.layers.values.sortedBy { it.z }.forEach { layer ->
+                    val imageModifier = Modifier
+                        .offset(x = layer.x.dp, y = layer.y.dp)
+                        .zIndex(layer.z.toFloat())
+                        .graphicsLayer {
+                            alpha = (layer.opacity.coerceIn(0, 256) *
+                                layer.transitionAlpha.coerceIn(0, 256)) / (256f * 256f)
+                            rotationZ = layer.rotationDegrees.toFloat()
+                        }
+                        .then(
+                            if (layer.width != null && layer.height != null) {
+                                Modifier.size(layer.width.dp, layer.height.dp)
+                            } else Modifier.fillMaxSize()
+                        )
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = layer.bitmap.asImageBitmap(),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = imageModifier,
                         contentScale = ContentScale.Fit
                     )
+                }
+                state.flashColor?.let { color ->
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(Color(color)),
+                        contentAlignment = Alignment.Center
+                    ) {}
+                }
+                if (state.choices.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center)
+                            .fillMaxWidth(0.82f)
+                            .background(Color(0xF21A1E25), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.choices.forEach { option ->
+                            if (option.separator) {
+                                Spacer(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(Color(0xFF606775))
+                                )
+                            } else {
+                                Button(
+                                    onClick = { onMenuChoice(option) },
+                                    enabled = option.enabled,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        (if (option.checked) "✓ " else "") + option.label,
+                                        color = Color(0xFFF4F1EA)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 if (state.message.isNotEmpty() || state.error != null) {
                     Column(
@@ -578,10 +736,36 @@ private fun YurisPlayerScreen(
                     modifier = Modifier.weight(1f),
                     fontSize = 12.sp
                 )
-                Button(onClick = onContinue, enabled = state.waitingForInput && !state.finished && state.error == null) {
+                Button(
+                    onClick = onContinue,
+                    enabled = state.waitingForInput && state.choices.isEmpty() && !state.finished && state.error == null
+                ) {
                     Text("Далее")
                 }
             }
         }
+    }
+    if (state.showHistory) {
+        AlertDialog(
+            onDismissRequest = { onToggleHistory(false) },
+            title = { Text("История диалогов") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (state.history.isEmpty()) {
+                        Text("В этой сессии ещё нет реплик.")
+                    } else {
+                        state.history.forEach { entry ->
+                            Text(entry, color = Color(0xFFE8EAF0))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onToggleHistory(false) }) { Text("Закрыть") }
+            }
+        )
     }
 }
