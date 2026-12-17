@@ -375,8 +375,6 @@ void RegisterPluginsClass(TJS::tTJS *engine) {
 
 void TVPAndroidRegisterPlatformStubs(TJS::tTJS *engine) {
     if (!engine) throw std::invalid_argument("TJS engine is null");
-    RegisterGlobal(engine, TJS_W("Window"), AndroidTvpStubClass::Kind::Window);
-    RegisterGlobal(engine, TJS_W("Layer"), AndroidTvpStubClass::Kind::Layer);
     RegisterGlobal(engine, TJS_W("WaveSoundBuffer"), AndroidTvpStubClass::Kind::Wave);
     RegisterGlobal(engine, TJS_W("fstat"), AndroidTvpStubClass::Kind::PluginObject);
     RegisterGlobal(engine, TJS_W("csvParser"), AndroidTvpStubClass::Kind::PluginObject);
@@ -385,25 +383,4 @@ void TVPAndroidRegisterPlatformStubs(TJS::tTJS *engine) {
     RegisterPluginsClass(engine);
 }
 
-void TVPAndroidDispatchTouch(tjs_int action, tjs_real x, tjs_real y, tjs_uint32 pointerId) {
-    TJS::tTJS *engine = TVPGetScriptEngine();
-    if (!engine) return;
-    iTJSDispatch2 *global = engine->GetGlobalNoAddRef();
-    if (!global) return;
-    tTJSVariant active;
-    if (TJS_FAILED(global->PropGet(TJS_MEMBERMUSTEXIST, TJS_W("__ramenActiveWindow"),
-                                   nullptr, &active, global))) return;
-    iTJSDispatch2 *window = active.AsObjectNoAddRef();
-    if (!window) return;
-    const tjs_char *method = nullptr;
-    if (action == 0 || action == 5) method = TJS_W("onTouchDown");
-    else if (action == 1 || action == 3 || action == 6) method = TJS_W("onTouchUp");
-    else if (action == 2) method = TJS_W("onTouchMove");
-    if (!method) return;
-    tTJSVariant args[5] = {
-        tTJSVariant(x), tTJSVariant(y), tTJSVariant(static_cast<tjs_real>(1.0)),
-        tTJSVariant(static_cast<tjs_real>(1.0)), tTJSVariant(static_cast<tjs_int>(pointerId))
-    };
-    tTJSVariant *params[5] = {&args[0], &args[1], &args[2], &args[3], &args[4]};
-    window->FuncCall(0, method, nullptr, nullptr, 5, params, window);
-}
+
