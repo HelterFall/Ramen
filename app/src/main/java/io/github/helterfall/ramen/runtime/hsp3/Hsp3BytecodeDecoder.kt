@@ -48,7 +48,9 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             return listOf(Hsp3Instruction.Unsupported(TYPE_PROGCMD,0,-1,-1,0L,msg,fatal=true))
         }
         val heads = tokens.indices.filter { index ->
-            !isOnBranchSubcommand(tokens, index) && isCommandHead(tokens[index])
+            !isOnBranchSubcommand(tokens, index) &&
+                !isButtonModeSubcommand(tokens, index) &&
+                isCommandHead(tokens[index])
         }
         if(heads.isEmpty()) {
             val t=tokens.first()
@@ -83,6 +85,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                             readArgumentGroups(tokens, index + 1, end)
                         }
                         decodeProgramCommand(program, command, groups.map { decodeExpression(it, program) })
+                    }
+                    TYPE_EXTCMD -> if (command.value.toInt() == Hsp3CommandIds.BUTTON) {
+                        decodeButtonCommand(program, command, tokens, index + 1, end)
+                    } else {
+                        val groups = readArgumentGroups(tokens, index + 1, end)
+                        decodeCommand(program, command, groups.map { decodeExpression(it, program) })
                     }
                     else -> {
                         val groups = if (
@@ -756,6 +764,17 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         }
     }
 
+    /** HSP button's leading TYPE_PROGCMD token selects goto/gosub callback mode. */
+    private fun isButtonModeSubcommand(tokens: List<Hsp3Token>, index: Int): Boolean {
+        val token = tokens[index]
+        if (token.type != TYPE_PROGCMD ||
+            token.value.toInt() !in PROGCMD_GOTO..PROGCMD_GOSUB
+        ) return false
+        val previous = tokens.getOrNull(index - 1) ?: return false
+        return previous.type == TYPE_EXTCMD &&
+            previous.value.toInt() == Hsp3CommandIds.BUTTON
+    }
+
     private fun isOnBranchSubcommand(tokens: List<Hsp3Token>, index: Int): Boolean {
         val candidate = tokens[index]
         if (candidate.type != TYPE_PROGCMD ||
@@ -771,6 +790,32 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             token.extensionFlags and EXFLG_1 != 0 &&
                 token.type != TYPE_LABEL &&
                 !(token.type == TYPE_MARK && token.value == '('.code.toLong())
+        }
+    }
+
+    /** The leading TYPE_PROGCMD selector is consumed as button mode rather than an operand. */
+    private fun decodeButtonCommand(
+        program: Hsp3Program,
+        command: Hsp3Token,
+        tokens: List<Hsp3Token>,
+        startIndex: Int,
+        endIndex: Int
+    ): PendingInstruction {
+        val modeToken = tokens.getOrNull(startIndex)?.takeIf {
+            it.type == TYPE_PROGCMD &&
+                it.value.toInt() in PROGCMD_GOTO..PROGCMD_GOSUB
+        }
+        val gosub = modeToken?.value?.toInt() == PROGCMD_GOSUB
+        val argumentsStart = if (modeToken != null) startIndex + 1 else startIndex
+        val groups = readArgumentGroups(tokens, argumentsStart, endIndex)
+        val arguments = groups.map { decodeExpression(it, program) }
+        return PendingInstruction(command.codeOffset) { _, _ ->
+            Hsp3Instruction.NativeCommand(
+                commandType = TYPE_EXTCMD,
+                commandId = Hsp3CommandIds.BUTTON,
+                arguments = arguments,
+                buttonUsesGosub = gosub
+            )
         }
     }
 

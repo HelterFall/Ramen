@@ -57,6 +57,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.helterfall.ramen.library.GameRecord
@@ -470,6 +471,9 @@ private fun Hsp3PlayerScreen(
                     Hsp3ControlOverlay(
                         control = control,
                         modifier = controlModifier,
+                        dropDownMaxHeight = with(density) {
+                            (control.dropDownHeight * gameScale).toDp()
+                        },
                         onTextChange = onObjectTextChange,
                         onSelectionChange = onObjectSelectionChange,
                         onClick = onObjectClick
@@ -517,6 +521,7 @@ private fun Hsp3PlayerScreen(
 private fun Hsp3ControlOverlay(
     control: Hsp3VmObjectSnapshot,
     modifier: Modifier,
+    dropDownMaxHeight: Dp,
     onTextChange: (Int, String) -> Unit,
     onSelectionChange: (Int, Int) -> Unit,
     onClick: (Int) -> Unit
@@ -594,15 +599,21 @@ private fun Hsp3ControlOverlay(
                     expanded = expanded,
                     onDismissRequest = { expanded = false }
                 ) {
-                    control.items.forEachIndexed { index, item ->
-                        DropdownMenuItem(
-                            text = { Text(item, fontSize = 12.sp) },
-                            enabled = control.enabled,
-                            onClick = {
-                                expanded = false
-                                onSelectionChange(control.id, index)
-                            }
-                        )
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = dropDownMaxHeight.coerceAtLeast(1.dp))
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        control.items.forEachIndexed { index, item ->
+                            DropdownMenuItem(
+                                text = { Text(item, fontSize = 12.sp) },
+                                enabled = control.enabled,
+                                onClick = {
+                                    expanded = false
+                                    onSelectionChange(control.id, index)
+                                }
+                            )
+                        }
                     }
                 }
             }

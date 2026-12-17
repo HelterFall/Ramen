@@ -40,6 +40,11 @@ class Hsp3VirtualMachineTest {
                 ),
                 Hsp3Instruction.NativeCommand(
                     Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.OBJSIZE,
+                    listOf(int(180), int(32), int(40))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
                     Hsp3CommandIds.INPUT,
                     listOf(variable(1), int(144), int(28), int(64))
                 ),
@@ -77,16 +82,19 @@ class Hsp3VirtualMachineTest {
         val mesbox = snapshot.virtualObjects[1]
         assertEquals(Hsp3VmObjectType.MESBOX, mesbox.type)
         assertEquals(24, mesbox.x)
-        assertEquals(64, mesbox.y)
+        assertEquals(76, mesbox.y)
         assertEquals(180, mesbox.width)
         assertEquals(72, mesbox.height)
         assertEquals("initial notes", mesbox.text)
 
         assertEquals(Hsp3VmObjectType.LISTBOX, snapshot.virtualObjects[2].type)
-        assertEquals(120, snapshot.virtualObjects[2].height)
+        assertEquals(148, snapshot.virtualObjects[2].y)
+        assertEquals(88, snapshot.virtualObjects[2].height)
         assertEquals(listOf("First", "Second"), snapshot.virtualObjects[2].items)
         assertEquals(Hsp3VmObjectType.COMBOBOX, snapshot.virtualObjects[3].type)
-        assertEquals(104, snapshot.virtualObjects[3].height)
+        assertEquals(236, snapshot.virtualObjects[3].y)
+        assertEquals(24, snapshot.virtualObjects[3].height)
+        assertEquals(72, snapshot.virtualObjects[3].dropDownHeight)
     }
 
     @Test
@@ -98,8 +106,11 @@ class Hsp3VirtualMachineTest {
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
         )
         fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        fun function(id: Int, vararg args: Hsp3Expression?) =
+            Hsp3Expression(Hsp3ExpressionNode.Function(id, args.toList()))
         val instructions = listOf(
             Hsp3Instruction.Assign(1, Hsp3BytecodeDecoder.CALCCODE_EQ, string("before")),
+            Hsp3Instruction.Assign(2, Hsp3BytecodeDecoder.CALCCODE_EQ, string("updated from sendmsg")),
             Hsp3Instruction.NativeCommand(
                 Hsp3BytecodeDecoder.TYPE_EXTCMD,
                 Hsp3CommandIds.POS,
@@ -124,22 +135,26 @@ class Hsp3VirtualMachineTest {
             Hsp3Instruction.NativeCommand(
                 Hsp3BytecodeDecoder.TYPE_DLLCTRL,
                 0x07,
-                listOf(variable(3), int(0x000C), int(0), string("updated from sendmsg"))
+                listOf(variable(3), int(0x000C), int(0), function(0x00C, variable(2)))
+            ),
+            Hsp3Instruction.Assign(4, Hsp3BytecodeDecoder.CALCCODE_EQ, string("empty")),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLCTRL,
+                0x07,
+                listOf(variable(3), int(0x000D), int(80), function(0x00C, variable(4)))
             ),
             Hsp3Instruction.NativeCommand(
                 Hsp3BytecodeDecoder.TYPE_EXTCMD,
                 Hsp3CommandIds.BUTTON,
                 listOf(
-                    Hsp3Expression(Hsp3ExpressionNode.Opaque(
-                        Hsp3BytecodeDecoder.TYPE_PROGCMD,
-                        Hsp3BytecodeDecoder.PROGCMD_GOSUB
-                    )),
                     string("Continue"),
                     Hsp3Expression(Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.LabelValue(64)))
-                )
+                ),
+                buttonUsesGosub = true
             ).also { it.sourceCodeOffset = 40 },
             Hsp3Instruction.AwaitFor(60_000L).also { it.sourceCodeOffset = 48 },
             Hsp3Instruction.SetInt(9, 1).also { it.sourceCodeOffset = 52 },
+            Hsp3Instruction.End,
             Hsp3Instruction.SetInt(8, 77).also { it.sourceCodeOffset = 64 },
             Hsp3Instruction.Return().also { it.sourceCodeOffset = 68 },
             Hsp3Instruction.End
@@ -148,6 +163,7 @@ class Hsp3VirtualMachineTest {
         val initial = vm.runSlice(instructions, instructionBudget = 100)
         assertEquals(Hsp3VmStatus.YIELDED, initial.status)
         assertEquals("updated from sendmsg", initial.values[1]?.asString())
+        assertEquals("updated from sendmsg", initial.values[4]?.asString())
         assertEquals("updated from sendmsg", initial.virtualObjects[0].text)
         assertTrue(initial.diagnostics.any { it.contains("sendmsg") && it.contains("4 args") })
 
@@ -161,6 +177,38 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun nativeButtonDefaultsToGotoWhenNoGosubModifierIsSpecified() {
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        val target = Hsp3Instruction.SetInt(6, 123).also { it.sourceCodeOffset = 64 }
+        val instructions = listOf(
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.BUTTON,
+                listOf(
+                    string("Open"),
+                    Hsp3Expression(
+                        Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.LabelValue(64))
+                    )
+                )
+            ).also { it.sourceCodeOffset = 40 },
+            Hsp3Instruction.AwaitFor(60_000L).also { it.sourceCodeOffset = 48 },
+            Hsp3Instruction.End.also { it.sourceCodeOffset = 52 },
+            target,
+            Hsp3Instruction.End.also { it.sourceCodeOffset = 68 }
+        )
+        val vm = Hsp3VirtualMachine(RecordingGraphics())
+        val initial = vm.runSlice(instructions, instructionBudget = 100)
+        assertEquals(Hsp3VmStatus.YIELDED, initial.status)
+        assertTrue(vm.activateVirtualObject(0))
+
+        val finished = vm.runSlice(instructions, instructionBudget = 100)
+        assertEquals(Hsp3VmStatus.ENDED, finished.status)
+        assertEquals(123, finished.variables[6])
+    }
+
+    @Test
     fun virtualWin32MenuDisplaysEntriesAndDispatchesWmCommandToOncmd() {
         fun int(value: Int) = Hsp3Expression(
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
@@ -169,6 +217,8 @@ class Hsp3VirtualMachineTest {
             Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
         )
         fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        fun function(id: Int, vararg args: Hsp3Expression?) =
+            Hsp3Expression(Hsp3ExpressionNode.Function(id, args.toList()))
         val names = listOf("CreateMenu", "AppendMenuA", "SetMenu")
         val manifest = Hsp3ExternalLibraryManifest(
             libraries = listOf(Hsp3LibraryInfo(0, 0, 0, "user32.dll", "")),
@@ -193,6 +243,7 @@ class Hsp3VirtualMachineTest {
             diagnostics = emptyList()
         )
         val instructions = listOf(
+            Hsp3Instruction.Assign(2, Hsp3BytecodeDecoder.CALCCODE_EQ, string("Exit")),
             Hsp3Instruction.Assign(
                 1,
                 Hsp3BytecodeDecoder.CALCCODE_EQ,
@@ -207,7 +258,7 @@ class Hsp3VirtualMachineTest {
             Hsp3Instruction.NativeCommand(
                 Hsp3BytecodeDecoder.TYPE_DLLFUNC,
                 1,
-                listOf(variable(1), int(0), int(42), string("Exit"))
+                listOf(variable(1), int(0), int(42), function(0x00C, variable(2)))
             ),
             Hsp3Instruction.NativeCommand(
                 Hsp3BytecodeDecoder.TYPE_DLLFUNC,
@@ -1726,8 +1777,8 @@ class Hsp3VirtualMachineTest {
                 ),
                 ext(0x03, string("Continue?"), int(1), string("Question")),
                 ext(0x0E, int(3)),
-                ext(0x28, variable(2), int(4), int(5), int(9), int(40)),
                 ext(0x30, int(0), int(2)),
+                ext(0x28, variable(2), int(4), int(5), int(9), int(40)),
                 ext(0x33, int(1), int(0)),
                 Hsp3Instruction.End
             )
@@ -1736,7 +1787,15 @@ class Hsp3VirtualMachineTest {
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
         assertTrue(graphics.calls.contains("dialog:Continue?:1:Question"))
         assertTrue(graphics.calls.contains("syscolor:3"))
-        assertTrue(graphics.calls.contains("mesbox:editable text:4,5:9:40"))
+        assertEquals(1, snapshot.virtualObjects.size)
+        val mesbox = snapshot.virtualObjects.single()
+        assertEquals(Hsp3VmObjectType.MESBOX, mesbox.type)
+        assertEquals("editable text", mesbox.text)
+        assertEquals(4, mesbox.x)
+        assertEquals(5, mesbox.y)
+        assertEquals(4, mesbox.width)
+        assertEquals(5, mesbox.height)
+        assertEquals(40, mesbox.maxLength)
         assertTrue(graphics.calls.contains("clrobj:0:2"))
         assertTrue(graphics.calls.contains("objmode:1:0"))
     }
@@ -2167,6 +2226,10 @@ class Hsp3VirtualMachineTest {
 
     private class RecordingGraphics : Hsp3Graphics {
         val calls = mutableListOf<String>()
+        private var cursorX = 0
+        private var cursorY = 0
+
+        override fun currentPosition(): Pair<Int, Int> = cursorX to cursorY
 
         override fun screen(id: Int, width: Int, height: Int) {
             calls += "screen:$id:${width}x$height"
@@ -2264,6 +2327,8 @@ class Hsp3VirtualMachineTest {
         }
 
         override fun pos(x: Int, y: Int) {
+            cursorX = x
+            cursorY = y
             calls += "pos:$x,$y"
         }
 

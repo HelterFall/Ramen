@@ -130,7 +130,8 @@ sealed class Hsp3Instruction {
     data class NativeCommand(
         val commandType: Int,
         val commandId: Int,
-        val arguments: List<Hsp3Expression?>
+        val arguments: List<Hsp3Expression?>,
+        val buttonUsesGosub: Boolean = false
     ) : Hsp3Instruction()
     data class GetKey(
         val destinationVariable: Int,
@@ -288,7 +289,8 @@ data class Hsp3VmObjectSnapshot(
  val enabled: Boolean = true,
  val visible: Boolean = true,
  val maxLength: Int = -1,
- val passwordChar: Char? = null
+ val passwordChar: Char? = null,
+ val dropDownHeight: Int = 0
 )
 
 data class Hsp3VmMenuItemSnapshot(
@@ -364,7 +366,8 @@ class Hsp3VirtualMachine(
         val selectedIndex: Int = 0,
         val passwordChar: Char? = null,
         val selectionStart: Int = 0,
-        val selectionEnd: Int = 0
+        val selectionEnd: Int = 0,
+        val dropDownHeight: Int = 0
     )
 
     private data class VirtualMenuEntry(
@@ -402,8 +405,9 @@ class Hsp3VirtualMachine(
     private val pendingHostEvents = ConcurrentLinkedQueue<PendingHostEvent>()
     private val virtualObjects = linkedMapOf<Int, VirtualHspObject>()
     private var nextVirtualObjectId = 0
-    private var objectWidth = 100
+    private var objectWidth = 64
     private var objectHeight = 24
+    private var objectMinY = 0
     private val virtualMenus = linkedMapOf<Int, MutableList<VirtualMenuEntry>>()
     private var nextVirtualMenuHandle = VIRTUAL_MENU_HANDLE_BASE
     private var attachedMenuHandle: Int? = null
@@ -1270,7 +1274,8 @@ class Hsp3VirtualMachine(
         items: List<String> = emptyList(),
         maxLength: Int = -1,
         readOnly: Boolean = false,
-        selectedIndex: Int = 0
+        selectedIndex: Int = 0,
+        dropDownHeight: Int = 0
     ): Int {
         val position = graphics.currentPosition()
         val id = nextVirtualObjectId++
@@ -1289,9 +1294,10 @@ class Hsp3VirtualMachine(
             items = items,
             maxLength = maxLength,
             readOnly = readOnly,
-            selectedIndex = selectedIndex
+            selectedIndex = selectedIndex,
+            dropDownHeight = dropDownHeight.coerceAtLeast(0)
         )
-        graphics.pos(position.first, position.second + boundedHeight)
+        graphics.pos(position.first, position.second + maxOf(boundedHeight, objectMinY))
         hspStat = id
         statValue = id
         return id
@@ -1328,7 +1334,8 @@ class Hsp3VirtualMachine(
                 enabled = obj.enabled,
                 visible = obj.visible,
                 maxLength = obj.maxLength,
-                passwordChar = obj.passwordChar
+                passwordChar = obj.passwordChar,
+                dropDownHeight = obj.dropDownHeight
             )
         }
 
@@ -1499,11 +1506,20 @@ class Hsp3VirtualMachine(
         }
     }
 
+    private fun readVirtualStringPointer(address: Int): String? {
+        val reference = variablePointerHandles.entries.firstOrNull { it.value == address }?.key
+            ?: return null
+        return runCatching {
+            readVariable(reference.first, reference.second).asString()
+        }.getOrNull()
+    }
+
     private fun executeVirtualSendMessage(arguments: List<Hsp3RuntimeValue?>) {
         fun arg(index: Int, default: Int = 0): Int =
             arguments.getOrNull(index)?.asInt() ?: default
         fun stringArg(index: Int): String? =
             (arguments.getOrNull(index) as? Hsp3RuntimeValue.StringValue)?.value
+                ?: arguments.getOrNull(index)?.asInt()?.let(::readVirtualStringPointer)
 
         val handle = arg(0)
         val message = arg(1)
@@ -1521,7 +1537,8 @@ class Hsp3VirtualMachine(
                 result = when (message) {
                     WM_SETTEXT -> {
                         val value = stringArg(3) ?: stringArg(2).orEmpty()
-                        if (!obj.readOnly) setVirtualObjectBoundValue(obj, value)
+                        // readOnly constrains user edits, not programmatic WM_SETTEXT.
+                        setVirtualObjectBoundValue(obj, value)
                         1
                     }
                     WM_GETTEXTLENGTH -> {
@@ -1630,7 +1647,9 @@ class Hsp3VirtualMachine(
         fun value(index: Int, default: Int = 0): Int =
             arguments.getOrNull(index)?.asInt() ?: default
         fun text(index: Int): String =
-            arguments.getOrNull(index)?.asString().orEmpty()
+            (arguments.getOrNull(index) as? Hsp3RuntimeValue.StringValue)?.value
+                ?: arguments.getOrNull(index)?.asInt()?.let(::readVirtualStringPointer)
+                ?: ""
 
         var result = 0
         when (name) {
@@ -1909,6 +1928,7 @@ class Hsp3VirtualMachine(
                 Hsp3CommandIds.OBJSIZE -> {
                     objectWidth = intArg(0, objectWidth).coerceIn(1, 4096)
                     objectHeight = intArg(1, objectHeight).coerceIn(1, 4096)
+                    objectMinY = intArg(2, objectMinY).coerceIn(0, 4096)
                 }
                 Hsp3CommandIds.CLS -> graphics.cls(intArg(0))
                 Hsp3CommandIds.FONT -> graphics.font(stringArg(0), intArg(1, 12), intArg(2, 0))
@@ -2052,13 +2072,14 @@ class Hsp3VirtualMachine(
                     val callback = args.firstNotNullOfOrNull { expression ->
                         (expression?.constantValueOrNull() as? Hsp3RuntimeValue.LabelValue)?.codeOffsetBytes
                     }
-                    val callbackGosub = args.any { expression ->
-                        val opaque = expression?.root as? Hsp3ExpressionNode.Opaque
-                        opaque != null &&
-                            opaque.tokenType == Hsp3BytecodeDecoder.TYPE_PROGCMD &&
-                            opaque.tokenValue == Hsp3BytecodeDecoder.PROGCMD_GOSUB
-                    } || (args.firstOrNull()?.constantValueOrNull() as? Hsp3RuntimeValue.IntegerValue)
-                        ?.value == Hsp3BytecodeDecoder.PROGCMD_GOSUB
+                    val callbackGosub = command.buttonUsesGosub ||
+                        args.any { expression ->
+                            val opaque = expression?.root as? Hsp3ExpressionNode.Opaque
+                            opaque != null &&
+                                opaque.tokenType == Hsp3BytecodeDecoder.TYPE_PROGCMD &&
+                                opaque.tokenValue == Hsp3BytecodeDecoder.PROGCMD_GOSUB
+                        } || (args.firstOrNull()?.constantValueOrNull() as? Hsp3RuntimeValue.IntegerValue)
+                            ?.value == Hsp3BytecodeDecoder.PROGCMD_GOSUB
                     createVirtualObject(
                         type = Hsp3VmObjectType.BUTTON,
                         text = caption,
@@ -2100,25 +2121,41 @@ class Hsp3VirtualMachine(
                         readOnly = flags and 1 == 0
                     )
                 }
-                Hsp3CommandIds.LISTBOX, Hsp3CommandIds.COMBOX -> {
-                    val reference = requiredVariable(args.getOrNull(0), "list/combo destination")
+                Hsp3CommandIds.LISTBOX -> {
+                    val reference = requiredVariable(args.getOrNull(0), "listbox destination")
                     val choices = stringArg(2).split('\n').map { it.removeSuffix("\r") }
                         .filter { it.isNotEmpty() }
                     val current = readVariable(
                         reference.index,
                         reference.indices.map { evaluate(it).asInt() }
                     )
-                    val itemHeight = intArg(1, 100).coerceAtLeast(1)
                     createVirtualObject(
-                        type = if (command.commandId == Hsp3CommandIds.COMBOX) {
-                            Hsp3VmObjectType.COMBOBOX
-                        } else Hsp3VmObjectType.LISTBOX,
+                        type = Hsp3VmObjectType.LISTBOX,
                         text = choices.getOrNull(current.asInt()).orEmpty(),
                         width = objectWidth,
-                        height = objectHeight + itemHeight,
+                        height = intArg(1, 100).coerceIn(1, 4096),
                         variableReference = reference,
                         items = choices,
                         selectedIndex = current.asInt()
+                    )
+                }
+                Hsp3CommandIds.COMBOX -> {
+                    val reference = requiredVariable(args.getOrNull(0), "combox destination")
+                    val choices = stringArg(2).split('\n').map { it.removeSuffix("\r") }
+                        .filter { it.isNotEmpty() }
+                    val current = readVariable(
+                        reference.index,
+                        reference.indices.map { evaluate(it).asInt() }
+                    )
+                    createVirtualObject(
+                        type = Hsp3VmObjectType.COMBOBOX,
+                        text = choices.getOrNull(current.asInt()).orEmpty(),
+                        width = objectWidth,
+                        height = objectHeight,
+                        variableReference = reference,
+                        items = choices,
+                        selectedIndex = current.asInt(),
+                        dropDownHeight = intArg(1, 100).coerceIn(1, 4096)
                     )
                 }
                 Hsp3CommandIds.OBJPRM -> {
