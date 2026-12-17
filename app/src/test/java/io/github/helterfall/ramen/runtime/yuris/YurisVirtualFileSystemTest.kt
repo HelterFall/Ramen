@@ -65,6 +65,68 @@ class YurisVirtualFileSystemTest {
     }
 
     @Test
+    fun mountsThirteenV474ArchivesAndPrioritizesUpdatePatchOverBaseArchives() {
+        val game = Files.createTempDirectory("ramen-yuris-v474-vfs-game").toFile()
+        val cache = Files.createTempDirectory("ramen-yuris-v474-vfs-cache").toFile()
+        val pac = File(game, "pac").also { it.mkdirs() }
+        val nameKey = 0xA7
+        val basePayload = "from-bn".toByteArray(Charsets.US_ASCII)
+        val patchPayload = "from-update1".toByteArray(Charsets.US_ASCII)
+        val compressedPatch = ByteArrayOutputStream().also { output ->
+            DeflaterOutputStream(output).use { it.write(patchPayload) }
+        }.toByteArray()
+
+        try {
+            val baseNames = listOf(
+                "bn", "cg", "cgsys", "font", "bg", "se",
+                "voice", "data", "system", "script", "title", "ui"
+            )
+            baseNames.forEach { archiveName ->
+                val archiveEntries = if (archiveName == "bn") {
+                    listOf(Entry("shared.bin", 0, 0, basePayload, basePayload))
+                } else {
+                    val payload = "$archiveName-resource".toByteArray(Charsets.US_ASCII)
+                    listOf(Entry("$archiveName-only.bin", 0, 0, payload, payload))
+                }
+                File(pac, "$archiveName.ypf").writeBytes(
+                    createArchive474(nameKey, archiveEntries)
+                )
+            }
+            File(pac, "update1.ypf").writeBytes(
+                createArchive474(
+                    nameKey,
+                    listOf(
+                        Entry("shared.bin", 0, 1, patchPayload, compressedPatch),
+                        Entry("update-only.bin", 0, 0, patchPayload, patchPayload)
+                    )
+                )
+            )
+
+            val mounted = YurisVirtualFileSystem().mount(game, cache, "v474-patch")
+            assertEquals(14, mounted.roots.size) // loose directory plus all 13 archives
+            assertEquals(13, mounted.archiveLog.count { it.startsWith("OK:") })
+            assertTrue(mounted.archiveLog.indexOfFirst { it.contains("update1.ypf") } <
+                mounted.archiveLog.indexOfFirst { it.contains("bn.ypf") })
+
+            val patchRoot = mounted.roots[1]
+            assertEquals("from-update1", File(patchRoot, "shared.bin").readText(Charsets.US_ASCII))
+            assertTrue(File(patchRoot, "update-only.bin").readBytes().contentEquals(patchPayload))
+
+            val baseRoot = mounted.roots.first { root ->
+                File(root, "shared.bin").isFile &&
+                    File(root, "shared.bin").readText(Charsets.US_ASCII) == "from-bn"
+            }
+            assertEquals("from-bn", File(baseRoot, "shared.bin").readText(Charsets.US_ASCII))
+            assertTrue(mounted.archiveLog.any {
+                it.contains("update1.ypf") && it.contains("YPF v474") && it.contains("name XOR 0xa7")
+            })
+        } finally {
+            game.deleteRecursively()
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
     fun mountsYpfOverlayEmbeddedInPeExecutableAndMergesItWithPacArchives() {
         val game = Files.createTempDirectory("ramen-yuris-exe-overlay-game").toFile()
         val cache = Files.createTempDirectory("ramen-yuris-exe-overlay-cache").toFile()
@@ -172,6 +234,45 @@ class YurisVirtualFileSystemTest {
                 writeUInt32(entry.stored.size.toLong())
                 writeUInt64(offsets[index])
                 writeUInt32(0)
+            }
+            entries.forEach { write(it.stored) }
+        }.toByteArray()
+    }
+
+    private fun createArchive474(nameXorKey: Int, entries: List<Entry>): ByteArray {
+        val encodedNames = entries.map { it.name.toByteArray(CP932) }
+        val extraRecordBytes = 4
+        val directoryBytes = entries.indices.sumOf { index ->
+            5 + encodedNames[index].size + 18 + extraRecordBytes
+        }
+        val dataStart = FIXED_HEADER_BYTES + directoryBytes
+        var nextOffset = dataStart.toLong()
+        val offsets = entries.map { entry ->
+            val current = nextOffset
+            nextOffset += entry.stored.size.toLong()
+            current
+        }
+
+        return ByteArrayOutputStream().apply {
+            write("YPF\u0000".toByteArray(Charsets.US_ASCII))
+            writeUInt32(474)
+            writeUInt32(entries.size.toLong())
+            writeUInt32(dataStart.toLong())
+            repeat(16) { write(0) }
+
+            entries.forEachIndexed { index, entry ->
+                writeUInt32(0)
+                write(encryptNameLength(encodedNames[index].size))
+                encodedNames[index].forEach { value ->
+                    write((value.toInt() and 0xFF) xor nameXorKey)
+                }
+                write(entry.fileType)
+                write(entry.compression)
+                writeUInt32(entry.uncompressed.size.toLong())
+                writeUInt32(entry.stored.size.toLong())
+                writeUInt32(offsets[index])
+                writeUInt32(0)
+                repeat(extraRecordBytes) { write(0) }
             }
             entries.forEach { write(it.stored) }
         }.toByteArray()

@@ -6,11 +6,12 @@ import io.github.helterfall.ramen.inspection.YurisYpfArchive
 import io.github.helterfall.ramen.inspection.YurisYpfArchiveParser
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 
 data class YurisVirtualFileSystemMount(
     /**
-     * Search precedence: loose game files, standalone YPF archives in the pac directory,
-     * then YPF overlays embedded in executable files. Earlier roots win on duplicate paths.
+     * Search precedence: loose game files, update*.ypf patches, other standalone YPF archives,
+     * then YPF overlays embedded in executables. Earlier roots win on duplicate paths.
      */
     val roots: List<File>,
     val archiveLog: List<String>
@@ -46,13 +47,19 @@ class YurisVirtualFileSystem(
             .maxDepth(maxDepth)
             .filter { it.isFile && it.extension.equals("ypf", ignoreCase = true) }
             .toList()
-        val archives = allArchives.take(maxArchives)
+        val archives = allArchives
+            .sortedWith(
+                compareBy<File> { if (patchArchiveNumber(it) != null) 0 else 1 }
+                    .thenByDescending { patchArchiveNumber(it) ?: -1L }
+                    .thenBy { relativeName(it, gameDirectory).lowercase(Locale.ROOT) }
+            )
+            .take(maxArchives)
         val archiveRoots = mutableListOf<File>()
         val embeddedRoots = mutableListOf<File>()
         val log = mutableListOf<String>()
         val parser = YurisYpfArchiveParser()
 
-        log += "INFO: VFS priority is loose files > standalone YPF (pac/*.ypf) > executable overlays."
+        log += "INFO: VFS priority is loose files > update*.ypf patches (newest first) > standalone YPF > executable overlays."
         if (allArchives.isEmpty()) {
             log += "INFO: no .ypf files found; scanning loose game files."
         } else {
@@ -293,6 +300,11 @@ class YurisVirtualFileSystem(
         "OK: $name — $sourceLabel, YPF v${archive.version}, ${archive.entries.size} entries; " +
             "extracted $fileCount file(s), $bytes bytes; name XOR 0x${archive.nameXorKey.toString(16).padStart(2, '0')}."
 
+    private fun patchArchiveNumber(file: File): Long? {
+        val match = UPDATE_ARCHIVE_PATTERN.matchEntire(file.nameWithoutExtension) ?: return null
+        return match.groupValues[1].takeIf { it.isNotEmpty() }?.toLongOrNull() ?: 0L
+    }
+
     private fun relativeName(file: File, root: File): String =
         runCatching { file.relativeTo(root).invariantSeparatorsPath }.getOrDefault(file.name)
 
@@ -348,7 +360,8 @@ class YurisVirtualFileSystem(
         private const val YSER_MIN_HEADER_SIZE = 8L
         private const val YSER_PREFIX_SEARCH_BYTES = 0x10L
         private const val MIN_EMBEDDED_YPF_VERSION = 200L
-        private const val MAX_EMBEDDED_YPF_VERSION = 1_000L
+        private const val MAX_EMBEDDED_YPF_VERSION = 550L
+        private val UPDATE_ARCHIVE_PATTERN = Regex("^update(\\d*)$", RegexOption.IGNORE_CASE)
         private const val DOS_HEADER_MIN_BYTES = 0x40L
         private const val PE_FIXED_HEADER_BYTES = 24L
         private const val PE_POINTER_OFFSET = 0x3CL

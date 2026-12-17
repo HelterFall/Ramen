@@ -57,6 +57,62 @@ class YurisYpfArchiveParserTest {
     }
 
     @Test
+    fun parsesV474ArchiveWith597EntriesAndExtractsCustomXorZlibContent() {
+        val root = Files.createTempDirectory("ramen-yuris-v474").toFile()
+        val pac = File(root, "pac").also { it.mkdirs() }
+        val archiveFile = File(pac, "bn.ypf")
+        val payload = "YU-RIS v474 compressed fixture".toByteArray(Charsets.US_ASCII)
+        val compressed = ByteArrayOutputStream().also { output ->
+            DeflaterOutputStream(output).use { it.write(payload) }
+        }.toByteArray()
+        val entries = (1..597).map { index ->
+            val fileName = if (index <= 28) {
+                "asset_${index.toString().padStart(3, '0')}.bin"
+            } else {
+                "asset_${index.toString().padStart(4, '0')}.bin"
+            }
+            val plain = if (index == 1) payload else byteArrayOf(index.toByte())
+            val stored = if (index == 1) compressed else plain
+            FixtureEntry(
+                encodedName = fileName.toByteArray(CP932),
+                fileType = 0,
+                compression = if (index == 1) 1 else 0,
+                uncompressed = plain,
+                stored = stored
+            )
+        }
+        try {
+            val bytes = createArchive(version = 474, entries = entries, nameXorKey = 0xA7)
+            assertTrue(bytes.copyOfRange(4, 8).contentEquals(byteArrayOf(0xDA.toByte(), 0x01, 0, 0)))
+            assertTrue(bytes.copyOfRange(8, 12).contentEquals(byteArrayOf(0x55, 0x02, 0, 0)))
+            assertTrue(bytes.copyOfRange(12, 16).contentEquals(byteArrayOf(0xA1.toByte(), 0x5F, 0, 0)))
+            archiveFile.writeBytes(bytes)
+
+            FileRandomAccessSource(archiveFile).use { source ->
+                val parser = YurisYpfArchiveParser()
+                val archive = parser.parse(source)
+                assertEquals(474L, archive.version)
+                assertEquals(597, archive.entries.size)
+                assertEquals(0xA7, archive.nameXorKey)
+                assertEquals("asset_001.bin", archive.entries.first().name)
+                assertEquals(0, archive.entries.first().fileType)
+                assertEquals(1, archive.entries.first().compression)
+
+                val expanded = ByteArrayOutputStream()
+                parser.copyEntry(source, archive.entries.first(), expanded)
+                assertTrue(expanded.toByteArray().contentEquals(payload))
+            }
+
+            val detection = VisualNovelDetector().detect(root)
+            assertEquals("yu-ris", detection.engineId)
+            assertEquals("PARSER_AVAILABLE", detection.compatibilityStatus)
+            assertTrue(detection.evidence.contains("474"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun parsesLegacy32BitOffsetArchiveWhereHeaderSizeExcludesFixedHeader() {
         val name = "data.bin".toByteArray(CP932)
         val payload = byteArrayOf(9, 8, 7)
@@ -227,14 +283,18 @@ class YurisYpfArchiveParserTest {
         val stored: ByteArray
     )
 
-    private fun createArchive(version: Int, entries: List<FixtureEntry>): ByteArray {
+    private fun createArchive(
+        version: Int,
+        entries: List<FixtureEntry>,
+        nameXorKey: Int? = null
+    ): ByteArray {
         val offsetWidth = if (version >= 477) 8 else 4
         val extraBytes = when {
             version == 0xDE -> 8
             version in 0x1D9 until 477 -> 4
             else -> 0
         }
-        val xorKey = when (version) {
+        val xorKey = nameXorKey ?: when (version) {
             290 -> 0xBF
             500 -> 0xC9
             else -> 0xFF
@@ -291,10 +351,17 @@ class YurisYpfArchiveParserTest {
     }
 
     private fun encryptLength(length: Int, version: Int): Int =
-        swap(length, if (version == 500) SWAP_500 else SWAP_DEFAULT) xor 0xFF
+        swap(length, swapTableForVersion(version)) xor 0xFF
 
     private fun decryptLength(encrypted: Int, version: Int): Int =
-        swap(encrypted xor 0xFF, if (version == 500) SWAP_500 else SWAP_DEFAULT)
+        swap(encrypted xor 0xFF, swapTableForVersion(version))
+
+    private fun swapTableForVersion(version: Int): IntArray = when {
+        version == 500 -> SWAP_500
+        version < 0x100 -> SWAP_04
+        version in 0x12C until 0x196 -> SWAP_10
+        else -> SWAP_DEFAULT
+    }
 
     private fun swap(value: Int, table: IntArray): Int {
         for (index in table.indices step 2) {
@@ -306,6 +373,15 @@ class YurisYpfArchiveParserTest {
 
     companion object {
         private val CP932 = Charset.forName("windows-31j")
+        private val SWAP_04 = intArrayOf(
+            0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,
+            0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23, 0x26, 0x29,
+            0x2C, 0x2F, 0x2E, 0x32
+        )
+        private val SWAP_10 = intArrayOf(
+            0x09, 0x0B, 0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23,
+            0x26, 0x29, 0x2C, 0x2F, 0x2E, 0x32
+        )
         private val SWAP_DEFAULT = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x0C, 0x10, 0x11, 0x19,
             0x1C, 0x1E, 0x09, 0x0B, 0x0D, 0x13, 0x15, 0x1B,

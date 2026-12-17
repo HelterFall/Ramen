@@ -74,7 +74,7 @@ class YurisYpfArchiveParser(
         }
 
         val version = uint32(header, 4)
-        if (version < MIN_PUBLIC_VERSION) {
+        if (version !in MIN_PUBLIC_VERSION..MAX_PUBLIC_VERSION) {
             throw IOException("Unsupported YPF version: $version")
         }
 
@@ -359,7 +359,7 @@ class YurisYpfArchiveParser(
 
     private fun decryptNameLength(encrypted: Int, version: Long): Int {
         val value = encrypted xor 0xFF
-        val swaps = if (version == VERSION_500) SWAP_TABLE_500 else SWAP_TABLE_DEFAULT
+        val swaps = nameLengthSwapTable(version)
         for (index in swaps.indices step 2) {
             val first = swaps[index]
             val second = swaps[index + 1]
@@ -367,6 +367,17 @@ class YurisYpfArchiveParser(
             if (value == second) return first
         }
         return value
+    }
+
+    /**
+     * YPF name-length permutations changed between engine generations.
+     * v474 belongs to the standard SwapTable00 family; it does not use the v500 table.
+     */
+    private fun nameLengthSwapTable(version: Long): IntArray = when {
+        version == VERSION_500 -> SWAP_TABLE_500
+        version < VERSION_256 -> SWAP_TABLE_04
+        version in VERSION_300 until VERSION_406 -> SWAP_TABLE_10
+        else -> SWAP_TABLE_DEFAULT
     }
 
     private fun guessNameXorKey(
@@ -483,6 +494,9 @@ class YurisYpfArchiveParser(
         private const val MAX_PATH_LENGTH = 4_096
         private const val COPY_BUFFER_SIZE = 64 * 1024
         private const val MIN_PUBLIC_VERSION = 200L
+        private const val MAX_PUBLIC_VERSION = 550L
+        private const val VERSION_256 = 256L
+        private const val VERSION_406 = 406L
         private const val STANDARD_NAME_XOR_KEY = 0xFF
         private const val COMPRESSION_NONE = 0
         private const val COMPRESSION_ZLIB_DEFLATE = 1
@@ -499,6 +513,15 @@ class YurisYpfArchiveParser(
         private val KNOWN_FILE_EXTENSIONS = setOf(
             "ybn", "ystb", "bmp", "png", "jpg", "jpeg", "gif", "wav",
             "ogg", "psd", "ycg", "psb", "avi", "txt", "dat", "bin"
+        )
+        private val SWAP_TABLE_04 = intArrayOf(
+            0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,
+            0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23, 0x26, 0x29,
+            0x2C, 0x2F, 0x2E, 0x32
+        )
+        private val SWAP_TABLE_10 = intArrayOf(
+            0x09, 0x0B, 0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23,
+            0x26, 0x29, 0x2C, 0x2F, 0x2E, 0x32
         )
         private val SWAP_TABLE_DEFAULT = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x0C, 0x10, 0x11, 0x19,

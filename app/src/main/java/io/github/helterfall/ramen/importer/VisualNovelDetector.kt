@@ -78,6 +78,19 @@ class VisualNovelDetector {
             )
         }
 
+        val yurisYpfHeader = scannedFiles.asSequence()
+            .filter { it.extension.equals("ypf", ignoreCase = true) }
+            .mapNotNull(::inspectYpfHeader)
+            .firstOrNull()
+        if (yurisYpfHeader != null) {
+            return unsupported(
+                engineId = "yu-ris",
+                engineLabel = "YU-RIS (YPF archive detected)",
+                evidence = "Found a structurally plausible YPF v${yurisYpfHeader.version} index " +
+                    "with ${yurisYpfHeader.entryCount} entries, but the complete directory could not be validated."
+            )
+        }
+
         val yurisYbnFiles = scannedFiles.filter { file ->
             file.extension.equals("ybn", ignoreCase = true) ||
                 file.extension.equals("ystb", ignoreCase = true)
@@ -216,6 +229,60 @@ class VisualNovelDetector {
         return unknown("No known visual-novel engine markers were found.")
     }
 
+    private data class YpfHeaderEvidence(
+        val version: Long,
+        val entryCount: Long
+    )
+
+    /** Validates the bounded fixed header before using it as secondary engine evidence. */
+    private fun inspectYpfHeader(file: File): YpfHeaderEvidence? {
+        return try {
+            FileRandomAccessSource(file).use { source ->
+                if (source.sizeBytes < YPF_FIXED_HEADER_BYTES) return@use null
+                val header = ByteArray(16)
+                source.readFullyAt(0L, header)
+                if (!header.copyOfRange(0, 4).contentEquals(YPF_MAGIC)) return@use null
+
+                val version = readUInt32LittleEndian(header, 4)
+                val entryCount = readUInt32LittleEndian(header, 8)
+                val headerSize = readUInt32LittleEndian(header, 12)
+                if (version !in MIN_YPF_VERSION..MAX_YPF_VERSION ||
+                    entryCount !in 1L..MAX_YPF_ENTRY_COUNT
+                ) {
+                    return@use null
+                }
+
+                val dataRegionEnd = if (version < YPF_VERSION_300) {
+                    YPF_FIXED_HEADER_BYTES + headerSize
+                } else {
+                    headerSize
+                }
+                val extraRecordBytes = when {
+                    version == YPF_VERSION_222 -> 8L
+                    version in YPF_VERSION_473 until YPF_VERSION_477 -> 4L
+                    else -> 0L
+                }
+                val offsetExtension = if (version >= YPF_VERSION_477) 4L else 0L
+                val minimumDirectoryBytes = entryCount * (5L + 18L + extraRecordBytes + offsetExtension)
+                if (dataRegionEnd < YPF_FIXED_HEADER_BYTES ||
+                    dataRegionEnd > source.sizeBytes ||
+                    minimumDirectoryBytes > dataRegionEnd - YPF_FIXED_HEADER_BYTES
+                ) {
+                    return@use null
+                }
+                YpfHeaderEvidence(version, entryCount)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readUInt32LittleEndian(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+
     private fun readBoundedBytes(file: File, maxBytes: Int): ByteArray? {
         val length = file.length()
         if (length < 0L || length > maxBytes.toLong()) return null
@@ -258,6 +325,15 @@ class VisualNovelDetector {
 
     companion object {
         private const val MAX_SCAN_DEPTH = 4
+        private const val YPF_FIXED_HEADER_BYTES = 32L
+        private const val MIN_YPF_VERSION = 200L
+        private const val MAX_YPF_VERSION = 550L
+        private const val MAX_YPF_ENTRY_COUNT = 100_000L
+        private const val YPF_VERSION_222 = 0xDEL
+        private const val YPF_VERSION_300 = 300L
+        private const val YPF_VERSION_473 = 0x1D9L
+        private const val YPF_VERSION_477 = 477L
+        private val YPF_MAGIC = byteArrayOf('Y'.code.toByte(), 'P'.code.toByte(), 'F'.code.toByte(), 0)
         private const val MAX_SCANNED_FILES = 10_000
         private const val MAX_YSCM_BYTES = 16 * 1024 * 1024
         private const val MAX_YSCFG_BYTES = 1024 * 1024
