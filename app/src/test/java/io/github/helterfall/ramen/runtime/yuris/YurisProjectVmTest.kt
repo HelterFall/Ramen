@@ -21,9 +21,11 @@ class YurisProjectVmTest {
         assertEquals("subroutine", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
         assertEquals(1, vm.currentScriptId)
         assertEquals("helper.yst", vm.lastExecutedScriptSourcePath)
+        assertEquals("helper.ystb", vm.lastExecutedScriptCompiledFileName)
         assertEquals("after", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
         assertEquals(0, vm.currentScriptId)
         assertEquals("main.yst", vm.lastExecutedScriptSourcePath)
+        assertEquals("main.ystb", vm.lastExecutedScriptCompiledFileName)
         assertEquals(YurisRuntimeEvent.Finished, vm.runUntilEvent())
     }
 
@@ -91,7 +93,12 @@ class YurisProjectVmTest {
     }
 
     private fun script(id: Int, path: String, vararg instructions: YurisYstbInstruction) =
-        YurisProjectScript(id, path, YurisYstbProgram(300, 0, instructions.toList()))
+        YurisProjectScript(
+            id,
+            path,
+            YurisYstbProgram(300, 0, instructions.toList()),
+            compiledFileName = path.substringBeforeLast('.') + ".ystb"
+        )
 
     private fun command(index: Int, name: String, vararg operands: YurisYstbOperand) =
         YurisYstbInstruction(index, index.toLong(), index, name, YurisCommandKind.OTHER, 0, operands.toList(), index.toLong())

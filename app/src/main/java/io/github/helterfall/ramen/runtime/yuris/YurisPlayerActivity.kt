@@ -284,7 +284,8 @@ class YurisPlayerActivity : ComponentActivity() {
             modules[scriptId] = YurisProjectScript(
                 scriptId = scriptId,
                 sourcePath = ystlEntry?.sourcePath ?: file.name,
-                program = program
+                program = program,
+                compiledFileName = file.name
             )
         }
 
@@ -329,10 +330,14 @@ class YurisPlayerActivity : ComponentActivity() {
                 current.runUntilEvent(MAX_STEPS_PER_TICK)
             } catch (failure: Exception) {
                 diagnostics.recordFailure(failure)
-                diagnostics.markLastExecuted(current.lastExecutedScriptSourcePath)
+                diagnostics.markLastExecuted(
+                    current.lastExecutedScriptCompiledFileName ?: current.lastExecutedScriptSourcePath
+                )
                 YurisRuntimeEvent.RuntimeError(failure.message ?: "Неизвестная ошибка VM")
             }
-            diagnostics.markLastExecuted(current.lastExecutedScriptSourcePath)
+            diagnostics.markLastExecuted(
+                current.lastExecutedScriptCompiledFileName ?: current.lastExecutedScriptSourcePath
+            )
             mainHandler.post {
                 uiState.value = uiState.value.copy(diagnosticLog = diagnostics.render())
                 handleEvent(event)
@@ -387,7 +392,9 @@ class YurisPlayerActivity : ComponentActivity() {
                         }
                         .onFailure { failure ->
                             diagnostics.recordFailure(failure)
-                            diagnostics.markLastExecuted(runtime?.lastExecutedScriptSourcePath)
+                            diagnostics.markLastExecuted(
+                                runtime?.lastExecutedScriptCompiledFileName ?: runtime?.lastExecutedScriptSourcePath
+                            )
                             mainHandler.post {
                                 uiState.value = uiState.value.copy(
                                     status = "Не удалось загрузить изображение",

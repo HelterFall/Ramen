@@ -5,7 +5,12 @@ import io.github.helterfall.ramen.parser.yuris.YurisYstbProgram
 import io.github.helterfall.ramen.parser.yuris.YurisYstdCounts
 import java.io.IOException
 
-data class YurisProjectScript(val scriptId: Int, val sourcePath: String, val program: YurisYstbProgram)
+data class YurisProjectScript(
+    val scriptId: Int,
+    val sourcePath: String,
+    val program: YurisYstbProgram,
+    val compiledFileName: String? = null
+)
 
 data class YurisProjectControlSnapshot(
     val scriptId: Int,
@@ -67,7 +72,10 @@ class YurisProjectVm(
     val currentScriptId: Int get() = active.scriptId
     val programCounter: Int get() = active.pc
     val currentScriptSourcePath: String? get() = scripts[active.scriptId]?.sourcePath
+    val currentScriptCompiledFileName: String? get() = scripts[active.scriptId]?.compiledFileName
     var lastExecutedScriptSourcePath: String? = null
+        private set
+    var lastExecutedScriptCompiledFileName: String? = null
         private set
 
     fun startAtLabel(label: String) {
@@ -110,6 +118,7 @@ class YurisProjectVm(
         val index = active.pc
         val instruction = instructions[index]
         lastExecutedScriptSourcePath = script.sourcePath
+        lastExecutedScriptCompiledFileName = script.compiledFileName
 
         when (instruction.commandName.uppercase()) {
             "IF" -> {
