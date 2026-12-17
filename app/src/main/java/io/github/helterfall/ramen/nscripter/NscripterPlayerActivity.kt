@@ -404,6 +404,7 @@ class NscripterPlayerActivity : ComponentActivity() {
      * Do not conflate those three routes.
      */
     private fun requestSystemMenu(fromRightClick: Boolean) {
+        val engine = vm ?: return
         traceRecorder?.recordTrace(
             "android_input",
             mapOf(
@@ -417,7 +418,6 @@ class NscripterPlayerActivity : ComponentActivity() {
             menuVisible = false
             return
         }
-        val engine = vm ?: return
         // Android BACK is mapped to NScripter's right-click input. During a
         // button wait ONScripter reports -1, regardless of rmode/roff.
         if (engine.acceptRightClickButtonInput()) {

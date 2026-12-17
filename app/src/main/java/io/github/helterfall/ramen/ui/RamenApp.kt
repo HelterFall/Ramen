@@ -1722,38 +1722,6 @@ private fun ImportStatusCard(
     }
 }
 
-
-@Composable
-private fun ImportStatusCard(
-    message: String,
-    isImporting: Boolean
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = RamenSurfaceRaised,
-        shape = RoundedCornerShape(15.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (isImporting) "…" else "•",
-                color = RamenAccent,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.size(10.dp))
-            Text(
-                text = message,
-                color = RamenMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
-        }
-    }
-}
-
 @Composable
 private fun ComingNextSection() {
     Column(

@@ -116,7 +116,7 @@ data class NscripterAudioAction(
     val volumePercent: Int? = null
 )
 
-class NscripterVirtualMachine(
+class NscripterVirtualMachine internal constructor(
     private val program: NscripterScriptProgram,
     private val saveStore: NscripterSaveStore,
     private val traceRecorder: NscripterSceneTraceIO? = null
