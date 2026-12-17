@@ -1257,7 +1257,9 @@ class NscripterVirtualMachineTest {
         assertTrue(wait is NscripterVmYield.ButtonWait)
 
         val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertTrue(scene.buttonWaitActive)
         val animated = scene.sprites.single { it.number == 149 }
+        assertTrue(animated.visible)
         assertEquals("system/chapters/chap01.bmp", animated.image)
         assertEquals(150, animated.x)
         assertEquals(100, animated.y)
