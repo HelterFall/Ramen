@@ -112,6 +112,92 @@ class YurisYpfArchiveParserTest {
         }
     }
 
+
+    @Test
+    fun parsesObservedV474HeaderAndDirectoryRecordsIncludingFourByteCrc() {
+        val bytes = createObservedV474Archive()
+        assertTrue(bytes.copyOfRange(0, 16).contentEquals(
+            byteArrayOf(
+                0x59, 0x50, 0x46, 0x00, 0xDA.toByte(), 0x01, 0x00, 0x00,
+                0x55, 0x02, 0x00, 0x00, 0xA1.toByte(), 0x5F, 0x00, 0x00
+            )
+        ))
+        assertEquals(0xED, bytes[0x24].toInt() and 0xFF)
+        assertTrue(
+            bytes.copyOfRange(0x25, 0x25 + 18).contentEquals(
+                byteArrayOf(
+                    0x86.toByte(), 0x8C.toByte(), 0x9D.toByte(), 0x96.toByte(),
+                    0x91.toByte(), 0xA3.toByte(), 0x86.toByte(), 0x8C.toByte(),
+                    0x8B.toByte(), 0xCF.toByte(), 0xCF.toByte(), 0xCF.toByte(),
+                    0xC7.toByte(), 0xC8.toByte(), 0xD1.toByte(), 0x86.toByte(),
+                    0x9D.toByte(), 0x91.toByte()
+                )
+            )
+        )
+
+        val file = Files.createTempFile("ramen-yuris-v474-observed", ".ypf").toFile()
+        try {
+            file.writeBytes(bytes)
+            FileRandomAccessSource(file).use { source ->
+                val archive = YurisYpfArchiveParser().parse(source)
+
+                assertEquals(474L, archive.version)
+                assertEquals(597, archive.entries.size)
+                assertEquals(0x5FA1L, archive.dataRegionOffsetBytes)
+
+                val first = archive.entries[0]
+                assertEquals(0x00BFCB22L, first.nameHash)
+                assertEquals("ysbin\\yst00087.ybn", first.name)
+                assertEquals(0, first.fileType)
+                assertEquals(1, first.compression)
+                assertEquals(3291L, first.uncompressedSizeBytes)
+                assertEquals(1039L, first.storedSizeBytes)
+                assertEquals(0x0A6FF8L, first.dataOffsetBytes)
+                assertEquals(0xDDB92872L, first.dataHash)
+
+                // 4-byte hash + 1-byte length + 18-byte name + 18-byte tail.
+                // The second entry therefore begins at 0x49, immediately after CRC.
+                assertEquals(0x49, 0x20 + 4 + 1 + 18 + 18)
+                assertEquals(0x01356B14L, archive.entries[1].nameHash)
+                assertEquals("ysbin\\yst00334.ybn", archive.entries[1].name)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun versions473Through476UseRawComplementedNameLengthsAndNoCrcTrailer() {
+        val shortName = "ysbin\\yst0087.ybn".toByteArray(CP932)
+        val regularName = "ysbin\\yst00087.ybn".toByteArray(CP932)
+        assertEquals(17, shortName.size)
+        assertEquals(18, regularName.size)
+        for (version in 473..476) {
+            val payload = byteArrayOf(1, 2, 3)
+            val bytes = createArchive(
+                version = version,
+                entries = listOf(
+                    FixtureEntry(shortName, 0, 0, payload, payload),
+                    FixtureEntry(regularName, 0, 0, payload, payload)
+                )
+            )
+            val file = Files.createTempFile("ramen-yuris-v$version-raw-length", ".ypf").toFile()
+            try {
+                file.writeBytes(bytes)
+                FileRandomAccessSource(file).use { source ->
+                    val archive = YurisYpfArchiveParser().parse(source)
+                    assertEquals(version.toLong(), archive.version)
+                    assertEquals(
+                        listOf("ysbin\\yst0087.ybn", "ysbin\\yst00087.ybn"),
+                        archive.entries.map { it.name }
+                    )
+                }
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
     @Test
     fun parsesLegacy32BitOffsetArchiveWhereHeaderSizeExcludesFixedHeader() {
         val name = "data.bin".toByteArray(CP932)
@@ -283,17 +369,64 @@ class YurisYpfArchiveParserTest {
         val stored: ByteArray
     )
 
+
+    private fun createObservedV474Archive(): ByteArray {
+        val names = buildList {
+            add("ysbin\\yst00087.ybn".toByteArray(CP932))
+            add("ysbin\\yst00334.ybn".toByteArray(CP932))
+            repeat(28) { index ->
+                add(("ysbin\\f" + index.toString().padStart(6, '0') + ".ybn").toByteArray(CP932))
+            }
+            repeat(567) { index ->
+                add(("ysbin\\f" + index.toString().padStart(7, '0') + ".ybn").toByteArray(CP932))
+            }
+        }
+        check(names.size == 597)
+        check(names.sumOf { it.size } == 10_718)
+        val directoryBytes = names.sumOf { 5 + it.size + 18 }
+        check(directoryBytes == 0x5F81)
+        val dataRegionOffset = 0x20 + directoryBytes
+        check(dataRegionOffset == 0x5FA1)
+
+        val firstDataOffset = 0x0A6FF8L
+        val firstStoredSize = 1_039L
+        val fileEnd = firstDataOffset + firstStoredSize
+        val output = ByteArrayOutputStream()
+        output.write("YPF\u0000".toByteArray(Charsets.US_ASCII))
+        writeUInt32(output, 474)
+        writeUInt32(output, names.size.toLong())
+        writeUInt32(output, dataRegionOffset.toLong())
+        repeat(16) { output.write(0) }
+
+        names.forEachIndexed { index, name ->
+            val nameHash = when (index) {
+                0 -> 0x00BFCB22L
+                1 -> 0x01356B14L
+                else -> index.toLong()
+            }
+            writeUInt32(output, nameHash)
+            output.write(name.size xor 0xFF)
+            name.forEach { value -> output.write((value.toInt() and 0xFF) xor 0xFF) }
+            output.write(0) // file type
+            output.write(if (index == 0) 1 else 0) // compression
+            writeUInt32(output, if (index == 0) 3_291L else 0L)
+            writeUInt32(output, if (index == 0) firstStoredSize else 0L)
+            writeUInt32(output, if (index == 0) firstDataOffset else fileEnd)
+            writeUInt32(output, if (index == 0) 0xDDB92872L else 0L) // 4-byte content CRC
+        }
+        check(output.size() == dataRegionOffset)
+        while (output.size().toLong() < firstDataOffset) output.write(0)
+        output.write(ByteArray(firstStoredSize.toInt()))
+        return output.toByteArray()
+    }
+
     private fun createArchive(
         version: Int,
         entries: List<FixtureEntry>,
         nameXorKey: Int? = null
     ): ByteArray {
         val offsetWidth = if (version >= 477) 8 else 4
-        val extraBytes = when {
-            version == 0xDE -> 8
-            version in 0x1D9 until 477 -> 4
-            else -> 0
-        }
+        val extraBytes = if (version == 0xDE) 8 else 0
         val xorKey = nameXorKey ?: when (version) {
             290 -> 0xBF
             500 -> 0xC9
@@ -358,6 +491,7 @@ class YurisYpfArchiveParserTest {
 
     private fun swapTableForVersion(version: Int): IntArray = when {
         version == 500 -> SWAP_500
+        version in 473 until 477 -> intArrayOf()
         version < 0x100 -> SWAP_04
         version in 0x12C until 0x196 -> SWAP_10
         else -> SWAP_DEFAULT

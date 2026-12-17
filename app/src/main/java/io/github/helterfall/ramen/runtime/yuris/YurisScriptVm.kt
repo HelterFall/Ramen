@@ -213,6 +213,7 @@ class YurisCommandDispatcher(
             }
             "CGEND" -> return YurisRuntimeEvent.ClearLayer(layer())
             "CGINFO" -> return null
+            "MOVIE" -> return null // MPEG-1 playback is unavailable; skip the clip without blocking the scenario.
             "SOUND" -> {
                 val file = string("FILE", "NAME", "PATH", "SOUND")
                 if (file.isNotBlank()) {

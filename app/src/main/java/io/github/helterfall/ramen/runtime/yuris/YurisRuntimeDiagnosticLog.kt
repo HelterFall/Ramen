@@ -5,6 +5,10 @@ package io.github.helterfall.ramen.runtime.yuris
  * It deliberately stores paths/names and stack traces only; game files remain read-only.
  */
 class YurisRuntimeDiagnosticLog {
+    companion object {
+        private const val YCG_HEADER_BYTES = 32
+    }
+
     private val archiveLines = mutableListOf<String>()
     private val metadataLines = mutableListOf<String>()
     private val loadedScripts = mutableListOf<String>()
@@ -34,6 +38,21 @@ class YurisRuntimeDiagnosticLog {
     fun recordFailure(failure: Throwable) = synchronized(this) {
         failureStackTrace = failure.stackTraceToString()
         runtimeMessage = failure.message ?: failure.javaClass.simpleName
+    }
+
+
+    fun recordYcgDecodeFailure(
+        fileName: String,
+        sourceBytes: ByteArray,
+        failure: Throwable
+    ) = synchronized(this) {
+        val headerLength = minOf(YCG_HEADER_BYTES, sourceBytes.size)
+        val headerHex = sourceBytes.copyOf(headerLength).joinToString(" ") { value ->
+            (value.toInt() and 0xFF).toString(16).padStart(2, '0')
+        }
+        val failureDescription = failure.message ?: failure.javaClass.simpleName
+        metadataLines += fileName + ": WARN: YCG decode failed (" + failureDescription + "); " +
+            "header first " + headerLength + "/" + YCG_HEADER_BYTES + " byte(s) (hex): " + headerHex
     }
 
     fun recordRuntimeMessage(message: String) = synchronized(this) {

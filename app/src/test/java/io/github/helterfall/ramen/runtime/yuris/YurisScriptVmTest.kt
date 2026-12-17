@@ -28,6 +28,20 @@ class YurisScriptVmTest {
         assertEquals(YurisRuntimeEvent.Finished, vm.runUntilEvent())
     }
 
+
+    @Test
+    fun skipsMovieWhenMpeg1PlaybackIsUnavailableAndContinuesScenario() {
+        val program = program(
+            command(0, "MOVIE", listOf(operand("FILE", text = "pac/OP.mpg"))),
+            command(1, "WORD", listOf(text("after movie"))),
+            command(2, "END")
+        )
+        val vm = YurisScriptVm(program, YurisVariableStore())
+
+        assertEquals("after movie", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
+        assertEquals(YurisRuntimeEvent.Finished, vm.runUntilEvent())
+    }
+
     @Test
     fun executesCountedLoop() {
         val program = program(

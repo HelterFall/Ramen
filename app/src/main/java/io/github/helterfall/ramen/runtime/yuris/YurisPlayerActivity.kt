@@ -511,12 +511,19 @@ class YurisPlayerActivity : ComponentActivity() {
     private fun loadImage(name: String): Bitmap {
         val file = findAsset(name)
         val bytes = readAsset(file, MAX_IMAGE_BYTES)
-        val asset = YurisAssetDecoder(
-            ycgDecoder = YurisYcgDecoder(maxDecodedPixels = MAX_IMAGE_PIXELS, maxDecodedBytes = MAX_IMAGE_PIXELS * 4L),
-            maxStandardImagePixels = MAX_IMAGE_PIXELS
-        ).decode(file.name, bytes) as? YurisDecodedAsset.Image
-            ?: throw IOException("Ресурс не является изображением: " + name)
-        return AndroidYurisImageDecoder().decode(asset)
+        return try {
+            val asset = YurisAssetDecoder(
+                ycgDecoder = YurisYcgDecoder(maxDecodedPixels = MAX_IMAGE_PIXELS, maxDecodedBytes = MAX_IMAGE_PIXELS * 4L),
+                maxStandardImagePixels = MAX_IMAGE_PIXELS
+            ).decode(file.name, bytes) as? YurisDecodedAsset.Image
+                ?: throw IOException("Ресурс не является изображением: " + name)
+            AndroidYurisImageDecoder().decode(asset)
+        } catch (failure: Exception) {
+            if (file.extension.equals("ycg", ignoreCase = true)) {
+                diagnostics.recordYcgDecodeFailure(file.name, bytes, failure)
+            }
+            throw failure
+        }
     }
 
     private fun playAudio(name: String, isBgm: Boolean) {

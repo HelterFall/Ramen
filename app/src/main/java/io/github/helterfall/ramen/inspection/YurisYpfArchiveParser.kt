@@ -370,11 +370,12 @@ class YurisYpfArchiveParser(
     }
 
     /**
-     * YPF name-length permutations changed between engine generations.
-     * v474 belongs to the standard SwapTable00 family; it does not use the v500 table.
+     * v473-v476 store the name length as the byte complement only. Other
+     * generations retain their documented filename-length permutations.
      */
     private fun nameLengthSwapTable(version: Long): IntArray = when {
         version == VERSION_500 -> SWAP_TABLE_500
+        version in VERSION_473 until VERSION_477 -> NO_NAME_LENGTH_SWAP
         version < VERSION_256 -> SWAP_TABLE_04
         version in VERSION_300 until VERSION_406 -> SWAP_TABLE_10
         else -> SWAP_TABLE_DEFAULT
@@ -434,11 +435,12 @@ class YurisYpfArchiveParser(
         else -> STANDARD_NAME_XOR_KEY
     }
 
-    private fun extraRecordBytes(version: Long): Int = when {
-        version == VERSION_222 -> 8
-        version in VERSION_473 until VERSION_477 -> 4
-        else -> 0
-    }
+    /**
+     * The v473-v476 32-bit entry ends with its four-byte data CRC. The CRC is
+     * already part of BASE_ENTRY_TAIL_BYTES; there is no trailer after it.
+     */
+    private fun extraRecordBytes(version: Long): Int =
+        if (version == VERSION_222) 8 else 0
 
     private fun requireRange(offset: Long, length: Long, boundary: Long, message: String) {
         if (offset < 0L || length < 0L || offset > boundary || length > boundary - offset) {
@@ -514,6 +516,7 @@ class YurisYpfArchiveParser(
             "ybn", "ystb", "bmp", "png", "jpg", "jpeg", "gif", "wav",
             "ogg", "psd", "ycg", "psb", "avi", "txt", "dat", "bin"
         )
+        private val NO_NAME_LENGTH_SWAP = intArrayOf()
         private val SWAP_TABLE_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,
             0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23, 0x26, 0x29,
