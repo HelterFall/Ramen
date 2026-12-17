@@ -102,7 +102,7 @@ class YurisYpfArchiveParser(
             throw IOException("The YPF directory boundary is outside the source.")
         }
 
-        val offsetWidth = if (version >= VERSION_477) 8 else 4
+        val offsetWidth = entryDataOffsetWidth(version)
         val extraRecordBytes = extraRecordBytes(version)
         val tailBytes = BASE_ENTRY_TAIL_BYTES + (offsetWidth - 4) + extraRecordBytes
         val directoryStart = checkedAdd(baseOffsetBytes, HEADER_SIZE_BYTES, "YPF directory offset overflows.")
@@ -160,18 +160,18 @@ class YurisYpfArchiveParser(
             val compression = readUInt8(source, cursor + 1L)
             val uncompressedSize = readUInt32(source, cursor + 2L)
             val storedSize = readUInt32(source, cursor + 6L)
-            val relativeDataOffset = if (offsetWidth == 8) {
-                readUInt64(source, cursor + 10L)
-            } else {
-                readUInt32(source, cursor + 10L)
-            }
+            // v473-v476 store a uint32 data offset immediately followed by its
+            // uint32 content CRC. Only v477+ widens the offset to uint64.
+            val (relativeDataOffset, dataHash) = readEntryDataOffsetAndHash(
+                source = source,
+                offset = cursor + 10L,
+                version = version
+            )
             val dataOffset = checkedAdd(
                 baseOffsetBytes,
                 relativeDataOffset,
                 "YPF entry data offset overflows."
             )
-            val dataHashOffset = cursor + 10L + offsetWidth.toLong()
-            val dataHash = readUInt32(source, dataHashOffset)
             cursor += tailBytes.toLong()
 
             if (dataOffset < dataRegionOffset || dataOffset > source.sizeBytes ||
@@ -436,6 +436,38 @@ class YurisYpfArchiveParser(
     }
 
     /**
+     * v473-v476 use a four-byte unsigned data offset followed immediately by
+     * the four-byte content CRC. The eight-byte offset layout starts at v477.
+     */
+    private fun entryDataOffsetWidth(version: Long): Int = when {
+        version in VERSION_473 until VERSION_477 -> UINT32_BYTES
+        version >= VERSION_477 -> UINT64_BYTES
+        else -> UINT32_BYTES
+    }
+
+    private fun readEntryDataOffsetAndHash(
+        source: ReadOnlyRandomAccessSource,
+        offset: Long,
+        version: Long
+    ): Pair<Long, Long> = when {
+        version in VERSION_473 until VERSION_477 -> {
+            val dataOffset = readUInt32(source, offset)
+            val dataCrc = readUInt32(source, offset + UINT32_BYTES)
+            dataOffset to dataCrc
+        }
+        version >= VERSION_477 -> {
+            val dataOffset = readUInt64(source, offset)
+            val dataHash = readUInt32(source, offset + UINT64_BYTES)
+            dataOffset to dataHash
+        }
+        else -> {
+            val dataOffset = readUInt32(source, offset)
+            val dataHash = readUInt32(source, offset + UINT32_BYTES)
+            dataOffset to dataHash
+        }
+    }
+
+    /**
      * The v473-v476 32-bit entry ends with its four-byte data CRC. The CRC is
      * already part of BASE_ENTRY_TAIL_BYTES; there is no trailer after it.
      */
@@ -490,6 +522,8 @@ class YurisYpfArchiveParser(
 
     companion object {
         private const val HEADER_SIZE_BYTES = 0x20L
+        private const val UINT32_BYTES = 4
+        private const val UINT64_BYTES = 8
         private const val BASE_ENTRY_TAIL_BYTES = 18
         private const val DEFAULT_MAX_ENTRY_COUNT = 100_000
         private const val DEFAULT_MAX_PATH_DEPTH = 64

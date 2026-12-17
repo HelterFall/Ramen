@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.zip.DeflaterOutputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -115,7 +116,7 @@ class YurisYpfArchiveParserTest {
 
 
     @Test
-    fun parsesObservedV474HeaderAndDirectoryRecordsIncludingFourByteCrc() {
+    fun parsesObservedBnYpfV474RecordsWithUint32OffsetAndFollowingCrc() {
         val bytes = createObservedV474Archive()
         assertTrue(bytes.copyOfRange(0, 16).contentEquals(
             byteArrayOf(
@@ -124,6 +125,19 @@ class YurisYpfArchiveParserTest {
             )
         ))
         assertEquals(0xED, bytes[0x24].toInt() and 0xFF)
+        val firstOffsetAndCrcOffset = 0x20 + 5 + 18 + 10
+        assertEquals(0x41, firstOffsetAndCrcOffset)
+        assertArrayEquals(
+            byteArrayOf(
+                0xF8.toByte(), 0x6F, 0x0A, 0x00,
+                0x72, 0x28, 0xB9.toByte(), 0xDD.toByte()
+            ),
+            bytes.copyOfRange(firstOffsetAndCrcOffset, firstOffsetAndCrcOffset + 8)
+        )
+        assertArrayEquals(
+            byteArrayOf(0x78, 0x01),
+            bytes.copyOfRange(0x0A6FF8, 0x0A6FFA)
+        )
         assertTrue(
             bytes.copyOfRange(0x25, 0x25 + 18).contentEquals(
                 byteArrayOf(
@@ -147,6 +161,9 @@ class YurisYpfArchiveParserTest {
                 assertEquals(0x5FA1L, archive.dataRegionOffsetBytes)
 
                 val first = archive.entries[0]
+                val storedSignature = ByteArray(2)
+                source.readFullyAt(first.dataOffsetBytes, storedSignature)
+                assertArrayEquals(byteArrayOf(0x78, 0x01), storedSignature)
                 assertEquals(0x00BFCB22L, first.nameHash)
                 assertEquals("ysbin\\yst00087.ybn", first.name)
                 assertEquals(0, first.fileType)
@@ -417,7 +434,9 @@ class YurisYpfArchiveParserTest {
         }
         check(output.size() == dataRegionOffset)
         while (output.size().toLong() < firstDataOffset) output.write(0)
-        output.write(ByteArray(firstStoredSize.toInt()))
+        // The observed bn.ypf entry starts with a zlib stream at 0x000A6FF8.
+        output.write(byteArrayOf(0x78, 0x01))
+        output.write(ByteArray(firstStoredSize.toInt() - 2))
         return output.toByteArray()
     }
 
