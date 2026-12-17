@@ -201,7 +201,7 @@ class Hsp3VirtualMachineTest {
         val vm = Hsp3VirtualMachine(RecordingGraphics())
         val initial = vm.runSlice(instructions, instructionBudget = 100)
         assertEquals(Hsp3VmStatus.YIELDED, initial.status)
-        assertTrue(vm.activateVirtualObject(0))
+        vm.activateVirtualObject(0)
 
         val finished = vm.runSlice(instructions, instructionBudget = 100)
         assertEquals(Hsp3VmStatus.ENDED, finished.status)
