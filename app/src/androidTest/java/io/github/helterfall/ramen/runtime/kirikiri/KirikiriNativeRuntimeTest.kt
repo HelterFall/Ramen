@@ -1,5 +1,8 @@
 package io.github.helterfall.ramen.runtime.kirikiri
 
+import android.graphics.SurfaceTexture
+import android.view.MotionEvent
+import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
@@ -94,6 +97,50 @@ class KirikiriNativeRuntimeTest {
             }
         } finally {
             gameRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun androidWindowLayerBridgeCompositesAndDeliversTouch() {
+        val texture = SurfaceTexture(0)
+        texture.setDefaultBufferSize(96, 64)
+        val surface = Surface(texture)
+        try {
+            KirikiriNativeRuntime().use { runtime ->
+                runtime.attachSurface(surface)
+                runtime.execute(
+                    source = """
+                        var ramen_touch_count = 0;
+                        var ramen_window = new Window(96, 64);
+                        var ramen_layer = new Layer(ramen_window);
+                        ramen_layer.clear(0x00000000);
+                        ramen_layer.fillRect(0, 0, 96, 64, 0x00FF0000);
+                        ramen_window.onTouchDown = function(x, y, cx, cy, id) {
+                            ramen_touch_count = ramen_touch_count + 1;
+                        };
+                        ramen_window.update();
+                    """.trimIndent(),
+                    sourceName = "ramen://android-window-layer-bridge.tjs"
+                )
+                runtime.dispatchTouchFromView(
+                    action = MotionEvent.ACTION_DOWN,
+                    x = 12f,
+                    y = 18f,
+                    pointerId = 0,
+                    viewWidth = 96,
+                    viewHeight = 64
+                )
+                runtime.execute(
+                    source = """
+                        if (ramen_touch_count != 1)
+                            throw new Error("Android touch was not delivered to Window.onTouchDown");
+                    """.trimIndent(),
+                    sourceName = "ramen://android-window-touch-assert.tjs"
+                )
+            }
+        } finally {
+            surface.release()
+            texture.release()
         }
     }
 
