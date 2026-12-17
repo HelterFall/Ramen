@@ -75,7 +75,7 @@ class KirikiriNativeRuntimeTest {
         val scenarioDirectory = File(gameRoot, "scenario")
         check(scenarioDirectory.mkdirs())
         File(scenarioDirectory, "startup.tjs").writeText(
-            "var ramen_direct_game_value = 20 + 22;\\n",
+            "var ramen_direct_game_value = 20 + 22;\n",
             StandardCharsets.UTF_8
         )
 
