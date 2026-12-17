@@ -292,17 +292,35 @@ set_target_properties(kirikiri_tlg PROPERTIES
     CXX_STANDARD_REQUIRED YES
 )
 
-# Build the first complete native TVP class slice from the shared KiriKiriZ
-# interface plus Android-owned platform services. The platform overlay headers
-# replace only the Win32 Impl/message declarations; no Win32 source is compiled.
+# Compile the shared KiriKiriZ Window/Layer interfaces, LayerManager, bitmap
+# operations and event queue. Android-owned bitmap, Window, Layer and DrawDevice
+# implementations satisfy their platform seams; no Win32 application or D3D
+# backend is compiled. DrawDeviceBase.cpp is the generic upstream base with its
+# desktop fullscreen calls replaced by Android-safe no-ops.
 add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/base/EventIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/msg/MsgIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/WindowIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/LayerIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/LayerManager.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/LayerBitmapIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/VideoOvlIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/RectItf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/FontSystem.cpp"
     tvp_android/base/SystemImpl.cpp
     tvp_android/base/SystemServices.cpp
     tvp_android/base/StorageImpl.cpp
     tvp_android/base/ScriptMgnImpl.cpp
     tvp_android/base/AndroidTvpStubs.cpp
+    tvp_android/visual/BitmapInfomation.cpp
+    tvp_android/visual/AndroidBitmap.cpp
+    tvp_android/visual/GraphicsLoaderImpl.cpp
+    tvp_android/visual/DrawDeviceBase.cpp
+    tvp_android/visual/BasicDrawDevice.cpp
+    tvp_android/visual/WindowImpl.cpp
+    tvp_android/visual/LayerImpl.cpp
 )
 target_include_directories(kirikiri_tvp_system
     BEFORE PRIVATE
@@ -315,11 +333,13 @@ target_include_directories(kirikiri_tvp_system
         "${kirikiri_upstream_SOURCE_DIR}/tjs2"
         "${kirikiri_upstream_SOURCE_DIR}/base"
         "${kirikiri_upstream_SOURCE_DIR}/visual"
+        "${kirikiri_upstream_SOURCE_DIR}/visual/gl"
         "${kirikiri_upstream_SOURCE_DIR}/sound"
         "${kirikiri_upstream_SOURCE_DIR}/msg"
         "${kirikiri_upstream_SOURCE_DIR}/utils"
 )
-target_link_libraries(kirikiri_tvp_system PUBLIC kirikiri_tjs2)
+target_include_directories(kirikiri_tvp_system PRIVATE "${ramen_stb_SOURCE_DIR}")
+target_link_libraries(kirikiri_tvp_system PUBLIC kirikiri_tjs2 kirikiri_tlg)
 target_compile_features(kirikiri_tvp_system PUBLIC cxx_std_17)
 target_compile_definitions(kirikiri_tvp_system PUBLIC UNICODE _UNICODE)
 target_compile_options(kirikiri_tvp_system PRIVATE
