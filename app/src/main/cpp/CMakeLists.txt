@@ -345,6 +345,7 @@ target_compile_definitions(ramen_kirikiri PRIVATE
 )
 target_compile_options(ramen_kirikiri PRIVATE
     -Wall -Wextra -Wno-unused-parameter
+    -Wno-register
     $<$<COMPILE_LANGUAGE:CXX>:-include>
     $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/tlg_portable_compat/android_tjs_global_using.h>
 )
