@@ -228,6 +228,57 @@ ramen_patch_upstream_file(
     "iterate the renamed operation region accumulator"
 )
 
+# The interlace/split drawing path also used the reserved alternative-token
+# identifier "or" for a rectangle. Rename all of its coordinate/Draw uses.
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "tTVPRect or;"
+    "tTVPRect operationRect;"
+    "rename the split drawing rectangle away from the alternative token"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.left = r.left;"
+    "operationRect.left = r.left;"
+    "rename the split drawing rectangle left coordinate"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.right = r.right;"
+    "operationRect.right = r.right;"
+    "rename the split drawing rectangle right coordinate"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.top = y;"
+    "operationRect.top = y;"
+    "rename the split drawing rectangle top coordinate"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.bottom = (y+oh < r.bottom) ? y+oh: r.bottom;"
+    "operationRect.bottom = (y+oh < r.bottom) ? y+oh: r.bottom;"
+    "rename the split drawing rectangle bottom coordinate"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "Draw(drawable, or, false);"
+    "Draw(drawable, operationRect, false);"
+    "draw using the renamed split rectangle"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.top = (y < r.top ? r.top : y);"
+    "operationRect.top = (y < r.top ? r.top : y);"
+    "rename the reverse split drawing rectangle top coordinate"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "if(or.bottom <= r.top) break;"
+    "if(operationRect.bottom <= r.top) break;"
+    "test the renamed reverse split drawing rectangle bottom"
+)
+
 # Keep the rectangle's backing-array address intact on 64-bit Android.
 ramen_patch_upstream_file(
     "visual/RectItf.cpp"
