@@ -1,0 +1,425 @@
+package io.github.helterfall.ramen.runtime.yuris
+
+import io.github.helterfall.ramen.parser.yuris.YurisYstbInstruction
+import io.github.helterfall.ramen.parser.yuris.YurisYstbProgram
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.Charset
+
+data class YurisLabel(
+    val name: String,
+    val nameHash: Long,
+    val codePosition: Long,
+    val scriptId: Int,
+    val ifLevel: Int,
+    val loopLevel: Int
+)
+
+data class YurisLabelTable(val version: Long, val labels: List<YurisLabel>)
+
+class YurisYslbParser(
+    private val maxLabels: Int = 1_000_000,
+    private val maxNameBytes: Int = 255
+) {
+    @Throws(IOException::class)
+    fun parse(bytes: ByteArray): YurisLabelTable {
+        val reader = LabelReader(bytes)
+        if (!reader.readBytes(4).contentEquals("YSLB".toByteArray(Charsets.US_ASCII))) {
+            throw IOException("The YSLB signature is missing.")
+        }
+        val version = reader.readUInt32()
+        val count = reader.readUInt32()
+        if (count > maxLabels.toLong()) throw IOException("The YSLB label count is too large.")
+        val index = LongArray(256) { reader.readUInt32() }
+        if (index.any { it > count }) throw IOException("The YSLB hash index is outside the label table.")
+        val labels = ArrayList<YurisLabel>(count.toInt())
+        repeat(count.toInt()) {
+            val length = reader.readUInt8()
+            if (length == 0 || length > maxNameBytes) throw IOException("The YSLB label name length is invalid.")
+            val name = CP932.decode(ByteBuffer.wrap(reader.readBytes(length))).toString()
+            val hash = reader.readUInt32()
+            val position = reader.readUInt32()
+            val scriptId = reader.readUInt16()
+            val ifLevel = reader.readUInt8()
+            val loopLevel = reader.readUInt8()
+            if (name.isBlank() || name.any { it.isISOControl() }) throw IOException("The YSLB contains an invalid label name.")
+            labels += YurisLabel(name, hash, position, scriptId, ifLevel, loopLevel)
+        }
+        if (reader.remaining() != 0) throw IOException("The YSLB contains unexpected trailing bytes.")
+        return YurisLabelTable(version, labels)
+    }
+
+    private class LabelReader(private val bytes: ByteArray) {
+        private var position = 0
+        fun remaining() = bytes.size - position
+        fun readUInt8(): Int {
+            ensure(1)
+            return bytes[position++].toInt() and 0xFF
+        }
+        fun readUInt16(): Int {
+            ensure(2)
+            val result = (bytes[position].toInt() and 0xFF) or ((bytes[position + 1].toInt() and 0xFF) shl 8)
+            position += 2
+            return result
+        }
+        fun readUInt32(): Long {
+            ensure(4)
+            val result = (bytes[position].toLong() and 0xFFL) or
+                ((bytes[position + 1].toLong() and 0xFFL) shl 8) or
+                ((bytes[position + 2].toLong() and 0xFFL) shl 16) or
+                ((bytes[position + 3].toLong() and 0xFFL) shl 24)
+            position += 4
+            return result
+        }
+        fun readBytes(length: Int): ByteArray {
+            ensure(length)
+            return bytes.copyOfRange(position, position + length).also { position += length }
+        }
+        private fun ensure(length: Int) {
+            if (length < 0 || length > remaining()) throw IOException("The YSLB file is truncated.")
+        }
+    }
+
+    companion object {
+        private val CP932 = Charset.forName("windows-31j")
+    }
+}
+
+sealed class YurisRuntimeEvent {
+    data class ShowText(val text: String, val speaker: String? = null) : YurisRuntimeEvent()
+    data class ShowImage(val layer: String, val fileName: String) : YurisRuntimeEvent()
+    data class ClearLayer(val layer: String) : YurisRuntimeEvent()
+    data class PlayAudio(val fileName: String, val isBgm: Boolean) : YurisRuntimeEvent()
+    data object StopAudio : YurisRuntimeEvent()
+    data object WaitForClick : YurisRuntimeEvent()
+    data class Delay(val milliseconds: Long) : YurisRuntimeEvent()
+    data class Unsupported(val commandName: String, val lineNumber: Long) : YurisRuntimeEvent()
+    data object Finished : YurisRuntimeEvent()
+}
+
+/** Converts known scenario commands into renderer/audio/wait events. */
+class YurisCommandDispatcher(
+    private val variables: YurisVariableStore
+) {
+    private val expressionVm = YurisExpressionVm(variables)
+
+    fun dispatch(instruction: YurisYstbInstruction): YurisRuntimeEvent? {
+        val name = instruction.commandName.uppercase()
+        fun operand(vararg names: String) =
+            instruction.operands.firstOrNull { argument -> names.any { argument.parameterName.equals(it, true) } }
+        fun value(argument: io.github.helterfall.ramen.parser.yuris.YurisYstbOperand?): YurisValue {
+            if (argument == null) return YurisValue.EMPTY
+            argument.textValue?.let { return YurisValue.StringValue(it) }
+            return if (argument.expression.isNotEmpty()) expressionVm.evaluate(argument.expression) else YurisValue.EMPTY
+        }
+        fun string(vararg names: String): String = value(operand(*names)).asString()
+        fun layer(): String = string("ID", "NO", "LAYER", "Z").ifBlank { "0" }
+        fun imageFile(): String = string("FILE", "NAME", "PATH", "CG", "SRC")
+
+        when (name) {
+            "WORD", "_" , "DIALOG" -> {
+                val textOperand = instruction.operands.firstOrNull { it.textValue != null }
+                    ?: instruction.operands.firstOrNull()
+                val text = if (textOperand?.textValue != null) textOperand.textValue
+                    else value(textOperand).asString()
+                val speaker = string("NAME", "SPEAKER", "CHARA").ifBlank { null }
+                return YurisRuntimeEvent.ShowText(text, speaker)
+            }
+            "CG", "CGACT" -> {
+                val file = imageFile()
+                if (file.isNotBlank()) return YurisRuntimeEvent.ShowImage(layer(), file)
+            }
+            "CGEND" -> return YurisRuntimeEvent.ClearLayer(layer())
+            "CGINFO" -> return null
+            "SOUND" -> {
+                val file = string("FILE", "NAME", "PATH", "SOUND")
+                if (file.isNotBlank()) {
+                    val mode = string("TYPE", "MODE", "BGM").uppercase()
+                    return YurisRuntimeEvent.PlayAudio(file, name == "BGM" || mode == "BGM" || mode == "1")
+                }
+            }
+            "BGM" -> {
+                val file = imageFile()
+                if (file.isNotBlank()) return YurisRuntimeEvent.PlayAudio(file, true)
+            }
+            "SOUNDEND" -> return YurisRuntimeEvent.StopAudio
+            "WAIT" -> {
+                val frames = value(operand("FRAME")).asNumber().toLong()
+                val millis = value(operand("TIME", "MSEC", "MS")).asNumber().toLong()
+                return when {
+                    millis > 0L -> YurisRuntimeEvent.Delay(millis.coerceAtMost(MAX_WAIT_MILLIS))
+                    frames > 0L -> YurisRuntimeEvent.Delay((frames * FRAME_MILLIS).coerceAtMost(MAX_WAIT_MILLIS))
+                    else -> YurisRuntimeEvent.WaitForClick
+                }
+            }
+            "SAVE" -> return YurisRuntimeEvent.Unsupported("SAVE command requires the player save service", instruction.lineNumber)
+            "LOAD" -> return YurisRuntimeEvent.Unsupported("LOAD command requires the player save service", instruction.lineNumber)
+            "END" -> return YurisRuntimeEvent.Finished
+            "LABEL", "RETURNCODE", "SOUNDINFO", "SOUNDEND", "CGINFO", "CGEND" -> return null
+        }
+        return if (name in KNOWN_NO_OPS) null else YurisRuntimeEvent.Unsupported(name, instruction.lineNumber)
+    }
+
+    companion object {
+        private const val FRAME_MILLIS = 16L
+        private const val MAX_WAIT_MILLIS = 60_000L
+        private val KNOWN_NO_OPS = setOf("IFEND", "LOOPEND", "TASK", "TASKINFO", "TASKEND")
+    }
+}
+
+/**
+ * Deterministic scenario VM. Unknown scenario commands are reported and skipped; unknown
+ * expression opcodes fail closed. Recursion and loop nesting have conservative limits.
+ */
+class YurisScriptVm(
+    private val program: YurisYstbProgram,
+    val variables: YurisVariableStore,
+    labels: Map<String, Long> = emptyMap(),
+    private val maxCallDepth: Int = 64,
+    private val maxLoopDepth: Int = 64,
+    private val maxIfDepth: Int = 64
+) {
+    private val dispatcher = YurisCommandDispatcher(variables)
+    private val expressionVm = YurisExpressionVm(variables)
+    private val labelsByName = labels.mapKeys { normalizeLabel(it.key) }
+    private val positionToIndex = program.instructions.mapIndexed { index, instruction ->
+        instruction.codePosition to index
+    }.toMap()
+    private val ifBlocks: Map<Int, IfBlock>
+    private val loopEnds: Map<Int, Int>
+    private val loopStarts: Map<Int, Int>
+    private val ifStack = ArrayList<Int>()
+    private val loopStack = ArrayList<LoopFrame>()
+    private val callStack = ArrayList<Int>()
+    private val pendingIfBreak = ArrayList<Int>()
+    var programCounter: Int = 0
+        private set
+    var isFinished: Boolean = false
+        private set
+
+    private data class IfBlock(val elseIndex: Int?, val endIndex: Int)
+    private data class LoopFrame(val startIndex: Int, val endIndex: Int, var remaining: Long)
+
+    init {
+        require(maxCallDepth in 1..64)
+        require(maxLoopDepth in 1..64)
+        require(maxIfDepth in 1..64)
+        val ifMutable = LinkedHashMap<Int, IfBlock>()
+        val loopMutable = LinkedHashMap<Int, Int>()
+        val loopStartMutable = LinkedHashMap<Int, Int>()
+        val ifOpen = ArrayList<Pair<Int, Int?>>()
+        val loopOpen = ArrayList<Int>()
+        program.instructions.forEachIndexed { index, instruction ->
+            when (instruction.commandName.uppercase()) {
+                "IF" -> {
+                    if (ifOpen.size >= maxIfDepth) throw IOException("The YU-RIS IF nesting limit was exceeded.")
+                    ifOpen.add(index to null)
+                }
+                "ELSE" -> {
+                    val open = ifOpen.lastOrNull() ?: throw IOException("YSTB contains ELSE without IF.")
+                    ifOpen[ifOpen.lastIndex] = open.first to index
+                }
+                "IFEND" -> {
+                    val open = ifOpen.removeLastOrNull() ?: throw IOException("YSTB contains IFEND without IF.")
+                    ifMutable[open.first] = IfBlock(open.second, index)
+                }
+                "LOOP" -> {
+                    if (loopOpen.size >= maxLoopDepth) throw IOException("The YU-RIS LOOP nesting limit was exceeded.")
+                    loopOpen.add(index)
+                }
+                "LOOPEND" -> {
+                    val start = loopOpen.removeLastOrNull() ?: throw IOException("YSTB contains LOOPEND without LOOP.")
+                    loopMutable[start] = index
+                    loopStartMutable[index] = start
+                }
+            }
+        }
+        if (ifOpen.isNotEmpty() || loopOpen.isNotEmpty()) {
+            throw IOException("YSTB contains an unterminated IF or LOOP block.")
+        }
+        ifBlocks = ifMutable
+        loopEnds = loopMutable
+        loopStarts = loopStartMutable
+    }
+
+    fun runUntilEvent(maxInstructions: Int = 10_000): YurisRuntimeEvent {
+        require(maxInstructions > 0)
+        repeat(maxInstructions) {
+            val event = step()
+            if (event != null) return event
+            if (isFinished) return YurisRuntimeEvent.Finished
+        }
+        return YurisRuntimeEvent.Delay(1L)
+    }
+
+    fun step(): YurisRuntimeEvent? {
+        if (isFinished) return YurisRuntimeEvent.Finished
+        if (programCounter !in program.instructions.indices) {
+            isFinished = true
+            return YurisRuntimeEvent.Finished
+        }
+        val currentIndex = programCounter
+        val instruction = program.instructions[currentIndex]
+        val name = instruction.commandName.uppercase()
+
+        when (name) {
+            "IF" -> {
+                val block = ifBlocks[currentIndex] ?: throw IOException("IF block metadata is missing.")
+                val condition = eval(instruction.operands.firstOrNull()).isTruthy()
+                programCounter = if (condition) currentIndex + 1
+                else (block.elseIndex?.plus(1) ?: block.endIndex + 1)
+                return null
+            }
+            "ELSE" -> {
+                val block = ifBlocks.entries.firstOrNull { it.value.elseIndex == currentIndex }?.value
+                    ?: throw IOException("ELSE block metadata is missing.")
+                programCounter = block.endIndex + 1
+                return null
+            }
+            "IFEND" -> {
+                programCounter++
+                return null
+            }
+            "LOOP" -> {
+                val end = loopEnds[currentIndex] ?: throw IOException("LOOP block metadata is missing.")
+                val existing = loopStack.lastOrNull { it.startIndex == currentIndex }
+                if (existing != null) {
+                    programCounter++
+                    return null
+                }
+                if (loopStack.size >= maxLoopDepth) throw IOException("The YU-RIS LOOP stack limit was exceeded.")
+                val count = eval(instruction.operands.firstOrNull()).asNumber().toLong()
+                if (count <= 0L) {
+                    programCounter = end + 1
+                } else {
+                    loopStack += LoopFrame(currentIndex, end, count)
+                    programCounter++
+                }
+                return null
+            }
+            "LOOPEND" -> {
+                val frame = loopStack.lastOrNull()
+                if (frame == null || frame.endIndex != currentIndex) {
+                    programCounter++
+                } else {
+                    frame.remaining--
+                    if (frame.remaining > 0L) programCounter = frame.startIndex + 1
+                    else {
+                        loopStack.removeAt(loopStack.lastIndex)
+                        programCounter++
+                    }
+                }
+                return null
+            }
+            "LOOPBREAK" -> {
+                val level = evalNamed(instruction, "LV").asNumber().toInt().coerceAtLeast(1)
+                val frameIndex = (loopStack.size - level).coerceAtLeast(0)
+                val frame = loopStack.getOrNull(frameIndex)
+                if (frame != null) {
+                    while (loopStack.size > frameIndex) loopStack.removeAt(loopStack.lastIndex)
+                    programCounter = frame.endIndex + 1
+                } else programCounter++
+                return null
+            }
+            "LOOPCONTINUE" -> {
+                val frame = loopStack.lastOrNull() ?: run { programCounter++; return null }
+                programCounter = frame.endIndex
+                return null
+            }
+            "IFBREAK" -> {
+                val level = evalNamed(instruction, "LV").asNumber().toInt().coerceAtLeast(1)
+                val open = ifStack.getOrNull(ifStack.size - level)
+                programCounter = if (open != null) (ifBlocks[open]?.endIndex?.plus(1) ?: currentIndex + 1) else currentIndex + 1
+                return null
+            }
+            "GO", "GOSUB" -> {
+                val targetName = labelArgument(instruction)
+                val position = labelsByName[normalizeLabel(targetName)]
+                    ?: targetName.toLongOrNull()
+                    ?: throw IOException("YU-RIS label not found: " + targetName)
+                val target = positionToIndex[position]
+                    ?: throw IOException("YU-RIS label target is outside the loaded script: " + targetName)
+                if (name == "GOSUB") {
+                    if (callStack.size >= maxCallDepth) throw IOException("The YU-RIS GOSUB nesting limit was exceeded.")
+                    callStack += currentIndex + 1
+                }
+                programCounter = target
+                return null
+            }
+            "RETURN" -> {
+                if (callStack.isEmpty()) {
+                    isFinished = true
+                    return YurisRuntimeEvent.Finished
+                }
+                programCounter = callStack.removeAt(callStack.lastIndex)
+                return null
+            }
+            "END" -> {
+                isFinished = true
+                return YurisRuntimeEvent.Finished
+            }
+            else -> {
+                programCounter++
+                return dispatcher.dispatch(instruction)
+            }
+        }
+    }
+
+    fun snapshot(): YurisVmSnapshot = YurisVmSnapshot(
+        programCounter = programCounter,
+        variables = variables.snapshot(),
+        callStack = callStack.toList(),
+        loopFrames = loopStack.map { YurisLoopSnapshot(it.startIndex, it.endIndex, it.remaining) },
+        finished = isFinished
+    )
+
+    fun restore(snapshot: YurisVmSnapshot) {
+        require(snapshot.programCounter in 0..program.instructions.size)
+        require(snapshot.callStack.size <= maxCallDepth)
+        require(snapshot.loopFrames.size <= maxLoopDepth)
+        programCounter = snapshot.programCounter
+        isFinished = snapshot.finished
+        variables.restore(snapshot.variables)
+        callStack.clear()
+        callStack.addAll(snapshot.callStack.filter { it in 0..program.instructions.size })
+        loopStack.clear()
+        snapshot.loopFrames.forEach { frame ->
+            require(frame.startIndex in program.instructions.indices)
+            require(loopEnds[frame.startIndex] == frame.endIndex)
+            loopStack += LoopFrame(frame.startIndex, frame.endIndex, frame.remaining.coerceAtLeast(0L))
+        }
+    }
+
+    private fun eval(operand: io.github.helterfall.ramen.parser.yuris.YurisYstbOperand?): YurisValue {
+        if (operand == null) return YurisValue.ZERO
+        operand.textValue?.let { return YurisValue.StringValue(it) }
+        return if (operand.expression.isEmpty()) YurisValue.ZERO else expressionVm.evaluate(operand.expression)
+    }
+
+    private fun evalNamed(instruction: YurisYstbInstruction, name: String): YurisValue {
+        val operand = instruction.operands.firstOrNull { it.parameterName.equals(name, true) }
+        return eval(operand)
+    }
+
+    private fun labelArgument(instruction: YurisYstbInstruction): String {
+        val operand = instruction.operands.firstOrNull { it.parameterName.equals("LABEL", true) }
+            ?: instruction.operands.firstOrNull()
+            ?: throw IOException("YU-RIS " + instruction.commandName + " has no label operand.")
+        val raw = eval(operand).asString().trim()
+        return raw.removePrefix("#=").removeSurrounding("\"").removeSurrounding("'")
+    }
+
+    private fun normalizeLabel(raw: String): String =
+        raw.trim().removePrefix("#=").removeSurrounding("\"").removeSurrounding("'").lowercase()
+
+    data class YurisLoopSnapshot(val startIndex: Int, val endIndex: Int, val remaining: Long)
+}
+
+data class YurisVmSnapshot(
+    val programCounter: Int,
+    val variables: Map<String, String>,
+    val callStack: List<Int>,
+    val loopFrames: List<YurisScriptVm.YurisLoopSnapshot>,
+    val finished: Boolean
+)
