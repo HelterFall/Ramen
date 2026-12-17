@@ -221,7 +221,9 @@ class YurisProjectVm(
                     ?: throw IOException("YU-RIS label not found: " + name)
                 if (instruction.commandName.equals("GOSUB", true)) {
                     if (calls.size >= maxCallDepth) throw IOException("The cross-script YU-RIS GOSUB stack limit was exceeded.")
-                    calls += copyFrame(active)
+                    val caller = copyFrame(active)
+                    caller.pc = index + 1
+                    calls += caller
                 }
                 if (target.first.scriptId == active.scriptId) {
                     trimControlToLabel(target.first)
