@@ -14,5 +14,6 @@ namespace TJS { class tTJS; }
 void TVPAndroidRegisterPlatformStubs(TJS::tTJS *engine);
 bool TVPAndroidPlayOggBytes(const TJS::tjs_uint8 *bytes, std::size_t length);
 void TVPAndroidStopWave();
+bool TVPAndroidDrawTjsText(const ttstr &text);
 
 #endif
