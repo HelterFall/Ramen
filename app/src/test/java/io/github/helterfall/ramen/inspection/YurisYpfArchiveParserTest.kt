@@ -185,7 +185,7 @@ class YurisYpfArchiveParserTest {
     }
 
     @Test
-    fun v474AppliesAllTenObservedNameLengthSwapPairs() {
+    fun v474KeepsRaw2bAnd2dNameLengthsUnswapped() {
         val names = listOf(
             "ysbin\\ysc.ybn",
             "cg\\ev\\ev_nem_t02_03.png",
@@ -209,8 +209,8 @@ class YurisYpfArchiveParserTest {
             0xDC, // 32 -> 35
             0xE1, // 28 -> 30
             0xDF, // 35 -> 32
-            0xD2, // The supplied CP932 path is 43 bytes and maps to 45.
-            0xD4, // 45 -> 43
+            0xD4, // The supplied CP932 path is 43 bytes and remains 0x2B.
+            0xD2, // The 45-byte name remains 0x2D.
             0xB7, // 3 <-> 0x48
             0xCA, // 6 <-> 0x35
             0xF4, // 9 <-> 11
@@ -596,7 +596,7 @@ class YurisYpfArchiveParserTest {
         private val SWAP_474 = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x09, 0x0B, 0x0C, 0x10,
             0x0D, 0x13, 0x11, 0x19, 0x15, 0x1B,
-            0x1C, 0x1E, 0x20, 0x23, 0x2B, 0x2D
+            0x1C, 0x1E, 0x20, 0x23
         )
         private val SWAP_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,

@@ -40,6 +40,37 @@ class YurisYstbBytecodeParserTest {
     }
 
     @Test
+    fun detectsBothObservedPerScriptVersion474XorKeys() {
+        val observedKeys = listOf(0x00B19733L, 0x5C197330L)
+
+        observedKeys.forEach { expectedKey ->
+            val bytes = createSplitScript(version = 474, key = expectedKey)
+            val parsed = YurisYstbBytecodeParser().parse(bytes, commandTable())
+
+            assertEquals(474L, parsed.version)
+            assertEquals(expectedKey, parsed.encryptionKey)
+            assertEquals("Hello", parsed.instructions.first().operands.single().textValue)
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), parsed.instructions.map { it.lineNumber })
+        }
+    }
+
+    @Test
+    fun parsesSecondObservedVersion474ScriptWithItsOwnXorKey() {
+        // Reproduces the observed yst00001.ybn v474 key and split-section layout.
+        // The original game dump is not stored in this repository.
+        val expectedKey = 0x5C197330L
+        val bytes = createSplitScript(version = 474, key = expectedKey)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, commandTable())
+
+        assertEquals(expectedKey, parsed.encryptionKey)
+        assertEquals(5, parsed.instructions.size)
+        assertEquals(YurisCommandKind.TEXT, parsed.instructions.first().kind)
+        assertEquals("Hello", parsed.instructions.first().operands.single().textValue)
+        assertEquals(YurisCommandKind.AUDIO, parsed.instructions.last().kind)
+    }
+
+    @Test
     fun parsesLegacyInlineCommandStreamAndWordText() {
         val yscm = YurisYscmTable(
             version = 200,
