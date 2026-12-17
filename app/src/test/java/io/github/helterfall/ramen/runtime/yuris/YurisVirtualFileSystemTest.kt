@@ -224,8 +224,7 @@ class YurisVirtualFileSystemTest {
 
             entries.forEachIndexed { index, entry ->
                 writeUInt32(0)
-                // v474 stores raw name length XOR 0xFF, without SwapTable.
-                write(encodedNames[index].size xor 0xFF)
+                write(encryptNameLength(encodedNames[index].size))
                 encodedNames[index].forEach { value ->
                     write((value.toInt() and 0xFF) xor nameXorKey)
                 }
@@ -263,7 +262,8 @@ class YurisVirtualFileSystemTest {
 
             entries.forEachIndexed { index, entry ->
                 writeUInt32(0)
-                write(encryptNameLength(encodedNames[index].size))
+                // v474 stores raw name length XOR 0xFF, without SwapTable.
+                write(encodedNames[index].size xor 0xFF)
                 encodedNames[index].forEach { value ->
                     write((value.toInt() and 0xFF) xor nameXorKey)
                 }
