@@ -246,6 +246,11 @@ tjs_uint64 TVPGetTickCount()
     );
 }
 
+tjs_uint32 TVPGetRoughTickCount32()
+{
+    return static_cast<tjs_uint32>(TVPGetTickCount());
+}
+
 void TVPSetSystemEventDisabledState(bool disabled)
 {
     g_systemEventsDisabled.store(disabled, std::memory_order_relaxed);
