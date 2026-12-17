@@ -179,6 +179,17 @@ class KirikiriNativeRuntime : Closeable {
                 if (activeTjsWindowId == windowId) activeTjsWindowId = tjsWindows.keys.firstOrNull() ?: 0L
                 1L
             }
+            "present-frame" -> {
+                val surface = attachedSurface ?: return 0L
+                val pixels = bytes ?: return 0L
+                val width = a
+                val height = b
+                if (!surface.isValid || width !in 1..8192 || height !in 1..8192 ||
+                    width.toLong() * height.toLong() > 16L * 1024L * 1024L ||
+                    pixels.size.toLong() != width.toLong() * height.toLong() * 4L) return 0L
+                nativePresentPixels(surface, width, height, pixels)
+                1L
+            }
             "create-layer" -> {
                 val window = tjsWindows[windowId] ?: return 0L
                 val layer = window.createLayer()
