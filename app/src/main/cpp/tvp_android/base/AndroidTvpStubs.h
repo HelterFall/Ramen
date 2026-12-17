@@ -24,6 +24,5 @@ std::int64_t TVPAndroidPlatformCommand(
     const tjs_uint8 *bytes,
     std::size_t length
 );
-void TVPAndroidDispatchTouch(tjs_int action, tjs_real x, tjs_real y, tjs_uint32 pointerId);
 
 #endif
