@@ -1,6 +1,9 @@
 package io.github.helterfall.ramen.runtime.kirikiri
 
+import android.content.Context
 import android.view.Surface
+import io.github.helterfall.ramen.library.GameRecord
+import io.github.helterfall.ramen.library.GameStorage
 import java.io.File
 import java.io.Closeable
 import java.nio.ByteBuffer
@@ -79,6 +82,11 @@ class KirikiriNativeRuntime : Closeable {
 
     fun unmountGameDirectory() {
         if (handle != 0L) nativeUnmountGameDirectory(handle)
+    }
+
+    /** Resolves a library record with the app's path and read-only checks, then mounts it. */
+    fun mountGame(context: Context, game: GameRecord) {
+        mountGameDirectory(GameStorage.resolveGameDirectory(context, game))
     }
 
     /** Reads any decompressed XP3 entry through the Kotlin parser and JNI callback. */
