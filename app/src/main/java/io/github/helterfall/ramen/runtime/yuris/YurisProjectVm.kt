@@ -24,7 +24,12 @@ class YurisProjectVm(
     private val maxIfDepth: Int = 64
 ) {
     private data class IfBlock(val elseIndex: Int?, val endIndex: Int)
-    private data class LoopFrame(val startIndex: Int, val endIndex: Int, var remaining: Long)
+    private data class LoopFrame(
+        val startIndex: Int,
+        val endIndex: Int,
+        var remaining: Long,
+        val total: Long = remaining
+    )
     private data class IfFrame(val startIndex: Int, val endIndex: Int)
     private data class ExecutionFrame(
         val scriptId: Int,
@@ -145,7 +150,8 @@ class YurisProjectVm(
                 val count = eval(instruction.operands.firstOrNull()).asNumber().toLong()
                 if (count <= 0L) active.pc = end + 1
                 else {
-                    active.loops += LoopFrame(index, end, count)
+                    active.loops += LoopFrame(index, end, count, count)
+                    variables.setSystemVariable("_LC", null, YurisValue.NumberValue(1.0))
                     active.pc++
                 }
                 return null
@@ -155,9 +161,16 @@ class YurisProjectVm(
                 if (loop == null || loop.endIndex != index) active.pc++
                 else {
                     loop.remaining--
-                    if (loop.remaining > 0L) active.pc = loop.startIndex + 1
-                    else {
+                    if (loop.remaining > 0L) {
+                        active.pc = loop.startIndex + 1
+                        variables.setSystemVariable(
+                            "_LC",
+                            null,
+                            YurisValue.NumberValue((loop.total - loop.remaining + 1L).toDouble())
+                        )
+                    } else {
                         active.loops.removeAt(active.loops.lastIndex)
+                        variables.setSystemVariable("_LC", null, YurisValue.ZERO)
                         active.pc++
                     }
                 }
@@ -170,6 +183,7 @@ class YurisProjectVm(
                 if (loop == null) active.pc++
                 else {
                     while (active.loops.size > target) active.loops.removeAt(active.loops.lastIndex)
+                    variables.setSystemVariable("_LC", null, YurisValue.ZERO)
                     active.pc = loop.endIndex + 1
                 }
                 return null
@@ -279,7 +293,12 @@ class YurisProjectVm(
             val match = parameter.matchEntire(operand.parameterName) ?: return@forEach
             val variableType = match.groupValues[1].uppercase()
             val index = match.groupValues[2].toIntOrNull() ?: 1
-            val value = eval(operand)
+            val raw = eval(operand)
+            val value = when (variableType) {
+                "STR" -> YurisValue.StringValue(raw.asString())
+                "INT" -> YurisValue.NumberValue(raw.asNumber().toLong().toDouble())
+                else -> YurisValue.NumberValue(raw.asNumber())
+            }
             variables.setSystemVariable("_" + prefix + variableType, index, value)
         }
     }

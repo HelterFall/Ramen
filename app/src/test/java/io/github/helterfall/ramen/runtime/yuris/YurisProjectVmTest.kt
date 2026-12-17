@@ -53,16 +53,72 @@ class YurisProjectVmTest {
         assertEquals(YurisRuntimeEvent.Finished, restored.runUntilEvent())
     }
 
+    @Test
+    fun gosubAndReturnTransferTypedSystemParameters() {
+        val variables = YurisVariableStore(
+            table = YurisYsvrTable(
+                version = 500,
+                variables = listOf(
+                    systemArrayDefinition(4),
+                    systemArrayDefinition(8)
+                )
+            ),
+            activeScriptId = null,
+            systemVariableIds = mapOf("_PINT" to 4, "_RINT" to 8)
+        )
+        val scripts = mapOf(
+            0 to script(
+                0,
+                "main.yst",
+                command(0, "GOSUB", listOf(textOperand("LABEL", "HELPER"), numberOperand("PINT1", 41))),
+                command(1, "END", emptyList())
+            ),
+            1 to script(
+                1,
+                "helper.yst",
+                command(0, "RETURN", listOf(numberOperand("RINT1", 42)))
+            )
+        )
+        val vm = YurisProjectVm(scripts, variables, listOf(label("HELPER", 1, 0)), 0)
+        vm.step()
+        assertEquals(41.0, variables.get(YurisVariableStore.NUMBER_TAG, 4, listOf(0)).asNumber(), 0.0)
+        vm.step()
+        assertEquals(42.0, variables.get(YurisVariableStore.NUMBER_TAG, 8, listOf(0)).asNumber(), 0.0)
+        assertEquals(0, vm.currentScriptId)
+    }
+
     private fun script(id: Int, path: String, vararg instructions: YurisYstbInstruction) =
         YurisProjectScript(id, path, YurisYstbProgram(300, 0, instructions.toList()))
 
     private fun command(index: Int, name: String, operand: YurisYstbOperand) =
-        YurisYstbInstruction(index, index.toLong(), index, name, YurisCommandKind.OTHER, 0, listOf(operand), index.toLong())
+        command(index, name, listOf(operand))
 
-    private fun textOperand(value: String) = YurisYstbOperand(
-        index = 0, parameterId = 0, parameterName = "LABEL", type = YurisOperandType.STRING,
+    private fun command(index: Int, name: String, operands: List<YurisYstbOperand>) =
+        YurisYstbInstruction(index, index.toLong(), index, name, YurisCommandKind.OTHER, 0, operands, index.toLong())
+
+    private fun textOperand(value: String) = textOperand("LABEL", value)
+
+    private fun textOperand(name: String, value: String) = YurisYstbOperand(
+        index = 0, parameterId = 0, parameterName = name, type = YurisOperandType.STRING,
         assignment = YurisAssignmentOperator.SET, rawBytes = ByteArray(0), textValue = value, expression = emptyList()
     )
+
+    private fun numberOperand(name: String, value: Int) = YurisYstbOperand(
+        index = 0, parameterId = 0, parameterName = name, type = YurisOperandType.INTEGER,
+        assignment = YurisAssignmentOperator.SET, rawBytes = ByteArray(0), textValue = null,
+        expression = listOf(io.github.helterfall.ramen.parser.yuris.YurisExpressionInstruction(0x42, "PUSH_INT8", byteArrayOf(value.toByte())))
+    )
+
+    private fun systemArrayDefinition(id: Int) =
+        io.github.helterfall.ramen.parser.yuris.YurisVariableDefinition(
+            scope = 0,
+            scopeExtension = 0,
+            scriptId = 0,
+            variableId = id,
+            type = io.github.helterfall.ramen.parser.yuris.YurisVariableType.INTEGER,
+            dimensions = listOf(8L),
+            initialInteger = 0L
+        )
 
     private fun label(name: String, scriptId: Int, position: Long) =
         YurisLabel(name, name.hashCode().toLong() and 0xFFFF_FFFFL, position, scriptId, 0, 0)
