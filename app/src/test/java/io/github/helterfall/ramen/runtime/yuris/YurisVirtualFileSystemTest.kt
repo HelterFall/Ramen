@@ -262,8 +262,8 @@ class YurisVirtualFileSystemTest {
 
             entries.forEachIndexed { index, entry ->
                 writeUInt32(0)
-                // v474 stores raw name length XOR 0xFF, without SwapTable.
-                write(encodedNames[index].size xor 0xFF)
+                // v474 swaps the observed seven length pairs before complementing the byte.
+                write(encryptNameLength(encodedNames[index].size, SWAP_474))
                 encodedNames[index].forEach { value ->
                     write((value.toInt() and 0xFF) xor nameXorKey)
                 }
@@ -338,15 +338,17 @@ class YurisVirtualFileSystemTest {
         return bytes
     }
 
-    private fun encryptNameLength(length: Int): Int {
+    private fun encryptNameLength(length: Int): Int = encryptNameLength(length, SWAP_DEFAULT)
+
+    private fun encryptNameLength(length: Int, swapTable: IntArray): Int {
         var mapped = length
-        for (index in SWAP_DEFAULT.indices step 2) {
-            if (length == SWAP_DEFAULT[index]) {
-                mapped = SWAP_DEFAULT[index + 1]
+        for (index in swapTable.indices step 2) {
+            if (length == swapTable[index]) {
+                mapped = swapTable[index + 1]
                 break
             }
-            if (length == SWAP_DEFAULT[index + 1]) {
-                mapped = SWAP_DEFAULT[index]
+            if (length == swapTable[index + 1]) {
+                mapped = swapTable[index]
                 break
             }
         }
@@ -376,6 +378,10 @@ class YurisVirtualFileSystemTest {
         private const val FIXED_HEADER_BYTES = 32
         private const val ENTRY_TAIL_BYTES = 22
         private val CP932: Charset = Charset.forName("windows-31j")
+        private val SWAP_474 = intArrayOf(
+            0x03, 0x48, 0x06, 0x35, 0x09, 0x0B, 0x0C, 0x10,
+            0x0D, 0x13, 0x11, 0x19, 0x15, 0x1B
+        )
         private val SWAP_DEFAULT = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x0C, 0x10, 0x11, 0x19,
             0x1C, 0x1E, 0x09, 0x0B, 0x0D, 0x13, 0x15, 0x1B,
