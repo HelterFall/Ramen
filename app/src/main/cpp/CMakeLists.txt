@@ -865,6 +865,12 @@ ramen_patch_upstream_file(
 )
 ramen_patch_upstream_file(
     "base/ScriptMgnIntf.cpp"
+    [[#include "Application.h"]]
+    [[]]
+    "remove the unused Win32 Application singleton header"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
     [[#include "ApplicationSpecialPath.h"]]
     [[]]
     "remove the Win32-only special path helper; its uses are Win32-only"
