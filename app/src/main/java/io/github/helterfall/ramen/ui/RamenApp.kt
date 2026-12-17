@@ -71,6 +71,7 @@ import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditServic
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditStateStore
 import io.github.helterfall.ramen.library.ExternalGameDirectoryRepository
 import io.github.helterfall.ramen.library.GameRecord
+import io.github.helterfall.ramen.library.LibraryLaunchPolicy
 import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import java.io.File
@@ -1293,6 +1294,12 @@ private fun GameCard(
                         "Доступен ограниченный автономный HTML5-запуск."
                     "UNKNOWN" ->
                         "Движок пока не определён. Запуск недоступен."
+                    "DETECTED_UNSUPPORTED" ->
+                        if (game.engineId == "yu-ris") {
+                            "YU-RIS обнаружен; полная совместимость не подтверждена. Доступен пробный запуск — ошибки ресурсов покажет плеер."
+                        } else {
+                            "Движок распознан, но игровой модуль пока не подключён."
+                        }
                     else ->
                         "Движок распознан, но игровой модуль пока не подключён."
                 },
@@ -1332,9 +1339,10 @@ private fun GameCard(
                     Text("Полный SCAN · сохранить JSON")
                 }
             }
-            if (game.compatibilityStatus == "SUPPORTED_LIMITED" ||
-                ((game.engineId == "system-nnn-spt" || game.engineId == "yu-ris") &&
-                    game.compatibilityStatus == "PARSER_AVAILABLE")
+            if (LibraryLaunchPolicy.shouldShowLaunchButton(
+                    engineId = game.engineId,
+                    compatibilityStatus = game.compatibilityStatus
+                )
             ) {
                 Button(
                     onClick = onLaunch,
