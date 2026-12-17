@@ -11,6 +11,8 @@
 void TVPAndroidSetJavaVm(JavaVM *vm);
 void TVPAndroidMountXp3Provider(JNIEnv *env, jobject provider, const ttstr &archiveName);
 void TVPAndroidUnmountXp3Provider();
+void TVPAndroidMountGameDirectory(const ttstr &absolutePath);
+void TVPAndroidUnmountGameDirectory();
 void TVPAndroidClearArchiveCache();
 void TVPAndroidClearUpstreamArchiveCache();
 
