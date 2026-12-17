@@ -22,6 +22,9 @@
 #include <utility>
 #include <vector>
 
+// Defined by the shared upstream StorageIntf.cpp media manager.
+extern ttstr TVPCurrentMedia;
+
 namespace {
 
 constexpr jsize kMaxEntryBytes = 64 * 1024 * 1024;
