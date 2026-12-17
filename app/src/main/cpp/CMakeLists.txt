@@ -289,6 +289,7 @@ add_library(kirikiri_tvp_system STATIC
     tvp_android/base/SystemServices.cpp
     tvp_android/base/StorageImpl.cpp
     tvp_android/base/ScriptMgnImpl.cpp
+    tvp_android/base/AndroidTvpStubs.cpp
 )
 target_include_directories(kirikiri_tvp_system
     BEFORE PRIVATE
