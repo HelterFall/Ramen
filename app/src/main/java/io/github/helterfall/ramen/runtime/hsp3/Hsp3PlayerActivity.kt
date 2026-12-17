@@ -204,6 +204,14 @@ class Hsp3PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Restart the frame pump after a UI event so an HSP await can be interrupted. */
+    private fun wakeVmForUiEvent() {
+        if (!activityResumed || sessionState.value == null) return
+        frameGeneration += 1
+        mainHandler.removeCallbacks(frameRunner)
+        mainHandler.postDelayed(frameRunner, UI_EVENT_WAKE_DELAY_MS)
+    }
+
     private fun prepareSession(gameDirectory: File, dataDirectory: File): Hsp3RuntimeSession {
         val executables = gameDirectory.walkTopDown()
             .maxDepth(MAX_GAME_SCAN_DEPTH)
