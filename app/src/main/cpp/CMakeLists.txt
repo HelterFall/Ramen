@@ -865,6 +865,15 @@ ramen_patch_upstream_file(
 )
 ramen_patch_upstream_file(
     "base/ScriptMgnIntf.cpp"
+    [[tTJS * TVPGetScriptEngine()
+{
+	return TVPScriptEngine;
+}]]
+    [[// TVPGetScriptEngine is provided by the Android host in SystemServices.cpp.]]
+    "use the Android-owned TJS engine accessor instead of the desktop global"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
     [[#include "Application.h"]]
     [[]]
     "remove the unused Win32 Application singleton header"
