@@ -8,6 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NscripterSceneTraceIOTest {
+    private class MemorySaveStore : NscripterSaveStore {
+        private val slots = HashMap<Int, NscripterSavedGame>()
+        override fun exists(slot: Int): Boolean = slots.containsKey(slot)
+        override fun save(slot: Int, savedGame: NscripterSavedGame) {
+            slots[slot] = savedGame
+        }
+        override fun load(slot: Int): NscripterSavedGame? = slots[slot]
+    }
+
     @Test
     fun traceIsOptInJsonLinesAndCanBeExported() {
         val directory = Files.createTempDirectory("ramen-nscripter-trace").toFile()
