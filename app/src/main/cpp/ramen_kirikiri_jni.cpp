@@ -958,6 +958,18 @@ Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativePre
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeDispatchTouch(
+    JNIEnv *env, jobject /* thiz */, jlong handle, jint action,
+    jfloat x, jfloat y, jint pointerId
+) {
+    NativeRuntime *runtime = GetRuntime(env, handle);
+    if (runtime == nullptr || !std::isfinite(x) || !std::isfinite(y) ||
+        pointerId < 0 || pointerId > 65535) return;
+    runtime->DispatchTouch(action, static_cast<tjs_real>(x), static_cast<tjs_real>(y),
+                           static_cast<tjs_uint32>(pointerId));
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeStartTone(
     JNIEnv *env,
     jobject /* thiz */,
