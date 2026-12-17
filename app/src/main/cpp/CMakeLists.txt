@@ -337,6 +337,62 @@ ramen_patch_upstream_file(
     "avoid truncating the native array pointer to 32 bits"
 )
 
+
+# The upstream resampler has x86-only dispatch and headers. Android uses
+# its portable scalar implementation until an ARM-specific kernel is provided.
+ramen_patch_upstream_file(
+    "visual/gl/ResampleImage.cpp"
+    [[#include "tvpgl_ia32_intf.h"
+#include "DetectCPU.h"]]
+    [[#if !defined(__ANDROID__)
+#include "tvpgl_ia32_intf.h"
+#include "DetectCPU.h"
+#endif]]
+    "guard x86-only resampler headers on Android"
+)
+ramen_patch_upstream_file(
+    "visual/gl/ResampleImage.cpp"
+    [[extern void TVPResampleImageAVX2( const tTVPResampleClipping &clip, const tTVPImageCopyFuncBase* blendfunc,
+	tTVPBaseBitmap *dest, const tTVPRect &destrect, const tTVPBaseBitmap *src, const tTVPRect &srcrect,
+	tTVPBBStretchType type, tjs_real typeopt );
+
+extern void TVPResampleImageSSE2( const tTVPResampleClipping &clip, const tTVPImageCopyFuncBase* blendfunc,
+	tTVPBaseBitmap *dest, const tTVPRect &destrect, const tTVPBaseBitmap *src, const tTVPRect &srcrect,
+	tTVPBBStretchType type, tjs_real typeopt );]]
+    [[#if !defined(__ANDROID__)
+extern void TVPResampleImageAVX2( const tTVPResampleClipping &clip, const tTVPImageCopyFuncBase* blendfunc,
+	tTVPBaseBitmap *dest, const tTVPRect &destrect, const tTVPBaseBitmap *src, const tTVPRect &srcrect,
+	tTVPBBStretchType type, tjs_real typeopt );
+
+extern void TVPResampleImageSSE2( const tTVPResampleClipping &clip, const tTVPImageCopyFuncBase* blendfunc,
+	tTVPBaseBitmap *dest, const tTVPRect &destrect, const tTVPBaseBitmap *src, const tTVPRect &srcrect,
+	tTVPBBStretchType type, tjs_real typeopt );
+#endif]]
+    "guard x86 SIMD resampler declarations on Android"
+)
+ramen_patch_upstream_file(
+    "visual/gl/ResampleImage.cpp"
+    [[	tjs_uint32 CpuFeature = TVPGetCPUType();
+	try {
+		if( (CpuFeature & TVP_CPU_HAS_AVX2) ) {
+			TVPResampleImageAVX2( clip, func, dest, destrect, src, srcrect, type, typeopt );
+		} else if( (CpuFeature & TVP_CPU_HAS_SSE2) ) {
+			TVPResampleImageSSE2( clip, func, dest, destrect, src, srcrect, type, typeopt );
+		} else {]]
+    [[	#if defined(__ANDROID__)
+	try {
+	#else
+	tjs_uint32 CpuFeature = TVPGetCPUType();
+	try {
+		if( (CpuFeature & TVP_CPU_HAS_AVX2) ) {
+			TVPResampleImageAVX2( clip, func, dest, destrect, src, srcrect, type, typeopt );
+		} else if( (CpuFeature & TVP_CPU_HAS_SSE2) ) {
+			TVPResampleImageSSE2( clip, func, dest, destrect, src, srcrect, type, typeopt );
+		} else {
+	#endif]]
+    "use the portable resampler instead of x86 CPU dispatch on Android"
+)
+
 # VideoOverlay remains an explicitly unsupported Android platform service.
 # Keep Window's overlay list bookkeeping but omit the desktop implementation
 # and disconnect callback that depends on its Win32-only leaf class.
