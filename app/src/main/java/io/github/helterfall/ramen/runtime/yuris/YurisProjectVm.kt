@@ -66,6 +66,9 @@ class YurisProjectVm(
 
     val currentScriptId: Int get() = active.scriptId
     val programCounter: Int get() = active.pc
+    val currentScriptSourcePath: String? get() = scripts[active.scriptId]?.sourcePath
+    var lastExecutedScriptSourcePath: String? = null
+        private set
 
     fun startAtLabel(label: String) {
         val target = resolveLabel(label, currentScriptId)
@@ -106,6 +109,7 @@ class YurisProjectVm(
         if (active.pc !in instructions.indices) return returnFromScript()
         val index = active.pc
         val instruction = instructions[index]
+        lastExecutedScriptSourcePath = script.sourcePath
 
         when (instruction.commandName.uppercase()) {
             "IF" -> {

@@ -1,5 +1,7 @@
 package io.github.helterfall.ramen.runtime.yuris
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -55,6 +57,7 @@ import io.github.helterfall.ramen.library.GameRecord
 import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import io.github.helterfall.ramen.parser.yuris.YurisYscmParser
+import io.github.helterfall.ramen.parser.yuris.YurisYscfgParser
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrParser
 import io.github.helterfall.ramen.parser.yuris.YurisYscdParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
@@ -95,7 +98,8 @@ private data class YurisPlayerUiState(
     val flashColor: Int? = null,
     val waitingForInput: Boolean = false,
     val finished: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val diagnosticLog: String = ""
 )
 
 /**
@@ -105,6 +109,7 @@ private data class YurisPlayerUiState(
 class YurisPlayerActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val uiState = mutableStateOf(YurisPlayerUiState())
+    private val diagnostics = YurisRuntimeDiagnosticLog()
     private lateinit var worker: ExecutorService
     private var runtime: YurisProjectVm? = null
     private var saveStore: YurisSaveStore? = null
@@ -154,7 +159,8 @@ class YurisPlayerActivity : ComponentActivity() {
                     onToggleHistory = { open ->
                         uiState.value = uiState.value.copy(showHistory = open)
                     },
-                    onExit = ::finish
+                    onExit = ::finish,
+                    onCopyDiagnostics = ::copyDiagnostics
                 )
             }
         }
@@ -170,10 +176,12 @@ class YurisPlayerActivity : ComponentActivity() {
                     }
                 }
                 .onFailure { failure ->
+                    diagnostics.recordFailure(failure)
                     mainHandler.post {
                         uiState.value = YurisPlayerUiState(
                             status = "Не удалось запустить игру",
-                            error = failure.message ?: failure.javaClass.simpleName
+                            error = failure.message ?: failure.javaClass.simpleName,
+                            diagnosticLog = diagnostics.render()
                         )
                     }
                 }
@@ -181,19 +189,10 @@ class YurisPlayerActivity : ComponentActivity() {
     }
 
     private fun prepareRuntime(gameDirectory: File, gameId: String): Pair<YurisProjectVm, List<File>> {
-        val roots = mutableListOf(gameDirectory)
-        val archives = gameDirectory.walkTopDown().maxDepth(3)
-            .filter { it.isFile && it.extension.equals("ypf", true) }
-            .take(MAX_ARCHIVES)
-            .toList()
-        archives.forEachIndexed { index, archiveFile ->
-            val destination = File(cacheDir, "yuris-" + gameId + "-" + index)
-            FileRandomAccessSource(archiveFile).use { source ->
-                val archive = YurisYpfArchiveParser().parse(source)
-                YurisYpfArchiveParser().extractAll(source, archive, destination)
-            }
-            roots += destination
-        }
+        val mounted = YurisVirtualFileSystem(maxArchives = MAX_ARCHIVES)
+            .mount(gameDirectory, cacheDir, gameId)
+        diagnostics.setArchiveLog(mounted.archiveLog)
+        val roots = mounted.roots
 
         val files = roots.flatMap { root ->
             root.walkTopDown().maxDepth(MAX_RESOURCE_DEPTH)
@@ -206,6 +205,25 @@ class YurisPlayerActivity : ComponentActivity() {
                 .filter { it.length() in 4..limit && hasMagic(it, magic) }
                 .mapNotNull { file -> readBounded(file, limit)?.let { file to it } }
                 .toList()
+
+        val yscfg = readWithMagic("YSCF", MAX_METADATA_BYTES).firstOrNull()
+        if (yscfg == null) {
+            diagnostics.recordMetadata("yscfg.ybn", "YSCF signature not found.")
+        } else {
+            runCatching { YurisYscfgParser().parse(yscfg.second) }
+                .onSuccess { config ->
+                    diagnostics.recordMetadata(
+                        yscfg.first.name,
+                        "YSCF v${config.version}, ${config.screenWidth}x${config.screenHeight}, caption='${config.caption}'"
+                    )
+                }
+                .onFailure { failure ->
+                    diagnostics.recordMetadata(
+                        yscfg.first.name,
+                        "WARN: extracted but could not parse YSCF: ${failure.message ?: failure.javaClass.simpleName}"
+                    )
+                }
+        }
 
         val commandMetadataBytes = readWithMagic("YSCM", MAX_METADATA_BYTES).firstOrNull()?.second
             ?: throw IOException("Не найден YSCM со списком команд сценария.")
@@ -220,7 +238,8 @@ class YurisPlayerActivity : ComponentActivity() {
                 version = table.version,
                 variables = table.variables.filter { definition ->
                     definition.scope == GLOBAL_SCOPE ||
-                        (table.version >= 481L && definition.scopeExtension == SYSTEM_SCOPE_EXTENSION)
+                        definition.scope == SYSTEM_SCOPE ||
+                        definition.scopeExtension == SYSTEM_SCOPE_EXTENSION
                 }
             )
         }
@@ -256,6 +275,12 @@ class YurisPlayerActivity : ComponentActivity() {
                 throw IOException("Повторяется индекс YSTL для сценария " + scriptId + ".")
             }
             val program = YurisYstbBytecodeParser().parse(bytes, commandTable)
+            diagnostics.recordScriptLoaded(
+                fileName = file.name,
+                version = program.version,
+                instructionCount = program.instructions.size,
+                xorKey = program.encryptionKey
+            )
             modules[scriptId] = YurisProjectScript(
                 scriptId = scriptId,
                 sourcePath = ystlEntry?.sourcePath ?: file.name,
@@ -283,6 +308,7 @@ class YurisPlayerActivity : ComponentActivity() {
             ?: modules.keys.minOrNull()
             ?: throw IOException("Не удалось определить стартовый YSTB.")
 
+        diagnostics.recordMetadata("YSTL/YSTB", "Loaded ${modules.size} compiled script(s); entry script id=$entryScriptId.")
         val vm = YurisProjectVm(
             scripts = modules,
             variables = variables,
@@ -299,9 +325,18 @@ class YurisPlayerActivity : ComponentActivity() {
         if (uiState.value.finished || uiState.value.error != null) return
         uiState.value = uiState.value.copy(waitingForInput = false, status = "Выполнение сценария…")
         worker.execute {
-            val event = runCatching { current.runUntilEvent(MAX_STEPS_PER_TICK) }
-                .getOrElse { YurisRuntimeEvent.RuntimeError(it.message ?: "Неизвестная ошибка VM") }
-            mainHandler.post { handleEvent(event) }
+            val event = try {
+                current.runUntilEvent(MAX_STEPS_PER_TICK)
+            } catch (failure: Exception) {
+                diagnostics.recordFailure(failure)
+                diagnostics.markLastExecuted(current.lastExecutedScriptSourcePath)
+                YurisRuntimeEvent.RuntimeError(failure.message ?: "Неизвестная ошибка VM")
+            }
+            diagnostics.markLastExecuted(current.lastExecutedScriptSourcePath)
+            mainHandler.post {
+                uiState.value = uiState.value.copy(diagnosticLog = diagnostics.render())
+                handleEvent(event)
+            }
         }
     }
 
@@ -351,10 +386,13 @@ class YurisPlayerActivity : ComponentActivity() {
                             }
                         }
                         .onFailure { failure ->
+                            diagnostics.recordFailure(failure)
+                            diagnostics.markLastExecuted(runtime?.lastExecutedScriptSourcePath)
                             mainHandler.post {
                                 uiState.value = uiState.value.copy(
                                     status = "Не удалось загрузить изображение",
-                                    error = failure.message
+                                    error = failure.message,
+                                    diagnosticLog = diagnostics.render()
                                 )
                             }
                         }
@@ -408,10 +446,12 @@ class YurisPlayerActivity : ComponentActivity() {
             is YurisRuntimeEvent.SaveRequested -> saveGame(event.slot, resumeAfterSave = true)
             is YurisRuntimeEvent.LoadRequested -> loadGame(event.slot)
             is YurisRuntimeEvent.RuntimeError -> {
+                diagnostics.recordRuntimeMessage(event.message)
                 uiState.value = uiState.value.copy(
                     status = "Выполнение остановлено",
                     error = event.message,
-                    waitingForInput = false
+                    waitingForInput = false,
+                    diagnosticLog = diagnostics.render()
                 )
             }
             is YurisRuntimeEvent.Unsupported -> {
@@ -551,6 +591,12 @@ class YurisPlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun copyDiagnostics() {
+        val logText = uiState.value.diagnosticLog.ifBlank { diagnostics.render() }
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("YU-RIS diagnostics", logText))
+    }
+
     private fun findAsset(rawName: String): File {
         val name = rawName.replace('\\', '/').trimStart('/')
         if (name.isBlank() || name.split('/').any { it == ".." }) {
@@ -604,6 +650,7 @@ class YurisPlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_GAME_ID = "io.github.helterfall.ramen.extra.GAME_ID"
         private const val GLOBAL_SCOPE = 1
+        private const val SYSTEM_SCOPE = 0
         private const val SYSTEM_SCOPE_EXTENSION = 0
         private const val MAX_PROJECT_SCRIPTS = 4_096
         private const val MAX_HISTORY_ENTRIES = 500
@@ -629,7 +676,8 @@ private fun YurisPlayerScreen(
     onLoad: () -> Unit,
     onMenuChoice: (YurisMenuOption) -> Unit,
     onToggleHistory: (Boolean) -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    onCopyDiagnostics: () -> Unit
 ) {
     BackHandler(onBack = {
         if (state.showHistory) onToggleHistory(false) else onExit()
@@ -711,7 +759,29 @@ private fun YurisPlayerScreen(
                         }
                     }
                 }
-                if (state.message.isNotEmpty() || state.error != null) {
+                if (state.error != null) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center)
+                            .fillMaxWidth(0.96f)
+                            .heightIn(max = 560.dp)
+                            .background(Color(0xF21A1E25), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Ошибка запуска / выполнения", color = Color(0xFFF2B766), fontWeight = FontWeight.Bold)
+                        Text(state.error, color = Color(0xFFF4F1EA), fontSize = 16.sp)
+                        Text("Диагностический лог", color = Color(0xFFF2B766), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            state.diagnosticLog.ifBlank { "Диагностика пока пуста." },
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                            color = Color(0xFFD3D7DF),
+                            fontSize = 10.sp
+                        )
+                        Button(onClick = onCopyDiagnostics, modifier = Modifier.fillMaxWidth()) {
+                            Text("Скопировать диагностику")
+                        }
+                    }
+                } else if (state.message.isNotEmpty()) {
                     Column(
                         modifier = Modifier.align(Alignment.BottomCenter)
                             .fillMaxWidth()
@@ -720,11 +790,7 @@ private fun YurisPlayerScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         state.speaker?.let { Text(it, color = Color(0xFFF2B766), fontWeight = FontWeight.Bold) }
-                        Text(
-                            state.error ?: state.message,
-                            color = Color(0xFFF4F1EA),
-                            fontSize = 18.sp
-                        )
+                        Text(state.message, color = Color(0xFFF4F1EA), fontSize = 18.sp)
                     }
                 }
             }

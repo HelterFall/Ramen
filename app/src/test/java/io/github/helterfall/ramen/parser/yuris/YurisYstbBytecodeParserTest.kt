@@ -27,6 +27,19 @@ class YurisYstbBytecodeParserTest {
     }
 
     @Test
+    fun detectsCommercialVersion490SplitTableXorKeyFromLineNumbers() {
+        val customKey = 0x12AB34CDL
+        val bytes = createSplitScript(version = 490, key = customKey)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, commandTable())
+
+        assertEquals(490L, parsed.version)
+        assertEquals(customKey, parsed.encryptionKey)
+        assertEquals("Hello", parsed.instructions.first().operands.single().textValue)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), parsed.instructions.map { it.lineNumber })
+    }
+
+    @Test
     fun parsesLegacyInlineCommandStreamAndWordText() {
         val yscm = YurisYscmTable(
             version = 200,
@@ -120,7 +133,7 @@ class YurisYstbBytecodeParserTest {
         val operands: List<Descriptor>
     )
 
-    private fun createSplitScript(): ByteArray {
+    private fun createSplitScript(version: Long = 300L, key: Long = KEY_290): ByteArray {
         val expressions = ByteArrayOutputStream()
         fun expression(bytes: ByteArray): Descriptor {
             val offset = expressions.size()
@@ -174,14 +187,14 @@ class YurisYstbBytecodeParserTest {
         val argumentSection = descriptorBytes.toByteArray()
         val expressionSection = expressions.toByteArray()
         val lineSection = lineBytes.toByteArray()
-        xor(commandSection, KEY_290)
-        xor(argumentSection, KEY_290)
-        xor(expressionSection, KEY_290)
-        xor(lineSection, KEY_290)
+        xor(commandSection, key)
+        xor(argumentSection, key)
+        xor(expressionSection, key)
+        xor(lineSection, key)
 
         return ByteArrayOutputStream().apply {
             write("YSTB".toByteArray(Charsets.US_ASCII))
-            writeUInt32(300)
+            writeUInt32(version)
             writeUInt32(instructions.size.toLong())
             writeUInt32(commandSection.size.toLong())
             writeUInt32(argumentSection.size.toLong())

@@ -58,7 +58,11 @@ class YurisYsvrParser(
         val variables = ArrayList<YurisVariableDefinition>(count)
         repeat(count) {
             val scope = reader.readUInt8()
-            val scopeExtension = if (version >= VERSION_SCOPE_EXTENSION) reader.readUInt8() else null
+            // Commercial YU-RIS 490 titles such as Fraternite retain the public
+            // pre-481 YSVR record layout despite the higher numeric version.
+            val scopeExtension = if (version >= VERSION_SCOPE_EXTENSION && version != VERSION_V490_PRE_481) {
+                reader.readUInt8()
+            } else null
             val scriptId = reader.readUInt16()
             val variableId = reader.readUInt16()
             val typeCode = reader.readUInt8()
@@ -154,6 +158,7 @@ class YurisYsvrParser(
 
     companion object {
         private const val VERSION_SCOPE_EXTENSION = 481L
+        private const val VERSION_V490_PRE_481 = 490L
         private val MAGIC = "YSVR".toByteArray(Charsets.US_ASCII)
     }
 }

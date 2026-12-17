@@ -44,6 +44,29 @@ class YurisYsvrParserTest {
     }
 
     @Test
+    fun readsVersion490CommercialPre481RecordLayoutWithoutScopeExtension() {
+        val bytes = ByteArrayOutputStream().also { out ->
+            val data = DataOutputStream(out)
+            data.writeBytes("YSVR")
+            writeLeInt(data, 490)
+            writeLeShort(data, 1)
+            data.writeByte(0) // Legacy system scope.
+            writeLeShort(data, 0)
+            writeLeShort(data, 9)
+            data.writeByte(0) // NONE
+            data.writeByte(0) // no dimensions
+        }.toByteArray()
+
+        val table = YurisYsvrParser().parse(bytes)
+
+        assertEquals(490L, table.version)
+        assertEquals(1, table.variables.size)
+        assertEquals(0, table.variables.single().scope)
+        assertEquals(null, table.variables.single().scopeExtension)
+        assertEquals(9, table.variables.single().variableId)
+    }
+
+    @Test
     fun rejectsOutOfRangeArrayDimensions() {
         val bytes = ByteArrayOutputStream().also { out ->
             val data = DataOutputStream(out)

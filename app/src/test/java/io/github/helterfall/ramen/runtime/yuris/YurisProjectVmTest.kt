@@ -20,8 +20,10 @@ class YurisProjectVmTest {
         val vm = YurisProjectVm(scripts, YurisVariableStore(), listOf(label("HELPER", 1, 0)), 0)
         assertEquals("subroutine", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
         assertEquals(1, vm.currentScriptId)
+        assertEquals("helper.yst", vm.lastExecutedScriptSourcePath)
         assertEquals("after", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
         assertEquals(0, vm.currentScriptId)
+        assertEquals("main.yst", vm.lastExecutedScriptSourcePath)
         assertEquals(YurisRuntimeEvent.Finished, vm.runUntilEvent())
     }
 

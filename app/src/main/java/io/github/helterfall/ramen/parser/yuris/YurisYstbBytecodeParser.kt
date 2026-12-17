@@ -123,12 +123,81 @@ class YurisYstbBytecodeParser(
         val key = encryptionKeyOverride ?: defaultKey(header.version)
         if (key !in 0L..UINT32_MASK) throw IOException("The YSTB XOR key must be an unsigned DWORD.")
 
-        return when (header.layout) {
-            YurisYstbLayout.SPLIT_COMMAND_ARGUMENT_TABLES ->
+        if (encryptionKeyOverride != null || header.layout == YurisYstbLayout.LEGACY_COMMAND_STREAM) {
+            return if (header.layout == YurisYstbLayout.SPLIT_COMMAND_ARGUMENT_TABLES) {
                 parseSplitTables(bytes, header, yscm, key)
-            YurisYstbLayout.LEGACY_COMMAND_STREAM ->
+            } else {
                 parseLegacyStream(bytes, header, yscm, key)
+            }
         }
+
+        // Public titles use the version-derived key. Some commercial v490 builds
+        // use a title-specific key; for split tables it can be recovered from the
+        // early line-number records, whose high three bytes are often zero.
+        val publicProgram = runCatching { parseSplitTables(bytes, header, yscm, key) }
+        if (publicProgram.getOrNull()?.let(::hasPlausibleLineNumbers) == true) {
+            return publicProgram.getOrThrow()
+        }
+
+        var bestGuessedProgram: YurisYstbProgram? = null
+        var bestRecognizedCommands = -1
+        for (candidate in guessSplitEncryptionKeys(bytes, header)) {
+            if (candidate == key) continue
+            val decoded = runCatching { parseSplitTables(bytes, header, yscm, candidate) }.getOrNull()
+                ?: continue
+            if (!hasPlausibleLineNumbers(decoded)) continue
+            val recognizedCommands = decoded.instructions.count { instruction ->
+                instruction.commandName != "UNKNOWN_${instruction.opcode}"
+            }
+            if (recognizedCommands > bestRecognizedCommands) {
+                bestGuessedProgram = decoded
+                bestRecognizedCommands = recognizedCommands
+            }
+            if (recognizedCommands == decoded.instructions.size && recognizedCommands > 0) break
+        }
+
+        return bestGuessedProgram ?: publicProgram.getOrElse {
+            parseSplitTables(bytes, header, yscm, key)
+        }
+    }
+
+    private fun guessSplitEncryptionKeys(source: ByteArray, header: YurisYstbHeader): Set<Long> {
+        val lineOffset = header.lineNumberSectionOffsetBytes
+            ?: return emptySet()
+        if (header.lineNumberSectionSizeBytes < 4L) return emptySet()
+        val rawLines = section(source, lineOffset, header.lineNumberSectionSizeBytes)
+        val candidates = LinkedHashSet<Long>()
+        val sampleCount = minOf(16, rawLines.size / 4)
+        for (index in 0 until sampleCount) {
+            val offset = index * 4
+            val second = rawLines[offset + 1].toLong() and 0xFFL
+            val third = rawLines[offset + 2].toLong() and 0xFFL
+            val fourth = rawLines[offset + 3].toLong() and 0xFFL
+            val upperBytes = (second shl 16) or (third shl 8) or fourth
+            for (firstByte in 0..0xFF) {
+                val candidate = (firstByte.toLong() shl 24) or upperBytes
+                if (hasPlausibleLineNumbers(rawLines, candidate)) candidates += candidate
+            }
+        }
+        return candidates
+    }
+
+    private fun hasPlausibleLineNumbers(rawLines: ByteArray, key: Long): Boolean {
+        val count = minOf(16, rawLines.size / 4)
+        if (count == 0) return false
+        var previous = -1L
+        repeat(count) { index ->
+            val line = readUInt32(rawLines, index * 4) xor key
+            if (line > MAX_PLAUSIBLE_LINE_NUMBER || (index > 0 && line < previous)) return false
+            previous = line
+        }
+        return true
+    }
+
+    private fun hasPlausibleLineNumbers(program: YurisYstbProgram): Boolean {
+        val lines = program.instructions.take(16).map { it.lineNumber }
+        if (lines.isEmpty() || lines.any { it > MAX_PLAUSIBLE_LINE_NUMBER }) return false
+        return lines.zipWithNext().all { (previous, next) -> next >= previous }
     }
 
     private fun parseSplitTables(
@@ -454,6 +523,7 @@ class YurisYstbBytecodeParser(
         private const val VERSION_290 = 290L
         private const val KEY_200 = 0x07B4024AL
         private const val KEY_290 = 0xD36FAC96L
+        private const val MAX_PLAUSIBLE_LINE_NUMBER = 1_000_000L
         private const val UINT32_MASK = 0xFFFF_FFFFL
         private fun defaultKey(version: Long) = if (version >= VERSION_290) KEY_290 else KEY_200
         private val CP932 = Charset.forName("windows-31j")

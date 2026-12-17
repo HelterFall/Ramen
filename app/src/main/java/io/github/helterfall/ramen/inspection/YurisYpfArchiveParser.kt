@@ -99,7 +99,16 @@ class YurisYpfArchiveParser(
 
         val parsedEntries = ArrayList<YurisYpfEntry>(entryCountValue.toInt())
         var cursor = HEADER_SIZE_BYTES
-        val resolvedNameXorKey = nameXorKey ?: defaultNameXorKey(version)
+        // Some commercial builds (including titles reporting v490) use a per-title
+        // filename XOR byte. Recover it from a known extension before decoding any names.
+        val detectedNameXorKey = nameXorKey ?: guessNameXorKey(
+            source = source,
+            entryCount = entryCountValue.toInt(),
+            directoryEnd = dataRegionOffset,
+            tailBytes = tailBytes,
+            version = version
+        )
+        val resolvedNameXorKey = nameXorKey ?: detectedNameXorKey ?: defaultNameXorKey(version)
 
         repeat(entryCountValue.toInt()) {
             requireRange(cursor, 5L, dataRegionOffset, "The YPF entry header is truncated.")
@@ -339,6 +348,53 @@ class YurisYpfArchiveParser(
         return value
     }
 
+    private fun guessNameXorKey(
+        source: ReadOnlyRandomAccessSource,
+        entryCount: Int,
+        directoryEnd: Long,
+        tailBytes: Int,
+        version: Long
+    ): Int? {
+        var cursor = HEADER_SIZE_BYTES
+        repeat(entryCount) {
+            requireRange(cursor, 5L, directoryEnd, "The YPF entry header is truncated.")
+            val nameLength = decryptNameLength(readUInt8(source, cursor + 4L), version)
+            if (nameLength <= 0) return null
+            cursor += 5L
+            requireRange(
+                cursor,
+                nameLength.toLong() + tailBytes.toLong(),
+                directoryEnd,
+                "A YPF entry extends beyond the directory."
+            )
+            val encryptedName = ByteArray(nameLength)
+            source.readFullyAt(cursor, encryptedName)
+            guessNameXorKey(encryptedName)?.let { return it }
+            cursor += nameLength.toLong() + tailBytes.toLong()
+        }
+        return null
+    }
+
+    private fun guessNameXorKey(encryptedName: ByteArray): Int? {
+        for (extension in KNOWN_FILE_EXTENSIONS) {
+            val dotOffset = encryptedName.size - extension.length - 1
+            if (dotOffset < 0) continue
+            val key = ((encryptedName[dotOffset].toInt() and 0xFF) xor '.'.code) and 0xFF
+            val decodedBytes = ByteArray(encryptedName.size) { index ->
+                ((encryptedName[index].toInt() and 0xFF) xor key).toByte()
+            }
+            val decoded = runCatching {
+                CP932.decode(ByteBuffer.wrap(decodedBytes)).toString()
+            }.getOrNull() ?: continue
+            if (decoded.endsWith(".$extension", ignoreCase = true) &&
+                decoded.none { it == '\uFFFD' || it.isISOControl() }
+            ) {
+                return key
+            }
+        }
+        return null
+    }
+
     private fun defaultNameXorKey(version: Long): Int = when (version) {
         VERSION_290 -> 0xBF
         VERSION_500 -> 0xC9
@@ -418,6 +474,10 @@ class YurisYpfArchiveParser(
         private val MAGIC = byteArrayOf('Y'.code.toByte(), 'P'.code.toByte(), 'F'.code.toByte(), 0)
         private val CP932: Charset = Charset.forName("windows-31j")
         private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:")
+        private val KNOWN_FILE_EXTENSIONS = setOf(
+            "ybn", "ystb", "bmp", "png", "jpg", "jpeg", "gif", "wav",
+            "ogg", "psd", "ycg", "psb", "avi", "txt", "dat", "bin"
+        )
         private val SWAP_TABLE_DEFAULT = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x0C, 0x10, 0x11, 0x19,
             0x1C, 0x1E, 0x09, 0x0B, 0x0D, 0x13, 0x15, 0x1B,
