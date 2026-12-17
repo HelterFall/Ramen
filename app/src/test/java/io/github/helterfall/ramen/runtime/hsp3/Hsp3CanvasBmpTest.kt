@@ -164,7 +164,7 @@ class Hsp3CanvasBmpTest {
 
     @Test
     fun screenZeroPresentationIsInvalidatedByVisibleDrawingAndAssetCommands() {
-        val splash = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val splash = Bitmap.createBitmap(16, 12, Bitmap.Config.ARGB_8888)
         val splashBytes = try {
             splash.eraseColor(Color.BLUE)
             java.io.ByteArrayOutputStream().use { output ->
@@ -227,7 +227,7 @@ class Hsp3CanvasBmpTest {
             renderer.picload("splash.png", 0)
             assertTrue(renderer.presentationRevision() > beforePicload)
             renderer.draw(Canvas(target))
-            assertEquals(Color.BLUE, target.getPixel(3, 3))
+            assertEquals(Color.BLUE, target.getPixel(0, 0))
 
             // redraw 0 suspends visible publication; drawing commands still
             // update the backing bitmap and redraw 1 publishes that new frame.
