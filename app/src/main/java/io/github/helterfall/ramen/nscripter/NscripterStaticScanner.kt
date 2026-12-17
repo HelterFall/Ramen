@@ -459,7 +459,7 @@ class NscripterStaticScanner(
 
     companion object {
         private val ARCHIVE_ONLY_SCRIPT_MARKERS = setOf(
-            "0.txt", "00.txt", "nscr_sec.dat", "nscript.___", "nscript.dat", "onscript.nt2", "onscript.nt3"
+            "0.utf", "0.txt", "00.txt", "nscr_sec.dat", "nscript.___", "nscript.dat", "onscript.nt2", "onscript.nt3"
         )
         private const val SPB_COMPRESSION = 1
         private val EXTRA_ARCHIVE_NAME_PATTERN = Regex("^arc([1-9])?\\.nsa$", RegexOption.IGNORE_CASE)
