@@ -244,7 +244,8 @@ class Hsp3CanvasBmpTest {
             assertTrue(renderer.presentationRevision() > frozenRevision)
             target.eraseColor(Color.BLACK)
             renderer.draw(Canvas(target))
-            assertEquals(Color.RED, target.getPixel(3, 3))
+            assertEquals(Color.RED, target.getPixel(1, 1))
+            assertEquals(Color.BLUE, target.getPixel(3, 3))
         } finally {
             target.recycle()
             renderer.close()
