@@ -31,6 +31,26 @@ class DpmxContainerParserTest {
     }
 
     @Test
+    fun findsBothLauncherAndMainGameDpmxAndSelectsResourceContainer() {
+        val bytes = createPeWithTwoDpmxContainers()
+        withSource(bytes) { source ->
+            val parser = DpmxContainerParser()
+            val candidates = parser.parseAll(source)
+
+            assertEquals(2, candidates.size)
+            assertEquals(0x25000L, candidates[0].overlayOffset)
+            assertEquals(0, candidates[0].fileCount)
+            assertEquals(0x27000L, candidates[1].overlayOffset)
+            assertEquals(2, candidates[1].fileCount)
+            assertTrue(candidates[1].totalResourceBytes > 0L)
+            val selected = parser.parse(source)
+            assertEquals(0x27000L, selected.overlayOffset)
+            assertNotNull(selected.findEntry("start.ax"))
+            assertNotNull(selected.findEntry("graphic.bmp"))
+        }
+    }
+
+    @Test
     fun findsDpmxBeyondFormer64KiBOverlayLimit() {
         val payload = byteArrayOf(7, 8, 9)
         val fixture = createPeDpmxFixture(
@@ -302,6 +322,57 @@ class DpmxContainerParserTest {
             assertEquals(DpmxKeyResolution.Method.SIGNATURE_AUTODETECT, resolution!!.method)
             assertEquals(expected, resolution.key)
         }
+    }
+
+    private fun createPeWithTwoDpmxContainers(): ByteArray {
+        val launcherOffset = 0x25000
+        val gameOffset = 0x27000
+        val dataOffset = 0x80
+        val script = ByteArray(0x40) { (it + 1).toByte() }
+        val bitmap = ByteArray(0x60) { (it + 3).toByte() }
+        val bitmapRelativeOffset = script.size
+        val bytes = ByteArray(gameOffset + dataOffset + bitmapRelativeOffset + bitmap.size)
+
+        bytes[0] = 'M'.code.toByte()
+        bytes[1] = 'Z'.code.toByte()
+        putUInt32(bytes, 0x3C, 0x80L)
+        "PE\u0000\u0000".toByteArray(Charsets.US_ASCII).copyInto(bytes, 0x80)
+        putUInt16(bytes, 0x86, 1)
+        putUInt16(bytes, 0x94, 0xE0)
+        val optionalHeader = 0x98
+        putUInt16(bytes, optionalHeader, 0x10B)
+        putUInt32(bytes, optionalHeader + 28, 0x00400000L)
+        val sectionHeader = optionalHeader + 0xE0
+        ".data".toByteArray(Charsets.US_ASCII).copyInto(bytes, sectionHeader)
+        putUInt32(bytes, sectionHeader + 8, 0x200L)
+        putUInt32(bytes, sectionHeader + 12, 0x1000L)
+        putUInt32(bytes, sectionHeader + 16, 0x200L)
+        putUInt32(bytes, sectionHeader + 20, 0x200L)
+
+        // The small launcher container has a valid empty table and no resources.
+        "DPMX".toByteArray(Charsets.US_ASCII).copyInto(bytes, launcherOffset)
+        putUInt32(bytes, launcherOffset + 4, dataOffset.toLong())
+        putUInt32(bytes, launcherOffset + 8, 0L)
+        putUInt32(bytes, launcherOffset + 12, 0L)
+
+        // The main archive starts after the launcher's reserved span.
+        "DPMX".toByteArray(Charsets.US_ASCII).copyInto(bytes, gameOffset)
+        putUInt32(bytes, gameOffset + 4, dataOffset.toLong())
+        putUInt32(bytes, gameOffset + 8, 2L)
+        putUInt32(bytes, gameOffset + 12, 0L)
+
+        fun writeEntry(index: Int, name: String, key: Long, relativeOffset: Int, payload: ByteArray) {
+            val record = gameOffset + 16 + index * 32
+            name.toByteArray(Charsets.US_ASCII).copyInto(bytes, record)
+            putUInt32(bytes, record + 16, 0xFFFF_FFFFL)
+            putUInt32(bytes, record + 20, key)
+            putUInt32(bytes, record + 24, relativeOffset.toLong())
+            putUInt32(bytes, record + 28, payload.size.toLong())
+            payload.copyInto(bytes, gameOffset + dataOffset + relativeOffset)
+        }
+        writeEntry(0, "start.ax", 0x11111111L, 0, script)
+        writeEntry(1, "graphic.bmp", 0x22222222L, bitmapRelativeOffset, bitmap)
+        return bytes
     }
 
     private fun validHspHeader(version: Long = 0x0301L): ByteArray {

@@ -36,6 +36,51 @@ object PeOverlayScanner {
         }
     }
 
+    /**
+     * Finds every matching signature across a PE image or overlay. Chunked reads
+     * retain signature overlap at buffer boundaries and never load the whole EXE.
+     */
+    internal fun findSignatures(
+        source: ReadOnlyRandomAccessSource,
+        scanStart: Long,
+        signature: ByteArray,
+        maxSearchBytes: Long,
+        acceptCandidate: (Long) -> Boolean
+    ): List<Long> {
+        if (signature.isEmpty()) throw IllegalArgumentException("A signature cannot be empty.")
+        require(maxSearchBytes > 0L)
+        if (scanStart < 0L || scanStart > source.sizeBytes) {
+            throw IOException("The PE signature scan start lies outside the file.")
+        }
+        val availableCandidates = source.sizeBytes - scanStart - signature.size.toLong() + 1L
+        if (availableCandidates <= 0L) return emptyList()
+        var remaining = minOf(maxSearchBytes, availableCandidates)
+        var chunkOffset = scanStart
+        val scanBufferSize = 64 * 1024
+        val matches = mutableListOf<Long>()
+        while (remaining > 0L) {
+            val candidateCount = minOf(scanBufferSize.toLong(), remaining).toInt()
+            val bytes = ByteArray(candidateCount + signature.size - 1)
+            source.readFullyAt(chunkOffset, bytes)
+            for (index in 0 until candidateCount) {
+                var matchesSignature = true
+                for (signatureIndex in signature.indices) {
+                    if (bytes[index + signatureIndex] != signature[signatureIndex]) {
+                        matchesSignature = false
+                        break
+                    }
+                }
+                if (matchesSignature) {
+                    val absoluteOffset = chunkOffset + index.toLong()
+                    if (acceptCandidate(absoluteOffset)) matches += absoluteOffset
+                }
+            }
+            chunkOffset += candidateCount.toLong()
+            remaining -= candidateCount.toLong()
+        }
+        return matches
+    }
+
     internal fun findSignature(
         source: ReadOnlyRandomAccessSource,
         overlayStart: Long,

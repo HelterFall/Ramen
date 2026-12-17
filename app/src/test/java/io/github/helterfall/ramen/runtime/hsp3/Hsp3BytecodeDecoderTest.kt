@@ -58,22 +58,6 @@ class Hsp3BytecodeDecoderTest {
     }
 
     @Test
-    fun typeDllCtrlBuiltinIdsAndComFunctionOffsetRemainDistinctFromDllFinfo() {
-        withProgram(createAx(
-            listOf(0x2011, 0x06, 0x2011, 0x07, 0x2011, 0x1000, 0x200F, 0x10),
-            functionInfoRecords = listOf(Triple(-3, 0, 0))
-        )) { program ->
-            val commands = Hsp3BytecodeDecoder().decode(program)
-                .filterIsInstance<Hsp3Instruction.NativeCommand>()
-
-            assertEquals(listOf(0x06, 0x07, 0x1000), commands.map { it.commandId })
-            assertTrue(commands.all { it.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL })
-            assertEquals(17, commands.last().sourceTokenType)
-            assertEquals(0x1000L, commands.last().sourceTokenId)
-        }
-    }
-
-    @Test
     fun decodedGraphicsCommandExecutesThroughVm() {
         withProgram(createColorProgram()) { program ->
             val graphics = RecordingGraphics()

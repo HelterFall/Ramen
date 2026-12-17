@@ -82,6 +82,17 @@ data class DpmxContainer(
         require(entry in entries) { "Entry does not belong to this DPMX container." }
         return DpmxEntryInputStream(source, entry.absoluteOffset, entry.sizeBytes)
     }
+
+    /** Sum of unpacked entry extents; useful for distinguishing empty launchers. */
+    val totalResourceBytes: Long
+        get() = entries.fold(0L) { total, entry -> total + entry.sizeBytes }
+
+    /** Approximate span from this archive header through its final resource byte. */
+    val containerSizeBytes: Long
+        get() = maxOf(
+            dataOffset,
+            entries.maxOfOrNull { dataOffset + it.relativeOffset + it.sizeBytes } ?: dataOffset
+        )
 }
 
 /**
@@ -101,13 +112,20 @@ class DpmxContainerParser(
     }
 
     @Throws(IOException::class)
-    fun parse(file: File): DpmxContainer {
+    fun parse(file: File): DpmxContainer = selectPrimary(parseAll(file))
+
+    /** Returns every structurally valid DPMX candidate in ascending file-offset order. */
+    @Throws(IOException::class)
+    fun parseAll(file: File): List<DpmxContainer> {
         if (!file.isFile) throw IOException("The executable is not a regular file.")
-        FileRandomAccessSource(file).use { source -> return parse(source) }
+        FileRandomAccessSource(file).use { source -> return parseAll(source) }
     }
 
     @Throws(IOException::class)
-    fun parse(source: ReadOnlyRandomAccessSource): DpmxContainer {
+    fun parse(source: ReadOnlyRandomAccessSource): DpmxContainer = selectPrimary(parseAll(source))
+
+    @Throws(IOException::class)
+    fun parseAll(source: ReadOnlyRandomAccessSource): List<DpmxContainer> {
         if (source.sizeBytes < DOS_HEADER_SIZE) throw IOException("The PE file is shorter than a DOS header.")
         val dosHeader = readBytes(source, 0L, DOS_HEADER_SIZE)
         if (readUInt16(dosHeader, 0) != DOS_MAGIC) throw IOException("The executable does not have an MZ signature.")
@@ -160,26 +178,69 @@ class DpmxContainerParser(
         }
 
         val executableMetadata = findExecutableMetadata(source)
-        val metadataOffset = executableMetadata?.dpmOffset
-            ?.takeIf { candidate -> isPlausibleDpmxCandidate(source, candidate) }
-        val lastSectionRawEnd = overlayOffset
-        overlayOffset = metadataOffset ?: PeOverlayScanner.findSignature(
+        // Search the complete PE image, including section data and every overlay
+        // segment. The first valid DPMX can be a tiny empty launcher archive.
+        val candidateOffsets = PeOverlayScanner.findSignatures(
             source = source,
-            overlayStart = lastSectionRawEnd,
+            scanStart = 0L,
             signature = DPMX_MAGIC,
             maxSearchBytes = Long.MAX_VALUE,
             acceptCandidate = { candidate -> isPlausibleDpmxCandidate(source, candidate) }
-        ) ?: PeOverlayScanner.findSignature(
-            source = source,
-            overlayStart = 0L,
-            signature = DPMX_MAGIC,
-            maxSearchBytes = Long.MAX_VALUE,
-            acceptCandidate = { candidate -> isPlausibleDpmxCandidate(source, candidate) }
-        ) ?: throw IOException(
-            "A structurally valid DPMX archive was not found in the PE image or appended overlay."
-        )
-        requireRange(source.sizeBytes, overlayOffset, DPMX_HEADER_SIZE.toLong(), "DPMX header")
-        val header = readBytes(source, overlayOffset, DPMX_HEADER_SIZE)
+        ).toMutableSet()
+        executableMetadata.forEach { metadata ->
+            if (isPlausibleDpmxCandidate(source, metadata.dpmOffset)) {
+                candidateOffsets += metadata.dpmOffset
+            }
+        }
+
+        val candidates = mutableListOf<DpmxContainer>()
+        candidateOffsets.sorted().forEach { candidateOffset ->
+            val metadata = executableMetadata.lastOrNull { it.dpmOffset == candidateOffset }
+            try {
+                candidates += parseContainerAt(
+                    source = source,
+                    peOffset = peOffset,
+                    imageBase = imageBase,
+                    sections = sections,
+                    candidateOffset = candidateOffset,
+                    executableMetadata = metadata
+                )
+            } catch (_: IOException) {
+                // A DPMX signature embedded in unrelated binary data is not an archive.
+            } catch (_: RuntimeException) {
+                // Structural decoders may reject malformed strings or overflowing fields.
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw IOException(
+                "A structurally valid DPMX archive was not found in the PE image or appended overlay."
+            )
+        }
+        return candidates.sortedBy { it.overlayOffset }
+    }
+
+    private fun selectPrimary(candidates: List<DpmxContainer>): DpmxContainer =
+        candidates.maxWithOrNull(
+            compareBy<DpmxContainer> { it.findEntry("start.ax") != null }
+                .thenBy { it.fileCount }
+                .thenBy { it.totalResourceBytes }
+                .thenBy { it.containerSizeBytes }
+                .thenBy { it.overlayOffset }
+        ) ?: throw IOException("No valid DPMX container is available.")
+
+    private fun parseContainerAt(
+        source: ReadOnlyRandomAccessSource,
+        peOffset: Long,
+        imageBase: Long,
+        sections: List<DpmxPeSection>,
+        candidateOffset: Long,
+        executableMetadata: DpmxExecutableMetadata?
+    ): DpmxContainer {
+        requireRange(source.sizeBytes, candidateOffset, DPMX_HEADER_SIZE.toLong(), "DPMX header")
+        val header = readBytes(source, candidateOffset, DPMX_HEADER_SIZE)
+        if (!header.copyOfRange(0, 4).contentEquals(DPMX_MAGIC)) {
+            throw IOException("The DPMX signature is missing at the candidate offset.")
+        }
         val dataOffset = readUInt32(header, 4)
         val fileCountLong = readUInt32(header, 8)
         val optionalNameLengthLong = readUInt32(header, 12)
@@ -192,12 +253,12 @@ class DpmxContainerParser(
         val fileCount = fileCountLong.toInt()
         val optionalNameLength = optionalNameLengthLong.toInt()
         val tableOffset = checkedAdd(
-            checkedAdd(overlayOffset, DPMX_HEADER_SIZE.toLong()),
+            checkedAdd(candidateOffset, DPMX_HEADER_SIZE.toLong()),
             optionalNameLength.toLong()
         )
         val tableLength = checkedMultiply(fileCount.toLong(), DPMX_ENTRY_SIZE.toLong())
         val tableEnd = checkedAdd(tableOffset, tableLength)
-        val dataAbsoluteOffset = checkedAdd(overlayOffset, dataOffset)
+        val dataAbsoluteOffset = checkedAdd(candidateOffset, dataOffset)
         if (dataOffset < DPMX_HEADER_SIZE.toLong() || tableEnd > dataAbsoluteOffset ||
             dataAbsoluteOffset > source.sizeBytes
         ) {
@@ -217,7 +278,9 @@ class DpmxContainerParser(
             val fileKey = readUInt32(record, 20)
             val relativeOffset = readUInt32(record, 24)
             val sizeBytes = readUInt32(record, 28)
-            if (marker != DPMX_ENTRY_MARKER) throw IOException("DPMX entry $index has an unexpected record marker.")
+            if (marker != DPMX_ENTRY_MARKER) {
+                throw IOException("DPMX entry $index has an unexpected record marker.")
+            }
             val absoluteOffset = checkedAdd(dataAbsoluteOffset, relativeOffset)
             requireRange(source.sizeBytes, absoluteOffset, sizeBytes, "DPMX entry $name")
             entries += DpmxFileEntry(name, marker, fileKey, relativeOffset, sizeBytes, absoluteOffset)
@@ -227,7 +290,7 @@ class DpmxContainerParser(
             peOffset = peOffset,
             imageBase = imageBase,
             sections = sections,
-            overlayOffset = overlayOffset,
+            overlayOffset = candidateOffset,
             dataOffset = dataOffset,
             dataAbsoluteOffset = dataAbsoluteOffset,
             fileCount = fileCount,
@@ -244,11 +307,11 @@ class DpmxContainerParser(
      */
     private fun findExecutableMetadata(
         source: ReadOnlyRandomAccessSource
-    ): DpmxExecutableMetadata? {
+    ): List<DpmxExecutableMetadata> {
         val metadataBytes = 36
         val chunkSize = 64 * 1024
         var cursor = 0L
-        var invalidChecksumCandidate: DpmxExecutableMetadata? = null
+        val candidatesByOffset = linkedMapOf<Long, DpmxExecutableMetadata>()
         while (cursor < source.sizeBytes) {
             val length = minOf((chunkSize + metadataBytes - 1).toLong(), source.sizeBytes - cursor).toInt()
             if (length < metadataBytes) break
@@ -288,12 +351,14 @@ class DpmxContainerParser(
                     deckey = deckey,
                     checksumValid = checksum == expectedChecksum
                 )
-                if (metadata.checksumValid) return metadata
-                if (invalidChecksumCandidate == null) invalidChecksumCandidate = metadata
+                val previous = candidatesByOffset[dpmOffset]
+                if (previous == null || (!previous.checksumValid && metadata.checksumValid)) {
+                    candidatesByOffset[dpmOffset] = metadata
+                }
             }
             cursor += (length - metadataBytes + 1).toLong()
         }
-        return invalidChecksumCandidate
+        return candidatesByOffset.values.toList()
     }
 
     private fun calculateDpmChecksum(

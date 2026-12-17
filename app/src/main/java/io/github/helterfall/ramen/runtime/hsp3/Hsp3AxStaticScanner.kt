@@ -17,11 +17,7 @@ data class Hsp3AxRuntimeAnalysis(
     val status: String = "NOT_RUN",
     val stopReason: String? = null,
     val diagnostics: List<Hsp3VmRuntimeDiagnostic> = emptyList(),
-    val notes: List<String> = emptyList(),
-    val instructionTrace: List<Hsp3VmInstructionTrace> = emptyList(),
-    val fileAccessAttempts: List<Hsp3VmFileAccessAttempt> = emptyList(),
-    val fileAccessAttemptsTotal: Long = 0L,
-    val fileAccessAttemptsDropped: Long = 0L
+    val notes: List<String> = emptyList()
 )
 
 data class Hsp3AxScanReport(
@@ -78,37 +74,6 @@ data class Hsp3AxScanReport(
             append(", \"occurrences\": ").append(diagnostic.occurrences).append('}')
         }
         if (runtimeAnalysis.diagnostics.isNotEmpty()) append("\n    ")
-        append("],\n    \"instructionTrace\": [")
-        runtimeAnalysis.instructionTrace.forEachIndexed { index, trace ->
-            if (index > 0) append(',')
-            append("\n      {\"pc\": ").append(trace.programCounter)
-            append(", \"codeOffset\": ").append(trace.codeOffset)
-            append(", \"tokenType\": ").append(trace.tokenType?.toString() ?: "null")
-            append(", \"id\": ").append(trace.id?.toString() ?: "null")
-            append(", \"instruction\": ").append(jsonString(trace.instruction))
-            append(", \"arguments\": [")
-            trace.arguments.forEachIndexed { argumentIndex, argument ->
-                if (argumentIndex > 0) append(", ")
-                append(jsonString(argument))
-            }
-            append("]}")
-        }
-        if (runtimeAnalysis.instructionTrace.isNotEmpty()) append("\n    ")
-        append("],\n    \"fileAccessAttemptsTotal\": ").append(runtimeAnalysis.fileAccessAttemptsTotal)
-        append(",\n    \"fileAccessAttemptsDropped\": ").append(runtimeAnalysis.fileAccessAttemptsDropped)
-        append(",\n    \"fileAccessAttempts\": [")
-        runtimeAnalysis.fileAccessAttempts.forEachIndexed { index, attempt ->
-            if (index > 0) append(',')
-            append("\n      {\"pc\": ").append(attempt.programCounter)
-            append(", \"codeOffset\": ").append(attempt.codeOffset)
-            append(", \"tokenType\": ").append(attempt.tokenType?.toString() ?: "null")
-            append(", \"id\": ").append(attempt.id?.toString() ?: "null")
-            append(", \"operation\": ").append(jsonString(attempt.operation))
-            append(", \"path\": ").append(jsonString(attempt.path))
-            append(", \"result\": ").append(jsonString(attempt.result))
-            append(", \"occurrences\": ").append(attempt.occurrences).append('}')
-        }
-        if (runtimeAnalysis.fileAccessAttempts.isNotEmpty()) append("\n    ")
         append("],\n    \"notes\": [")
         runtimeAnalysis.notes.forEachIndexed { index, note ->
             if (index > 0) append(',')

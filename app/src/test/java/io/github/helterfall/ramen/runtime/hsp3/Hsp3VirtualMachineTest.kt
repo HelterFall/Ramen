@@ -201,6 +201,54 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun hmmDllAudioExportsAreAcceptedAsSilentVirtualStubs() {
+        val names = listOf(
+            "HMMINIT", "DMINIT", "DMLOADFNAME", "DMPLAY", "DMSTOP",
+            "DSINIT", "DSLOADFNAME", "DSPLAY", "DSSTOP", "DMEND"
+        )
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = listOf(Hsp3LibraryInfo(0, 0, 0, "lib/hmm.dll", "")),
+            functions = names.mapIndexed { index, name ->
+                Hsp3ExternalFunctionInfo(
+                    index = index,
+                    libraryIndex = 0,
+                    subId = -2,
+                    parameterIndex = 0,
+                    parameterCount = 0,
+                    nameIndex = index,
+                    name = name,
+                    libraryName = "hmm.dll",
+                    stackBytes = 0,
+                    flags = 0
+                )
+            },
+            plugins = emptyList(),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val instructions = names.indices.map { index ->
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLFUNC,
+                index,
+                emptyList()
+            )
+        } + Hsp3Instruction.End
+
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(instructions)
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(snapshot.diagnostics.any { it.contains("HMM.DLL virtual stub: HMMINIT") })
+        assertTrue(snapshot.diagnostics.any { it.contains("HMM.DLL virtual stub: DMPLAY") })
+        assertTrue(snapshot.diagnostics.none { it.contains("<unknown function>") })
+        assertTrue(snapshot.diagnostics.none { it.contains("Unsupported external call hmm.dll") })
+    }
+
+    @Test
     fun runsScreenBufferBlitTextAndRedrawCommands() {
         val graphics = RecordingGraphics()
         val vm = Hsp3VirtualMachine(graphics)

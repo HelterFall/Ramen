@@ -1992,6 +1992,39 @@ class Hsp3VirtualMachine(
         return Hsp3RuntimeValue.IntegerValue(0)
     }
 
+    /**
+     * HMM.DLL is a legacy HSP 2.x multimedia plugin. Its declared exports are
+     * DirectSound/DirectMusic/DirectInput and legacy graphics/media helpers.
+     * Android cannot provide those Win32/DirectX devices, so known APIs are
+     * accepted as silent virtual operations rather than failing game startup.
+     */
+    private fun invokeHmmPluginFunction(
+        libraryName: String,
+        functionName: String,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Hsp3RuntimeValue? {
+        val library = libraryName.trim()
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .lowercase()
+        if (library != "hmm.dll" && library != "hmmdll.dll") return null
+
+        // hmm.as commonly spells these exports without underscores; accepting
+        // underscore-separated names keeps the same dispatch compatible with
+        // token/FINFO producers that normalize HSP identifiers differently.
+        val normalized = functionName.filter { it.isLetterOrDigit() }.lowercase()
+        if (normalized !in HMM_PLUGIN_FUNCTIONS) return null
+
+        val returnValue = if (normalized in HMM_QUERY_FUNCTIONS) 0 else 1
+        val message = "HMM.DLL virtual stub: $functionName(${arguments.size} args) " +
+            "accepted without DirectX/audio side effects; returned $returnValue."
+        val key = "HMM:$normalized"
+        if (handledExternalCallKeys.add(key)) vmDiagnostics += message
+        hspStat = returnValue
+        statValue = returnValue
+        return Hsp3RuntimeValue.IntegerValue(returnValue)
+    }
+
     private fun invokeExternalFunction(
         commandType: Int,
         commandId: Int,
@@ -2081,6 +2114,7 @@ class Hsp3VirtualMachine(
                 ?: ("<module #$commandId>" to "<unknown module function>")
             else -> ("<unknown external type $commandType>" to "<unknown function>")
         }
+        invokeHmmPluginFunction(import.first, import.second, arguments)?.let { return it }
         if (import.second.startsWith("dmm", ignoreCase = true)) {
             recordFileAccessAttempt(
                 "dmm_external",
@@ -2735,5 +2769,41 @@ class Hsp3VirtualMachine(
         private const val STRUCTDAT_INDEX_FUNC = -1
         private const val STRUCTDAT_INDEX_CFUNC = -2
         private const val STRUCTDAT_INDEX_STRUCT = -3
+        private val HMM_PLUGIN_FUNCTIONS = setOf(
+            "hmminit", "hmmend",
+            "dsinit", "dsend", "dsrelease", "dsloadfname", "dsloadfname2",
+            "dsloadmemory", "dsplay", "dsstop", "dsgetvolume", "dssetvolume",
+            "dsgetmastervolume", "dssetmastervolume", "dssetmasterformat",
+            "dscheckplay", "checkplay", "dsduplicate",
+            "dminit", "dmend", "dmloadfname", "dmloadmemory", "dmplay", "dmstop",
+            "diinit", "diend", "digetjoynum", "digetjoystate", "digetpastjoystate",
+            "digetkeepjoystate", "digetmomentjoystate", "digetkeystate",
+            "digetpastkeystate", "digetkeepkeystate", "digetmomentkeystate",
+            "distick", "diplayeffect", "distopeffect",
+            "hmmbiton", "hmmbitoff", "hmmbitcheck", "hmmgetfps", "hmmgetsin",
+            "hmmhitcheck", "hmmhitchecksetindex",
+            "ddinit", "ddscreen", "ddgsel", "ddloadfname", "ddbuffer", "ddsetrect",
+            "ddgcopy", "ddboxf", "ddcolor", "ddprint", "dddrawtext", "ddredraw",
+            "ddsetrenewaltiming", "ddend", "ddblendgcopy", "ddreverse", "ddaddgcopy",
+            "ddsubgcopy", "ddloadmemory", "ddgzoom", "ddpos", "ddrotategcopy",
+            "ddgcopy2", "ddaddgcopyall", "ddbgcopy", "ddpaintgcopy",
+            "dginit", "dgend", "dgscreen", "dgcolor", "dgclear", "dgrenewaltiming",
+            "dgredraw", "dggsel", "dgbuffer", "dgloadfname", "dgloadmemory",
+            "dgpos", "dgrect", "dgscaleandangle", "dgblendmode", "dggcopy",
+            "dgfont", "dgdrawtext", "dgbmpsave", "dgtexture", "dgaddprimitive",
+            "dgdrawprimitive", "dgcreateprimitive", "dgline",
+            "dshinit", "dshend", "dshloadfname", "dshplay", "dshstop", "dshpause",
+            "dshsetfullscreen", "dshsetseek", "dshsetrate", "dshsetvideoparam",
+            "dshgetoriginalvideosize", "dshcheckplay", "dshsetvolume",
+            "dshgetplayposition", "dshsetvideovisible", "dshsetmovietodgbuffer"
+        )
+        private val HMM_QUERY_FUNCTIONS = setOf(
+            "dsgetvolume", "dsgetmastervolume", "dscheckplay", "checkplay",
+            "digetjoynum", "digetjoystate", "digetpastjoystate", "digetkeepjoystate",
+            "digetmomentjoystate", "digetkeystate", "digetpastkeystate",
+            "digetkeepkeystate", "digetmomentkeystate", "hmmbitcheck", "hmmgetfps",
+            "hmmgetsin", "hmmhitcheck", "hmmhitchecksetindex",
+            "dshcheckplay", "dshgetoriginalvideosize", "dshgetplayposition"
+        )
     }
 }
