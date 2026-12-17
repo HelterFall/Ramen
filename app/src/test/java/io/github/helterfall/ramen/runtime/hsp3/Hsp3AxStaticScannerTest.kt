@@ -109,7 +109,30 @@ class Hsp3AxStaticScannerTest {
                         message = "HSP screen requested 9000x120; axis limit is 8192.",
                         hostLocation = "Hsp3DiagnosticGraphics.createSurface(Hsp3RuntimeDiagnostics.kt:42)"
                     )
-                )
+                ),
+                instructionTrace = listOf(
+                    Hsp3VmInstructionTrace(
+                        programCounter = 92,
+                        codeOffset = 0x5EC,
+                        tokenType = 17,
+                        id = 7L,
+                        instruction = "NativeCommand",
+                        arguments = listOf("1", "2", "3", "4")
+                    )
+                ),
+                fileAccessAttempts = listOf(
+                    Hsp3VmFileAccessAttempt(
+                        programCounter = 93,
+                        codeOffset = 0x5F0,
+                        tokenType = 9,
+                        id = Hsp3CommandIds.PICLOAD.toLong(),
+                        operation = "picload",
+                        path = "graphic\\bg.png",
+                        result = "opened",
+                        occurrences = 3L
+                    )
+                ),
+                fileAccessAttemptsTotal = 3L
             )
             val json = Hsp3AxStaticScanner.scan(
                 Hsp3BytecodeLoader().load(ax),
@@ -126,6 +149,14 @@ class Hsp3AxStaticScannerTest {
             assertTrue(json.contains("\"codeOffset\": 1512"))
             assertTrue(json.contains("\"commandId\": 42"))
             assertTrue(json.contains("Hsp3DiagnosticGraphics.createSurface"))
+            assertTrue(json.contains("\"instructionTrace\""))
+            assertTrue(json.contains("\"tokenType\": 17"))
+            assertTrue(json.contains("\"id\": 7"))
+            assertTrue(json.contains("\"arguments\": [\"1\", \"2\", \"3\", \"4\"]"))
+            assertTrue(json.contains("\"fileAccessAttempts\""))
+            assertTrue(json.contains("\"operation\": \"picload\""))
+            assertTrue(json.contains("\"occurrences\": 3"))
+            assertTrue(json.contains("\"fileAccessAttemptsTotal\": 3"))
         } finally {
             directory.deleteRecursively()
         }
