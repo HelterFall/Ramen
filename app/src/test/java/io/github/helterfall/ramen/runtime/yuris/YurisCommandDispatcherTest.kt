@@ -56,9 +56,26 @@ class YurisCommandDispatcherTest {
         textValue = value, expression = emptyList()
     )
 
-    private fun number(name: String, value: Int) = YurisYstbOperand(
-        index = 0, parameterId = 0, parameterName = name, type = YurisOperandType.INTEGER,
-        assignment = YurisAssignmentOperator.SET, rawBytes = byteArrayOf(), textValue = null,
-        expression = listOf(YurisExpressionInstruction(0x42, "PUSH_INT8", byteArrayOf(value.toByte())))
-    )
+    private fun number(name: String, value: Int): YurisYstbOperand {
+        val expression = when {
+            value in Byte.MIN_VALUE..Byte.MAX_VALUE ->
+                YurisExpressionInstruction(0x42, "PUSH_INT8", byteArrayOf(value.toByte()))
+            value in Short.MIN_VALUE..Short.MAX_VALUE ->
+                YurisExpressionInstruction(
+                    0x57,
+                    "PUSH_INT16",
+                    byteArrayOf(value.toByte(), (value shr 8).toByte())
+                )
+            else -> YurisExpressionInstruction(
+                0x49,
+                "PUSH_INT32",
+                ByteArray(4) { index -> (value ushr (index * 8)).toByte() }
+            )
+        }
+        return YurisYstbOperand(
+            index = 0, parameterId = 0, parameterName = name, type = YurisOperandType.INTEGER,
+            assignment = YurisAssignmentOperator.SET, rawBytes = byteArrayOf(), textValue = null,
+            expression = listOf(expression)
+        )
+    }
 }
