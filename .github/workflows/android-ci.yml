@@ -46,6 +46,9 @@ jobs:
       - name: Run local unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
 
+      - name: Build Android APK and link native libraries
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
       - name: Enable KVM group permissions
         run: |
           if [ -e /dev/kvm ]; then
