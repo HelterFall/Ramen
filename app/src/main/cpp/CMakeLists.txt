@@ -473,6 +473,56 @@ ramen_patch_upstream_file(
     "disambiguate the optional exit argument for Android Clang"
 )
 
+
+# MsgIntf.h includes the generated message declaration header from the
+# platform directory. The declarations themselves are platform-neutral.
+ramen_patch_upstream_file(
+    "visual/ComplexRect.cpp"
+    [[#include <algorithm>]]
+    [[#include <algorithm>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif]]
+    "use Android logging for the complex-rectangle debug dump"
+)
+ramen_patch_upstream_file(
+    "visual/ComplexRect.cpp"
+    [[	OutputDebugString(str.c_str());]]
+    [[#if defined(_WIN32)
+	OutputDebugString(str.c_str());
+#elif defined(__ANDROID__)
+	__android_log_print(ANDROID_LOG_DEBUG, "KiriKiri", "%ls", str.c_str());
+#endif]]
+    "replace the Win32-only complex-rectangle debug output on Android"
+)
+ramen_patch_upstream_file(
+    "visual/gl/aligned_allocator.h"
+    [[#include <intrin.h>
+#include <malloc.h>		// _aligned_malloc and _aligned_free
+#include <memory>		// std::allocator]]
+    [[#include <memory>		// std::allocator
+#if defined(_M_IX86) || defined(_M_X64)
+#include <intrin.h>
+#include <malloc.h>		// _aligned_malloc and _aligned_free
+#endif]]
+    "avoid including MSVC intrinsic headers on Android"
+)
+ramen_patch_upstream_file(
+    "visual/gl/aligned_allocator.h"
+    [[};
+#endif
+
+#endif // __ALIGNED_ALLOCATOR_H__]]
+    [[};
+#else
+template< class T, int TAlign=16 >
+using aligned_allocator = std::allocator<T>;
+#endif
+
+#endif // __ALIGNED_ALLOCATOR_H__]]
+    "provide a standard allocator for non-x86 portable resampling"
+)
+
 FetchContent_Declare(
     kirikiri_oniguruma
     GIT_REPOSITORY https://github.com/krkrz/oniguruma.git
@@ -622,6 +672,7 @@ target_include_directories(kirikiri_tvp_system
         "${kirikiri_upstream_SOURCE_DIR}/visual/gl"
         "${kirikiri_upstream_SOURCE_DIR}/sound"
         "${kirikiri_upstream_SOURCE_DIR}/msg"
+        "${kirikiri_upstream_SOURCE_DIR}/msg/win32"
         "${kirikiri_upstream_SOURCE_DIR}/utils"
 )
 target_include_directories(kirikiri_tvp_system PRIVATE "${ramen_stb_SOURCE_DIR}")
