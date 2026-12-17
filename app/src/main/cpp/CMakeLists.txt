@@ -159,6 +159,15 @@ file(WRITE "${TJS_CONFIG_HEADER}" "${TJS_CONFIG_CONTENT}")
 
 # TJS2 uses Oniguruma for its built-in RegExp class. This exact KiriKiriZ
 # submodule revision carries its own BSD-2-Clause COPYING file.
+# Expose the common StorageIntf archive cache clear for safe Android provider
+# unmount; the actual cache remains owned by upstream StorageIntf.cpp.
+ramen_patch_upstream_file(
+    "base/StorageIntf.cpp"
+    "static void TVPClearArchiveCache() { TVPArchiveCache.Clear(); }"
+    "void TVPAndroidClearUpstreamArchiveCache() { TVPArchiveCache.Clear(); }\nstatic void TVPClearArchiveCache() { TVPAndroidClearUpstreamArchiveCache(); }"
+    "expose archive cache flush to the Android XP3 provider lifecycle"
+)
+
 FetchContent_Declare(
     kirikiri_oniguruma
     GIT_REPOSITORY https://github.com/krkrz/oniguruma.git
@@ -265,8 +274,11 @@ set_target_properties(kirikiri_tlg PROPERTIES
 # replace only the Win32 Impl/message declarations; no Win32 source is compiled.
 add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
     tvp_android/base/SystemImpl.cpp
     tvp_android/base/SystemServices.cpp
+    tvp_android/base/StorageImpl.cpp
+    tvp_android/base/ScriptMgnImpl.cpp
 )
 target_include_directories(kirikiri_tvp_system
     BEFORE PRIVATE
