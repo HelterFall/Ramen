@@ -1,6 +1,9 @@
 package io.github.helterfall.ramen.runtime.kirikiri
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.view.Surface
 import io.github.helterfall.ramen.library.GameRecord
 import io.github.helterfall.ramen.library.GameStorage
@@ -8,6 +11,8 @@ import java.io.File
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Minimal Android host for the upstream KiriKiriZ TJS2 VM and TLG5/6 decoder.
@@ -20,6 +25,11 @@ class KirikiriNativeRuntime : Closeable {
     private var handle: Long = nativeCreate()
     @Volatile
     private var attachedSurface: Surface? = null
+    private val tjsWindows = ConcurrentHashMap<Long, KirikiriTvpWindow>()
+    private val tjsLayers = ConcurrentHashMap<Long, KirikiriTvpLayer>()
+    private val tjsLayerWindows = ConcurrentHashMap<Long, Long>()
+    private val nextTjsPlatformHandle = AtomicLong(1L)
+    @Volatile private var activeTjsWindowId: Long = 0L
 
     val version: String
         get() = nativeVersion()
@@ -131,6 +141,180 @@ class KirikiriNativeRuntime : Closeable {
         attachedSurface = null
     }
 
+    /**
+     * Called from the native TJS Window/Layer compatibility classes. The returned
+     * integer is an opaque handle owned by this runtime instance.
+     */
+    fun dispatchTjsPlatformCommand(
+        operation: String,
+        windowId: Long,
+        layerId: Long,
+        a: Int,
+        b: Int,
+        c: Int,
+        d: Int,
+        e: Int,
+        text: String?,
+        bytes: ByteArray?
+    ): Long {
+        return when (operation) {
+            "create-window" -> {
+                val surface = attachedSurface
+                if (surface == null || !surface.isValid) return 0L
+                val width = a.coerceIn(1, 8192)
+                val height = b.coerceIn(1, 8192)
+                if (width.toLong() * height.toLong() > 16L * 1024L * 1024L) return 0L
+                val id = nextTjsPlatformHandle.getAndIncrement()
+                tjsWindows[id] = KirikiriTvpWindow(this, surface, width, height)
+                activeTjsWindowId = id
+                id
+            }
+            "destroy-window" -> {
+                tjsWindows.remove(windowId)?.close()
+                val expired = tjsLayerWindows.filterValues { it == windowId }.keys
+                expired.forEach { layerIdToRemove ->
+                    tjsLayerWindows.remove(layerIdToRemove)
+                    tjsLayers.remove(layerIdToRemove)
+                }
+                if (activeTjsWindowId == windowId) activeTjsWindowId = tjsWindows.keys.firstOrNull() ?: 0L
+                1L
+            }
+            "create-layer" -> {
+                val window = tjsWindows[windowId] ?: return 0L
+                val layer = window.createLayer()
+                val id = nextTjsPlatformHandle.getAndIncrement()
+                tjsLayers[id] = layer
+                tjsLayerWindows[id] = windowId
+                id
+            }
+            "present-window" -> {
+                val window = tjsWindows[windowId] ?: return 0L
+                window.present()
+                1L
+            }
+            "resize-window" -> {
+                val window = tjsWindows[windowId] ?: return 0L
+                window.resize(a, b)
+                1L
+            }
+            "window-width" -> tjsWindows[windowId]?.width?.toLong() ?: 0L
+            "window-height" -> tjsWindows[windowId]?.height?.toLong() ?: 0L
+            "destroy-layer" -> {
+                tjsLayers.remove(layerId)?.close()
+                tjsLayerWindows.remove(layerId)
+                1L
+            }
+            "clear-layer" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.clear(if (a == 0) Color.TRANSPARENT else opaqueTjsColor(a))
+                1L
+            }
+            "draw-text" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.drawText(
+                    text = text.orEmpty(),
+                    x = a.toFloat(),
+                    baselineY = b.toFloat(),
+                    textSizePx = d.toFloat().coerceIn(1f, 512f),
+                    colorArgb = opaqueTjsColor(c)
+                )
+                1L
+            }
+            "fill-rect" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.fillRect(a, b, c, d, opaqueTjsColor(e))
+                1L
+            }
+            "load-image" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                val encoded = bytes ?: return 0L
+                val image = decodeTjsImage(encoded) ?: return 0L
+                try {
+                    layer.drawBitmap(image, a, b, c, d)
+                } finally {
+                    image.recycle()
+                }
+                1L
+            }
+            "set-position" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.setPosition(a, b)
+                1L
+            }
+            "set-visible" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.setVisible(a != 0)
+                1L
+            }
+            "set-opacity" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.setOpacity(a)
+                1L
+            }
+            "set-z-order" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                layer.setZOrder(a)
+                1L
+            }
+            "resize-layer" -> {
+                val layer = tjsLayers[layerId] ?: return 0L
+                val width = a.coerceIn(1, 8192)
+                val height = b.coerceIn(1, 8192)
+                if (width.toLong() * height.toLong() > 16L * 1024L * 1024L) return 0L
+                layer.resize(width, height)
+                1L
+            }
+            "layer-width" -> tjsLayers[layerId]?.bitmap?.width?.toLong() ?: 0L
+            "layer-height" -> tjsLayers[layerId]?.bitmap?.height?.toLong() ?: 0L
+            else -> 0L
+        }
+    }
+
+    fun dispatchTouchFromView(
+        action: Int,
+        x: Float,
+        y: Float,
+        pointerId: Int,
+        viewWidth: Int,
+        viewHeight: Int
+    ) {
+        val window = tjsWindows[activeTjsWindowId] ?: return
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        val scaledX = x * window.width.toFloat() / viewWidth.toFloat()
+        val scaledY = y * window.height.toFloat() / viewHeight.toFloat()
+        val current = handle
+        if (current != 0L) nativeDispatchTouch(current, action, scaledX, scaledY, pointerId)
+    }
+
+    private fun decodeTjsImage(encoded: ByteArray): Bitmap? {
+        if (encoded.size < 4) return null
+        val isTlg = encoded[0] == 'T'.code.toByte() &&
+            encoded[1] == 'L'.code.toByte() && encoded[2] == 'G'.code.toByte()
+        if (isTlg) {
+            val decoded = decodeTlg(encoded)
+            val pixels = IntArray(decoded.width * decoded.height)
+            for (i in pixels.indices) {
+                val p = i * 4
+                val blue = decoded.pixelsBgra[p].toInt() and 0xFF
+                val green = decoded.pixelsBgra[p + 1].toInt() and 0xFF
+                val red = decoded.pixelsBgra[p + 2].toInt() and 0xFF
+                val alpha = decoded.pixelsBgra[p + 3].toInt() and 0xFF
+                pixels[i] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+            return Bitmap.createBitmap(pixels, decoded.width, decoded.height, Bitmap.Config.ARGB_8888)
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+            bounds.outWidth > 8192 || bounds.outHeight > 8192 ||
+            bounds.outWidth.toLong() * bounds.outHeight.toLong() > 16L * 1024L * 1024L) return null
+        return BitmapFactory.decodeByteArray(encoded, 0, encoded.size)
+    }
+
+    private fun opaqueTjsColor(value: Int): Int =
+        if ((value ushr 24) == 0) (value and 0x00FFFFFF) or (0xFF shl 24) else value
+
     /** Presents decoded TLG pixels on an Android Surface using NDK ANativeWindow. */
     fun present(surface: Surface, image: DecodedTlgImage) {
         ensureOpen()
@@ -178,6 +362,11 @@ class KirikiriNativeRuntime : Closeable {
         if (current != 0L) {
             handle = 0L
             attachedSurface = null
+            tjsWindows.values.forEach { runCatching { it.close() } }
+            tjsWindows.clear()
+            tjsLayers.clear()
+            tjsLayerWindows.clear()
+            activeTjsWindowId = 0L
             nativeDestroy(current)
         }
     }
@@ -223,6 +412,9 @@ class KirikiriNativeRuntime : Closeable {
         volume: Float
     )
     private external fun nativeStopTone(handle: Long)
+    private external fun nativeDispatchTouch(
+        handle: Long, action: Int, x: Float, y: Float, pointerId: Int
+    )
 
     companion object {
         private const val HEADER_BYTES = 8
