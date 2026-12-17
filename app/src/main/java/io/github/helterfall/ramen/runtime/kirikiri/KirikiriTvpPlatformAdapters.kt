@@ -116,8 +116,7 @@ class KirikiriTvpLayer internal constructor(
         private set
     private var canvas = Canvas(bitmap)
     private var closed = false
-    internal var opacity: Int = 255
-        private set
+    private var layerOpacity: Int = 255
     internal val compositePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     fun setPosition(x: Int, y: Int) {
@@ -136,12 +135,12 @@ class KirikiriTvpLayer internal constructor(
 
     fun setOpacity(value: Int) {
         ensureOpen()
-        opacity = value.coerceIn(0, 255)
-        compositePaint.alpha = opacity
+        layerOpacity = value.coerceIn(0, 255)
+        compositePaint.alpha = layerOpacity
         window.invalidate()
     }
 
-    fun setZOrder(value: Int) {
+    fun updateZOrder(value: Int) {
         ensureOpen()
         zOrder = value
         window.invalidate()
