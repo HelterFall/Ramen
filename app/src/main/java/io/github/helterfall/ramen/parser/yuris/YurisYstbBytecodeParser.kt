@@ -59,7 +59,9 @@ data class YurisYstbOperand(
     val assignment: YurisAssignmentOperator,
     val rawBytes: ByteArray,
     val textValue: String?,
-    val expression: List<YurisExpressionInstruction>
+    val expression: List<YurisExpressionInstruction>,
+    val expressionSize: Long = rawBytes.size.toLong(),
+    val expressionOffset: Long = 0L
 )
 
 data class YurisYstbInstruction(
@@ -69,7 +71,8 @@ data class YurisYstbInstruction(
     val commandName: String,
     val kind: YurisCommandKind,
     val parameterCount: Int,
-    val operands: List<YurisYstbOperand>
+    val operands: List<YurisYstbOperand>,
+    val codePosition: Long = index.toLong()
 )
 
 data class YurisYstbProgram(
@@ -182,7 +185,8 @@ class YurisYstbBytecodeParser(
                 commandName = commandName,
                 kind = classify(commandName),
                 parameterCount = callParameterCount,
-                operands = operands
+                operands = operands,
+                codePosition = instructionIndex.toLong()
             )
         }
 
@@ -214,6 +218,7 @@ class YurisYstbBytecodeParser(
             if (commands.size - cursor < LEGACY_COMMAND_HEADER_BYTES) {
                 throw IOException("The legacy YSTB command header is truncated.")
             }
+            val commandPosition = cursor.toLong()
             val opcode = commands[cursor].toInt() and 0xFF
             val parameterCount = commands[cursor + 1].toInt() and 0xFF
             val lineNumber = readUInt32(commands, cursor + 2)
@@ -263,7 +268,8 @@ class YurisYstbBytecodeParser(
                 commandName = commandName,
                 kind = classify(commandName),
                 parameterCount = 0,
-                operands = operands
+                operands = operands,
+                codePosition = commandPosition
             )
         }
 
@@ -277,14 +283,16 @@ class YurisYstbBytecodeParser(
         definition: YurisYscmCommand?,
         expressions: ByteArray
     ): YurisYstbOperand {
-        if (descriptor.size > 0L && (
+        val flowTargetMetadata = commandName.uppercase() in setOf("IF", "ELSE", "LOOP") &&
+            operandIndex > 0
+        if (!flowTargetMetadata && descriptor.size > 0L && (
                 descriptor.offset > expressions.size.toLong() ||
                     descriptor.size > expressions.size.toLong() - descriptor.offset
                 )
         ) {
             throw IOException("A YSTB operand points outside the expression section.")
         }
-        val raw = if (descriptor.size == 0L) {
+        val raw = if (flowTargetMetadata || descriptor.size == 0L) {
             ByteArray(0)
         } else {
             expressions.copyOfRange(
@@ -310,7 +318,9 @@ class YurisYstbBytecodeParser(
             assignment = YurisAssignmentOperator.fromCode(descriptor.assignment),
             rawBytes = raw,
             textValue = text,
-            expression = expression
+            expression = expression,
+            expressionSize = descriptor.size,
+            expressionOffset = descriptor.offset
         )
     }
 
