@@ -86,14 +86,49 @@ class YurisYslbParser(
     }
 }
 
+data class YurisMenuOption(
+    val id: String,
+    val label: String,
+    val code: Int,
+    val enabled: Boolean = true,
+    val checked: Boolean = false,
+    val separator: Boolean = false
+)
+
 sealed class YurisRuntimeEvent {
     data class ShowText(val text: String, val speaker: String? = null) : YurisRuntimeEvent()
-    data class ShowImage(val layer: String, val fileName: String) : YurisRuntimeEvent()
+    data class ShowImage(
+        val layer: String,
+        val fileName: String,
+        val x: Double = 0.0,
+        val y: Double = 0.0,
+        val z: Int = 0,
+        val width: Int? = null,
+        val height: Int? = null,
+        val opacity: Int = 256,
+        val transitionMode: Int = 0,
+        val transitionLayer: String? = null,
+        val transitionAlpha: Int = 256,
+        val blendMode: Int = 0
+    ) : YurisRuntimeEvent()
+    data class TransformLayer(
+        val layer: String,
+        val x: Double? = null,
+        val y: Double? = null,
+        val width: Int? = null,
+        val height: Int? = null,
+        val rotationDegrees: Double? = null,
+        val opacity: Int? = null,
+        val saturation: Int? = null,
+        val brightness: Int? = null
+    ) : YurisRuntimeEvent()
     data class ClearLayer(val layer: String) : YurisRuntimeEvent()
     data class PlayAudio(val fileName: String, val isBgm: Boolean) : YurisRuntimeEvent()
     data object StopAudio : YurisRuntimeEvent()
     data object WaitForClick : YurisRuntimeEvent()
     data class Delay(val milliseconds: Long) : YurisRuntimeEvent()
+    data class ShowChoices(val menuId: String, val options: List<YurisMenuOption>) : YurisRuntimeEvent()
+    data class ScreenFlash(val argb: Int, val durationMillis: Long) : YurisRuntimeEvent()
     data class Unsupported(val commandName: String, val lineNumber: Long) : YurisRuntimeEvent()
     data class SaveRequested(val slot: String) : YurisRuntimeEvent()
     data class LoadRequested(val slot: String) : YurisRuntimeEvent()
@@ -101,11 +136,12 @@ sealed class YurisRuntimeEvent {
     data object Finished : YurisRuntimeEvent()
 }
 
-/** Converts known scenario commands into renderer/audio/wait events. */
+/** Converts YSCM commands into deterministic renderer, menu, audio and wait events. */
 class YurisCommandDispatcher(
     private val variables: YurisVariableStore
 ) {
     private val expressionVm = YurisExpressionVm(variables)
+    private val menuItems = LinkedHashMap<String, YurisMenuOption>()
 
     fun dispatch(instruction: YurisYstbInstruction): YurisRuntimeEvent? {
         val name = instruction.commandName.uppercase()
@@ -117,21 +153,63 @@ class YurisCommandDispatcher(
             return if (argument.expression.isNotEmpty()) expressionVm.evaluate(argument.expression) else YurisValue.EMPTY
         }
         fun string(vararg names: String): String = value(operand(*names)).asString()
-        fun layer(): String = string("ID", "NO", "LAYER", "Z").ifBlank { "0" }
+        fun numberOrNull(vararg names: String): Double? = operand(*names)?.let { value(it).asNumber() }
+        fun number(default: Double = 0.0, vararg names: String): Double =
+            numberOrNull(*names) ?: default
+        fun layer(): String = string("ID", "NO", "LAYER").ifBlank { "0" }
         fun imageFile(): String = string("FILE", "NAME", "PATH", "CG", "SRC")
+        fun flag(vararg names: String): Boolean = numberOrNull(*names)?.let { it != 0.0 } == true
 
         when (name) {
-            "WORD", "_" , "DIALOG" -> {
+            "WORD", "_", "DIALOG" -> {
                 val textOperand = instruction.operands.firstOrNull { it.textValue != null }
                     ?: instruction.operands.firstOrNull()
                 val text = if (textOperand?.textValue != null) textOperand.textValue
                     else value(textOperand).asString()
-                val speaker = string("NAME", "SPEAKER", "CHARA").takeIf { it.isNotBlank() }
+                val speaker = string("NAME", "SPEAKER", "CHARA", "TITLE").takeIf { it.isNotBlank() }
                 return YurisRuntimeEvent.ShowText(text, speaker)
             }
-            "CG", "CGACT" -> {
+            "CG" -> {
                 val file = imageFile()
-                if (file.isNotBlank()) return YurisRuntimeEvent.ShowImage(layer(), file)
+                if (file.isNotBlank()) {
+                    return YurisRuntimeEvent.ShowImage(
+                        layer = layer(),
+                        fileName = file,
+                        x = number(0.0, "X"),
+                        y = number(0.0, "Y"),
+                        z = number(0.0, "Z").toInt(),
+                        width = numberOrNull("SX")?.toInt()?.takeIf { it > 0 },
+                        height = numberOrNull("SY")?.toInt()?.takeIf { it > 0 },
+                        opacity = number(256.0, "A").toInt().coerceIn(0, 256),
+                        transitionMode = number(0.0, "T").toInt(),
+                        transitionLayer = string("TID").takeIf { it.isNotBlank() },
+                        transitionAlpha = number(256.0, "TA").toInt().coerceIn(0, 256),
+                        blendMode = number(0.0, "MODE").toInt().coerceIn(0, 18)
+                    )
+                }
+                if (operand("X", "Y", "A", "SX", "SY") != null) {
+                    return YurisRuntimeEvent.TransformLayer(
+                        layer = layer(),
+                        x = numberOrNull("X"),
+                        y = numberOrNull("Y"),
+                        width = numberOrNull("SX")?.toInt()?.takeIf { it > 0 },
+                        height = numberOrNull("SY")?.toInt()?.takeIf { it > 0 },
+                        opacity = numberOrNull("A")?.toInt()?.coerceIn(0, 256)
+                    )
+                }
+            }
+            "CGACT" -> {
+                val set = numberOrNull("SET")
+                return YurisRuntimeEvent.TransformLayer(
+                    layer = layer(),
+                    x = numberOrNull("X"),
+                    y = numberOrNull("Y"),
+                    width = if (flag("SIZE", "SIZE2")) numberOrNull("SX")?.toInt()?.takeIf { it > 0 } else null,
+                    height = if (flag("SIZE", "SIZE2")) numberOrNull("SY")?.toInt()?.takeIf { it > 0 } else null,
+                    rotationDegrees = if (flag("ROTATION")) set else null,
+                    saturation = if (flag("SAIDO")) set?.toInt()?.coerceIn(0, 256) else null,
+                    brightness = if (flag("AKARUSA")) set?.toInt()?.coerceIn(0, 256) else null
+                )
             }
             "CGEND" -> return YurisRuntimeEvent.ClearLayer(layer())
             "CGINFO" -> return null
@@ -139,7 +217,7 @@ class YurisCommandDispatcher(
                 val file = string("FILE", "NAME", "PATH", "SOUND")
                 if (file.isNotBlank()) {
                     val mode = string("TYPE", "MODE", "BGM").uppercase()
-                    return YurisRuntimeEvent.PlayAudio(file, name == "BGM" || mode == "BGM" || mode == "1")
+                    return YurisRuntimeEvent.PlayAudio(file, mode == "BGM" || mode == "1" || flag("BGM"))
                 }
             }
             "BGM" -> {
@@ -148,13 +226,48 @@ class YurisCommandDispatcher(
             }
             "SOUNDEND" -> return YurisRuntimeEvent.StopAudio
             "WAIT" -> {
-                val frames = value(operand("FRAME")).asNumber().toLong()
-                val millis = value(operand("TIME", "MSEC", "MS")).asNumber().toLong()
+                val frames = number(0.0, "FRAME").toLong()
+                val millis = number(0.0, "TIME", "MSEC", "MS").toLong()
                 return when {
                     millis > 0L -> YurisRuntimeEvent.Delay(millis.coerceAtMost(MAX_WAIT_MILLIS))
                     frames > 0L -> YurisRuntimeEvent.Delay((frames * FRAME_MILLIS).coerceAtMost(MAX_WAIT_MILLIS))
                     else -> YurisRuntimeEvent.WaitForClick
                 }
+            }
+            "MENU" -> {
+                val id = string("ID").ifBlank { "M0" }
+                val label = string("NAME")
+                val enabled = number(1.0, "E") != 0.0 && number(256.0, "A") > 0.0
+                val code = number(0.0, "CODE").toInt()
+                val checked = number(0.0, "CHECK") != 0.0
+                menuItems[id] = YurisMenuOption(
+                    id = id,
+                    label = label,
+                    code = code,
+                    enabled = enabled && label.isNotBlank(),
+                    checked = checked,
+                    separator = label.isBlank()
+                )
+                return null
+            }
+            "MENUACT", "WINDOW" -> {
+                val menuId = string("ID", "MENUID").ifBlank { "M0" }.trimEnd('/')
+                val choices = menuItems.values.filter { it.id == menuId || it.id.startsWith(menuId + "/") }
+                if (choices.isEmpty()) return null
+                return YurisRuntimeEvent.ShowChoices(menuId, choices)
+            }
+            "MENUEND" -> {
+                val id = string("ID")
+                if (id.isBlank()) menuItems.clear()
+                else menuItems.keys.removeAll { it == id || it.startsWith(id.trimEnd('/') + "/") }
+                return null
+            }
+            "FLASH" -> {
+                val rawColor = string("COLOR", "RGB")
+                val color = rawColor.removePrefix("#").toLongOrNull(16)?.toInt()
+                    ?: number(0xFFFFFFFF.toDouble(), "VALUE").toLong().toInt()
+                val time = number(250.0, "TIME", "MSEC", "MS").toLong().coerceIn(1L, MAX_WAIT_MILLIS)
+                return YurisRuntimeEvent.ScreenFlash(color, time)
             }
             "SAVE" -> return YurisRuntimeEvent.SaveRequested(string("SLOT", "NAME", "NO").ifBlank { "quick" })
             "LOAD" -> return YurisRuntimeEvent.LoadRequested(string("SLOT", "NAME", "NO").ifBlank { "quick" })
@@ -162,14 +275,13 @@ class YurisCommandDispatcher(
             "F_INT", "F_FLT", "F_STR" -> {
                 val applied = instruction.operands.count { argument ->
                     val target = argument.expression.firstOrNull()
-                    if (target?.opcode != 0x48 || target.operandBytes.size != 3) {
-                        false
-                    } else {
+                    if (target?.opcode != 0x48 || target.operandBytes.size != 3) false
+                    else {
                         val bytes = target.operandBytes
                         val tag = bytes[0].toInt() and 0xFF
                         val id = (bytes[1].toInt() and 0xFF) or ((bytes[2].toInt() and 0xFF) shl 8)
-                        val rightHandSide = argument.expression.drop(1)
-                        val assigned = if (rightHandSide.isEmpty()) YurisValue.ZERO else expressionVm.evaluate(rightHandSide)
+                        val rhs = argument.expression.drop(1)
+                        val assigned = if (rhs.isEmpty()) YurisValue.ZERO else expressionVm.evaluate(rhs)
                         variables.applyAssignment(tag, id, argument.assignment.code, assigned)
                         true
                     }
@@ -178,15 +290,15 @@ class YurisCommandDispatcher(
                 return null
             }
             "END" -> return YurisRuntimeEvent.Finished
-            "LABEL", "RETURNCODE", "SOUNDINFO", "SOUNDEND", "CGINFO", "CGEND" -> return null
+            "INPUT", "MOUSE", "FPS", "MATH", "VARINFO", "SOUNDINFO", "LABEL", "RETURNCODE",
+            "TASK", "TASKINFO", "TASKEND", "CGINFO" -> return null
         }
-        return if (name in KNOWN_NO_OPS) null else YurisRuntimeEvent.Unsupported(name, instruction.lineNumber)
+        return YurisRuntimeEvent.Unsupported(name, instruction.lineNumber)
     }
 
     companion object {
         private const val FRAME_MILLIS = 16L
         private const val MAX_WAIT_MILLIS = 60_000L
-        private val KNOWN_NO_OPS = setOf("IFEND", "LOOPEND", "TASK", "TASKINFO", "TASKEND")
     }
 }
 

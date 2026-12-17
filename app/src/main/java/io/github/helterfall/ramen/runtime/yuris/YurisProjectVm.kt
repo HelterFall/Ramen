@@ -79,6 +79,9 @@ class YurisProjectVm(
         return true
     }
 
+    fun selectMenuCode(code: Int): Boolean =
+        variables.setSystemVariable("_MENUCODE", null, YurisValue.NumberValue(code.toDouble()))
+
     fun runUntilEvent(maxInstructions: Int = 10_000): YurisRuntimeEvent {
         require(maxInstructions > 0)
         repeat(maxInstructions) {
