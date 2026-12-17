@@ -72,6 +72,18 @@ import io.github.helterfall.ramen.library.ExternalGameDirectoryRepository
 import io.github.helterfall.ramen.library.GameRecord
 import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
+import android.content.ClipboardManager
+import android.widget.Toast
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import io.github.helterfall.ramen.library.GameLaunchPolicy
+import io.github.helterfall.ramen.nscripter.NscripterPlayerActivity
+import io.github.helterfall.ramen.nscripter.NscripterScanReport
+import io.github.helterfall.ramen.nscripter.NscripterStaticScanner
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -126,6 +138,12 @@ fun RamenApp() {
     var pendingScanTitle by rememberSaveable { mutableStateOf("") }
     var pendingScanGameId by rememberSaveable { mutableStateOf("") }
     var pendingStructureExport by remember { mutableStateOf<GameRecord?>(null) }
+    var scanGame by remember { mutableStateOf<GameRecord?>(null) }
+    var isScanning by remember { mutableStateOf(false) }
+    var scanReport by remember { mutableStateOf<NscripterScanReport?>(null) }
+    var scanJson by remember { mutableStateOf<String?>(null) }
+    var scanOutputPath by remember { mutableStateOf<String?>(null) }
+    var scanError by remember { mutableStateOf<String?>(null) }
     var auditSnapshot by remember {
         mutableStateOf(SystemNnnFullGameAuditStateStore.read(context))
     }
@@ -140,7 +158,7 @@ fun RamenApp() {
     val stagedAuditReady = auditSnapshot.hasStagedReport &&
         fullGameAuditStagingFile?.let { it.isFile && it.length() > 0L } == true
     // Do not let a second scan overwrite a completed report awaiting export.
-    val isBusy = isImporting || isExportingStructure || isFullAuditBusy || stagedAuditReady
+    val isBusy = isImporting || isExportingStructure || isFullAuditBusy || stagedAuditReady || isScanning
     var statusMessage by remember {
         mutableStateOf("Добавь ZIP, HTML-файл или выбери папку с визуальной новеллой.")
     }
@@ -160,6 +178,54 @@ fun RamenApp() {
     DisposableEffect(executor) {
         onDispose {
             executor.shutdown()
+        }
+    }
+
+    fun startNscripterScan(game: GameRecord) {
+        if (isBusy || isScanning) {
+            statusMessage = "Дождись окончания текущей операции."
+            return
+        }
+
+        scanGame = game
+        isScanning = true
+        scanReport = null
+        scanJson = null
+        scanOutputPath = null
+        scanError = null
+        statusMessage = "Сканирую ${game.title}…"
+
+        executor.execute {
+            try {
+                val scanner = NscripterStaticScanner()
+                val gameDirectory = GameStorage.resolveGameDirectory(context.applicationContext, game)
+                val outputFile = File(
+                    GameStorage.dataDirectory(context.applicationContext, game),
+                    "reports/nscripter/${game.id}-scan.json"
+                )
+                val report = scanner.writeJson(gameDirectory, outputFile)
+                val json = outputFile.readText(Charsets.UTF_8)
+                val reportPath = outputFile.absolutePath
+
+                mainHandler.post {
+                    scanReport = report
+                    scanJson = json
+                    scanOutputPath = reportPath
+                    isScanning = false
+                    statusMessage = if (report.parseErrors.isEmpty()) {
+                        "Сканирование ${game.title} завершено."
+                    } else {
+                        "Сканирование завершено с ошибками: ${report.parseErrors.size}."
+                    }
+                }
+            } catch (failure: Exception) {
+                val message = failure.message ?: failure.javaClass.simpleName
+                mainHandler.post {
+                    scanError = message
+                    isScanning = false
+                    statusMessage = "Сканирование не завершено: $message"
+                }
+            }
         }
     }
 
@@ -286,6 +352,9 @@ fun RamenApp() {
             "system-nnn-spt" ->
                 Intent(context, SystemNnnPlayerActivity::class.java)
                     .putExtra(SystemNnnPlayerActivity.EXTRA_GAME_ID, game.id)
+            "nscripter" ->
+                Intent(context, NscripterPlayerActivity::class.java)
+                    .putExtra(NscripterPlayerActivity.EXTRA_GAME_ID, game.id)
             "html5" ->
                 Intent(context, Html5PlayerActivity::class.java)
                     .putExtra(Html5PlayerActivity.EXTRA_GAME_ID, game.id)
@@ -648,7 +717,10 @@ fun RamenApp() {
     }
 
     externalScanAction = { gameId ->
-        games.firstOrNull { it.id == gameId }?.let(::startFullGameAudit)
+        games.firstOrNull { it.id == gameId }?.let { game ->
+            if (game.engineId == "nscripter") startNscripterScan(game)
+            else startFullGameAudit(game)
+        }
     }
 
     fun cancelFullGameAudit() {
@@ -827,6 +899,12 @@ fun RamenApp() {
                         GameCard(
                             game = game,
                             isBusy = isBusy,
+                            isScanning = isScanning && scanGame?.id == game.id,
+                            scanEnabled = !isBusy && !isScanning,
+                            onScan = {
+                                if (game.externalDirectory == null) startNscripterScan(game)
+                                else requestExternalStorageAccess("scan:${game.id}")
+                            },
                             onExportStructure = { onExportStructureClick(game) },
                             onFullGameAudit = { startFullGameAudit(game) },
                             onInspectResources = {
@@ -859,6 +937,23 @@ fun RamenApp() {
                 }
                 item { ComingNextSection() }
                 item { BuildFooter() }
+            }
+            scanGame?.let { game ->
+                NscripterScanDialog(
+                    gameTitle = game.title,
+                    isScanning = isScanning,
+                    report = scanReport,
+                    jsonOutputPath = scanOutputPath,
+                    error = scanError,
+                    onCopyJson = {
+                        scanJson?.let { json ->
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("NScripter scan", json))
+                            Toast.makeText(context, "JSON скопирован", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDismiss = { scanGame = null }
+                )
             }
         }
     }
@@ -1236,6 +1331,9 @@ private fun SectionHeading(text: String) {
 private fun GameCard(
     game: GameRecord,
     isBusy: Boolean,
+    isScanning: Boolean,
+    scanEnabled: Boolean,
+    onScan: () -> Unit,
     onExportStructure: () -> Unit,
     onFullGameAudit: () -> Unit,
     onInspectResources: () -> Unit,
@@ -1270,22 +1368,28 @@ private fun GameCard(
                 letterSpacing = 0.8.sp
             )
             Text(
-                text = game.engineLabel,
+                text = if (GameLaunchPolicy.canLaunch(game) && game.engineId == "nscripter") {
+                    "NScripter / ONScripter (встроенный плеер доступен)"
+                } else {
+                    game.engineLabel
+                },
                 color = RamenAccent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = when (game.compatibilityStatus) {
-                    "PARSER_AVAILABLE" ->
-                        if (game.engineId == "system-nnn-spt") {
-                            "Экспериментальный запуск System-NNN: поддерживается только часть команд, полная совместимость не подтверждена."
-                        } else {
-                            "Формат сценария распознан; запуск пока не подключён."
-                        }
-                    "SUPPORTED_LIMITED" ->
+                text = when {
+                    game.engineId == "nscripter" &&
+                        game.compatibilityStatus == "PARSER_AVAILABLE" ->
+                        "Доступен встроенный NScripter-плеер; поддержка команд и ресурсов зависит от сценария."
+                    game.compatibilityStatus == "PARSER_AVAILABLE" &&
+                        game.engineId == "system-nnn-spt" ->
+                        "Экспериментальный запуск System-NNN: поддерживается только часть команд, полная совместимость не подтверждена."
+                    game.compatibilityStatus == "PARSER_AVAILABLE" ->
+                        "Формат сценария распознан; запуск пока не подключён."
+                    game.compatibilityStatus == "SUPPORTED_LIMITED" ->
                         "Доступен ограниченный автономный HTML5-запуск."
-                    "UNKNOWN" ->
+                    game.compatibilityStatus == "UNKNOWN" ->
                         "Движок пока не определён. Запуск недоступен."
                     else ->
                         "Движок распознан, но игровой модуль пока не подключён."
@@ -1295,7 +1399,13 @@ private fun GameCard(
                 lineHeight = 17.sp
             )
             Text(
-                text = game.evidence,
+                text = if (game.engineId == "nscripter" &&
+                    game.compatibilityStatus == "PARSER_AVAILABLE"
+                ) {
+                    "Загрузка UTF-8/NScripter-сценария и ресурсов из папки игры/NSA."
+                } else {
+                    game.evidence
+                },
                 color = RamenMuted,
                 fontSize = 10.sp,
                 lineHeight = 14.sp
@@ -1307,6 +1417,16 @@ private fun GameCard(
                 shape = RoundedCornerShape(13.dp)
             ) {
                 Text("Просмотреть GPK/GTB и VPK/VTB")
+            }
+            if (game.engineId == "nscripter") {
+                OutlinedButton(
+                    onClick = onScan,
+                    enabled = scanEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp)
+                ) {
+                    Text(if (isScanning) "Сканирование…" else "Сканировать NScripter")
+                }
             }
             OutlinedButton(
                 onClick = onExportStructure,
@@ -1326,9 +1446,7 @@ private fun GameCard(
                     Text("Полный SCAN · сохранить JSON")
                 }
             }
-            if (game.compatibilityStatus == "SUPPORTED_LIMITED" ||
-                (game.engineId == "system-nnn-spt" && game.compatibilityStatus == "PARSER_AVAILABLE")
-            ) {
+            if (GameLaunchPolicy.canLaunch(game)) {
                 Button(
                     onClick = onLaunch,
                     enabled = !isBusy,
@@ -1432,6 +1550,178 @@ private fun FullGameScanProgressCard(
         }
     }
 }
+
+@Composable
+private fun NscripterScanDialog(
+    gameTitle: String,
+    isScanning: Boolean,
+    report: NscripterScanReport?,
+    jsonOutputPath: String?,
+    error: String?,
+    onCopyJson: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Статический скан: $gameTitle") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 540.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                if (isScanning) {
+                    CircularProgressIndicator()
+                    Text("Читаю сценарии, индексы NSA/SAR и инвентаризирую ресурсы…")
+                } else if (error != null) {
+                    Text(
+                        text = "Сканирование не удалось",
+                        color = Color(0xFFFF9D91),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(error, color = RamenText)
+                } else if (report != null) {
+                    Text(
+                        text = "Найдено файлов: ${report.scannedFileCount}",
+                        color = RamenText,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    ScanReportLine("Скрипты", report.scriptFiles.joinToString().ifBlank { "Не найдены" })
+                    ScanReportLine(
+                        "Архивы",
+                        report.archives.joinToString("; ") {
+                            "${it.path} (${it.format}, ${it.entryCount} записей, SPB BMP: ${it.decodedSpbBitmapCount})"
+                        }.ifBlank { "Не найдены" }
+                    )
+                    ScanReportLine(
+                        "Частоты команд",
+                        report.commandCounts.entries
+                            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                            .joinToString(", ") { "${it.key}: ${it.value}" }
+                            .ifBlank { "Команды не обнаружены" }
+                    )
+                    ScanReportLine(
+                        "Форматы графики",
+                        report.graphicsFormats.entries.joinToString(", ") { "${it.key}: ${it.value}" }
+                            .ifBlank { "Не обнаружены" }
+                    )
+                    ScanReportLine(
+                        "Форматы аудио",
+                        report.audioFormats.entries.joinToString(", ") { "${it.key}: ${it.value}" }
+                            .ifBlank { "Не обнаружены" }
+                    )
+
+                    if (report.unsupportedDirectives.isNotEmpty()) {
+                        Text(
+                            text = "Неизвестные директивы",
+                            color = RamenAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        report.unsupportedDirectives.forEach { directive ->
+                            Text(
+                                text = "${directive.file}: ${directive.directive} — ${directive.count}, строки ${directive.lineNumbers.joinToString()}",
+                                color = RamenMuted,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    } else {
+                        ScanReportLine("Неизвестные директивы", "Не обнаружены")
+                    }
+
+                    Text(
+                        text = "Ошибки разбора (${report.parseErrors.size})",
+                        color = if (report.parseErrors.isEmpty()) RamenAccent else Color(0xFFFF9D91),
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (report.parseErrors.isEmpty()) {
+                        Text("Ошибок нет.", color = RamenMuted, fontSize = 12.sp)
+                    } else {
+                        report.parseErrors.forEach { parseError ->
+                            Text(
+                                text = "• $parseError",
+                                color = Color(0xFFFFB4A9),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+                    if (!jsonOutputPath.isNullOrBlank()) {
+                        ScanReportLine("JSON сохранён", jsonOutputPath)
+                        Text(
+                            "Полный JSON можно скопировать кнопкой ниже.",
+                            color = RamenMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (report != null) {
+                TextButton(onClick = onCopyJson) { Text("Копировать JSON") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
+            }
+        },
+        dismissButton = {
+            if (report != null) {
+                TextButton(onClick = onDismiss) { Text("Готово") }
+            }
+        }
+    )
+}
+
+@Composable
+private fun ScanReportLine(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            color = RamenAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = value,
+            color = RamenText,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+    }
+}
+
+@Composable
+private fun ImportStatusCard(
+    message: String,
+    isImporting: Boolean
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = RamenSurfaceRaised,
+        shape = RoundedCornerShape(15.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isImporting) "…" else "•",
+                color = RamenAccent,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.size(10.dp))
+            Text(
+                text = message,
+                color = RamenMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
 
 @Composable
 private fun ImportStatusCard(

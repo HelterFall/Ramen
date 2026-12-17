@@ -52,6 +52,37 @@ class VisualNovelDetector {
             )
         }
 
+
+        val rootEntryScript = files.firstOrNull { path ->
+            !path.contains('/') && path in setOf(
+                "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
+            )
+        }
+        val protectedNscripterMarker = files.firstOrNull { path ->
+            path == "nscript.___" || path == "onscript.nt3" ||
+                path == "arc.___" || ENCRYPTED_NSA_PATTERN.matches(path)
+        }
+        if (protectedNscripterMarker != null && rootEntryScript == null) {
+            return GameDetection(
+                engineId = "nscripter",
+                engineLabel = "NScripter / ONScripter (обнаружен защищённый формат)",
+                compatibilityStatus = "DETECTED_UNSUPPORTED",
+                evidence = "Found '$protectedNscripterMarker'; this executable-keyed or NT3/archive variant " +
+                    "is recognized but not decoded by the current runtime."
+            )
+        }
+
+        if (rootEntryScript != null) {
+            return GameDetection(
+                engineId = "nscripter",
+                engineLabel = "NScripter / ONScripter (встроенный плеер доступен)",
+                compatibilityStatus = "PARSER_AVAILABLE",
+                evidence = "Found NScripter marker '$rootEntryScript'. UTF-8 script decoding, " +
+                    "NSA/SPB resource loading and the native player entry point are available; " +
+                    "per-command compatibility depends on the game script."
+            )
+        }
+
         val renpyScript = files.firstOrNull { path ->
             path.endsWith(".rpy") &&
                 (path.startsWith("game/") || path.contains("/game/"))
@@ -127,5 +158,6 @@ class VisualNovelDetector {
     companion object {
         private const val MAX_SCAN_DEPTH = 4
         private const val MAX_SCANNED_FILES = 10_000
+        private val ENCRYPTED_NSA_PATTERN = Regex("^arc[1-9]\\.___$")
     }
 }

@@ -7,11 +7,11 @@ plugins {
 
 fun gitOutput(vararg arguments: String): String? =
     runCatching {
-        ProcessBuilder("git", *arguments)
+        val process = ProcessBuilder("git", *arguments)
             .redirectErrorStream(true)
             .start()
-            .inputStream.bufferedReader()
-            .use { it.readText().trim() }
+        process.inputStream.bufferedReader().use { it.readText().trim() }
+            .takeIf { process.waitFor() == 0 }
     }.getOrNull()?.takeIf { it.isNotBlank() && it != "HEAD" }
 
 fun sanitizeDebugPart(value: String, fallback: String): String {
@@ -27,7 +27,7 @@ val debugBranchName = System.getenv("GITHUB_HEAD_REF")
     ?.takeIf { it.isNotBlank() }
     ?: System.getenv("GITHUB_REF_NAME")
         ?.takeIf { it.isNotBlank() }
-    ?: gitOutput("rev-parse", "--abbrev-ref", "HEAD")
+    ?: gitOutput("-C", rootProject.projectDir.absolutePath, "rev-parse", "--abbrev-ref", "HEAD")
     ?: "local"
 
 val debugRunNumber = System.getenv("GITHUB_RUN_NUMBER")
@@ -37,7 +37,7 @@ val debugRunNumber = System.getenv("GITHUB_RUN_NUMBER")
 val debugShortSha = System.getenv("GITHUB_SHA")
     ?.takeIf { it.isNotBlank() }
     ?.take(7)
-    ?: gitOutput("rev-parse", "--short", "HEAD")
+    ?: gitOutput("-C", rootProject.projectDir.absolutePath, "rev-parse", "--short", "HEAD")
         ?.take(7)
     ?: "unknown"
 
@@ -90,10 +90,12 @@ kotlin {
 }
 
 dependencies {
+    implementation("org.apache.commons:commons-compress:1.28.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.webkit)
+    implementation("androidx.compose.animation:animation")
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)

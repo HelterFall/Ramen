@@ -1,0 +1,82 @@
+package io.github.helterfall.ramen.importer
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class NscripterGameDetectorTest {
+    @Test
+    fun detectsPlainTextEntryScript() {
+        assertNscripterMarker("0.txt")
+    }
+
+    @Test
+    fun detectsNscriptDat() {
+        assertNscripterMarker("nscript.dat")
+    }
+
+    @Test
+    fun doesNotTreatResourceArchivesAsRootEntryScripts() {
+        assertNotNscripterMarker("arc.nsa")
+        assertNotNscripterMarker("arc.sar")
+        assertNotNscripterMarker("arc2.nsa")
+    }
+
+    @Test
+    fun doesNotTreatNumberedSegmentsAsRootEntryScripts() {
+        assertNotNscripterMarker("17.txt")
+        assertNotNscripterMarker("01.txt")
+    }
+
+    @Test
+    fun doesNotTreatUtfFilesAsRootEntryScripts() {
+        assertNotNscripterMarker("0.utf")
+        assertNotNscripterMarker("00.utf")
+        assertNotNscripterMarker("27.utf")
+    }
+
+    @Test
+    fun detectsNscrSecAndNt2Scripts() {
+        assertNscripterMarker("nscr_sec.dat")
+        assertNscripterMarker("onscript.nt2")
+    }
+
+    private fun assertNotNscripterMarker(marker: String) {
+        val root = Files.createTempDirectory("non-entry-detection").toFile()
+        try {
+            File(root, marker).writeBytes(byteArrayOf(1, 2, 3))
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("unknown", result.engineId)
+            assertEquals("UNKNOWN", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun assertNscripterMarker(marker: String) {
+        val root = Files.createTempDirectory("nscripter-detection").toFile()
+        try {
+            File(root, marker).writeBytes(byteArrayOf(1, 2, 3))
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("nscripter", result.engineId)
+            assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun identifiesProtectedScriptFormatsAsDetectedButUnsupported() {
+        val root = Files.createTempDirectory("nscripter-protected-detection").toFile()
+        try {
+            File(root, "nscript.___").writeBytes(byteArrayOf(1, 2, 3))
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("nscripter", result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+}
