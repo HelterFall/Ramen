@@ -246,7 +246,7 @@ class NscripterPlayerActivity : ComponentActivity() {
                 val decoder = NscripterScriptDecoder()
                 val sources = decoder.loadScripts(directory)
                 if (sources.isEmpty()) {
-                    throw IOException("В корне игры не найден NScripter entry-файл: 0.txt, 00.txt, nscr_sec.dat, nscript.___, nscript.dat, onscript.nt2 или onscript.nt3.")
+                    throw IOException("В корне игры не найден NScripter entry-файл: 0.utf, 0.txt, 00.txt, nscr_sec.dat, nscript.___, nscript.dat, onscript.nt2 или onscript.nt3.")
                 }
                 val program = NscripterScriptProgram.parse(sources.joinToString("\n") { it.text })
                 val resourceRepository = NscripterResourceRepository(
