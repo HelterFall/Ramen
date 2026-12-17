@@ -384,6 +384,72 @@ struct NativeRuntime {
         return success;
     }
 
+    JNIEnv *GetJniEnv(bool *attached) const {
+        if (attached) *attached = false;
+        if (javaVm == nullptr) return nullptr;
+        JNIEnv *env = nullptr;
+        const jint status = javaVm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+        if (status == JNI_OK) return env;
+        if (status != JNI_EDETACHED || javaVm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            return nullptr;
+        if (attached) *attached = true;
+        return env;
+    }
+
+    void ReleaseJniEnv(JNIEnv *env, bool attached) const {
+        if (attached && env != nullptr && javaVm != nullptr) javaVm->DetachCurrentThread();
+    }
+
+    std::int64_t PlatformCommand(
+        const char *operation, std::int64_t windowId, std::int64_t layerId,
+        tjs_int a, tjs_int b, tjs_int c, tjs_int d, tjs_int e,
+        const ttstr &text, const tjs_uint8 *bytes, size_t length
+    ) {
+        if (javaOwner == nullptr || platformCommandMethod == nullptr || operation == nullptr)
+            return 0;
+        if (length > 64ULL * 1024ULL * 1024ULL ||
+            length > static_cast<size_t>(std::numeric_limits<jsize>::max())) return 0;
+        bool attached = false;
+        JNIEnv *env = GetJniEnv(&attached);
+        if (env == nullptr) return 0;
+        jstring operationValue = env->NewStringUTF(operation);
+        jstring textValue = NewJavaString(env, text.AsStdString());
+        jbyteArray byteValue = nullptr;
+        if (bytes != nullptr && length > 0) {
+            byteValue = env->NewByteArray(static_cast<jsize>(length));
+            if (byteValue != nullptr) {
+                env->SetByteArrayRegion(byteValue, 0, static_cast<jsize>(length),
+                                         reinterpret_cast<const jbyte *>(bytes));
+            }
+        }
+        jlong result = 0;
+        if (operationValue != nullptr && textValue != nullptr &&
+            ((bytes == nullptr || length == 0) || byteValue != nullptr) && !env->ExceptionCheck()) {
+            result = env->CallLongMethod(
+                javaOwner, platformCommandMethod, operationValue,
+                static_cast<jlong>(windowId), static_cast<jlong>(layerId),
+                static_cast<jint>(a), static_cast<jint>(b), static_cast<jint>(c),
+                static_cast<jint>(d), static_cast<jint>(e), textValue, byteValue
+            );
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            result = 0;
+        }
+        if (operationValue) env->DeleteLocalRef(operationValue);
+        if (textValue) env->DeleteLocalRef(textValue);
+        if (byteValue) env->DeleteLocalRef(byteValue);
+        ReleaseJniEnv(env, attached);
+        return static_cast<std::int64_t>(result);
+    }
+
+    void DispatchTouch(tjs_int action, tjs_real x, tjs_real y, tjs_uint32 pointerId) {
+        std::lock_guard<std::mutex> guard(scriptMutex);
+        if (vm == nullptr) return;
+        TVPAndroidDispatchTouch(action, x, y, pointerId);
+    }
+
     void StopAudioLocked() {
         if (audioStream != nullptr) {
             AAudioStream_requestStop(audioStream);
@@ -578,6 +644,7 @@ void ExecuteScript(JNIEnv *env, NativeRuntime *runtime, jstring source, jstring 
             ThrowIllegalArgument(env, "TJS2 script exceeds the configured character limit");
             return;
         }
+        std::lock_guard<std::mutex> guard(runtime->scriptMutex);
         runtime->vm->ExecScript(
             script.c_str(),
             nullptr,
@@ -601,6 +668,17 @@ void ExecuteScript(JNIEnv *env, NativeRuntime *runtime, jstring source, jstring 
 }
 
 }  // namespace
+
+std::int64_t TVPAndroidPlatformCommand(
+    const char *operation, std::int64_t windowId, std::int64_t layerId,
+    tjs_int a, tjs_int b, tjs_int c, tjs_int d, tjs_int e,
+    const ttstr &text, const tjs_uint8 *bytes, size_t length
+) {
+    if (gActiveNativeRuntime == nullptr) return 0;
+    return gActiveNativeRuntime->PlatformCommand(
+        operation, windowId, layerId, a, b, c, d, e, text, bytes, length
+    );
+}
 
 bool TVPAndroidPlayOggBytes(const tjs_uint8 *bytes, size_t length) {
     if (gActiveNativeRuntime == nullptr || bytes == nullptr || length == 0 ||
