@@ -72,3 +72,14 @@ Still required for broad compatibility: expression evaluation, complete command/
 - [GARbro license](https://github.com/morkt/GARbro/blob/master/LICENSE) — MIT.
 
 The Ramen implementation in this branch is independently authored Kotlin. No GARbro source files, GPL code, game executables or game assets are included.
+
+
+## Experimental stage 3 runtime
+
+- YSVR declarations are parsed with scope, script id, variable id, type, dimensions and initial values. Numeric INT/FLT and string slots are held in an in-memory typed store with bounds-checked array access. Basic LET/typed assignment operands are applied when a compiled operand exposes a variable reference followed by its expression.
+- The expression evaluator supports documented integer/float/string pushes, variable reads, arithmetic, comparison, boolean and bitwise operations, and basic conversions. Unknown opcodes and malformed stack states stop the scenario.
+- IF/ELSE/IFEND, counted LOOP/LOOPEND, loop/if break/continue, and GO/GOSUB/RETURN are handled. Labels come from YSLB. The player currently loads one YSTB at a time; cross-script routing is not implemented.
+- The Android player prefers a system_start-named YSTB, otherwise a deterministic first candidate; extracts YPF into app cache; supports WORD/dialogue text, PNG/BMP/YCG layers, layer clearing, OGG/OGA BGM/SFX and WAIT click/frame/time pauses.
+- Quick save/load stores program counter, variable values, call stack and active control frames under GameStorage.dataDirectory. Imported game folders remain read-only.
+
+This is an experimental baseline, not complete YU-RIS/E-ris compatibility. Macro expansion, the full command catalogue, cross-script routing, choices, transitions/effects, all audio formats, video, YSSnp/YCG method 2 and game-specific extensions remain unsupported. Many titles delegate presentation and save behavior to E-ris, so parsing a subset does not guarantee a playable title.

@@ -209,7 +209,7 @@ class YurisPlayerActivity : ComponentActivity() {
         uiState.value = uiState.value.copy(waitingForInput = false, status = "Выполнение сценария…")
         worker.execute {
             val event = runCatching { current.runUntilEvent(MAX_STEPS_PER_TICK) }
-                .getOrElse { YurisRuntimeEvent.Unsupported(it.message ?: "Ошибка VM", -1L) }
+                .getOrElse { YurisRuntimeEvent.RuntimeError(it.message ?: "Неизвестная ошибка VM") }
             mainHandler.post { handleEvent(event) }
         }
     }
@@ -265,8 +265,15 @@ class YurisPlayerActivity : ComponentActivity() {
                 stopAudio()
                 continueExecution()
             }
-            is YurisRuntimeEvent.SaveRequested -> saveGame(event.slot)
+            is YurisRuntimeEvent.SaveRequested -> saveGame(event.slot, resumeAfterSave = true)
             is YurisRuntimeEvent.LoadRequested -> loadGame(event.slot)
+            is YurisRuntimeEvent.RuntimeError -> {
+                uiState.value = uiState.value.copy(
+                    status = "Выполнение остановлено",
+                    error = event.message,
+                    waitingForInput = false
+                )
+            }
             is YurisRuntimeEvent.Unsupported -> {
                 uiState.value = uiState.value.copy(
                     status = "Команда пропущена: " + event.commandName,
@@ -347,13 +354,16 @@ class YurisPlayerActivity : ComponentActivity() {
         audioSources.clear()
     }
 
-    private fun saveGame(slot: String) {
+    private fun saveGame(slot: String, resumeAfterSave: Boolean = false) {
         val current = runtime ?: return
         val store = saveStore ?: return
         worker.execute {
             runCatching { store.save(slot, current.snapshot()) }
                 .onSuccess {
-                    mainHandler.post { uiState.value = uiState.value.copy(status = "Сохранение «" + slot + "» записано.") }
+                    mainHandler.post {
+                        uiState.value = uiState.value.copy(status = "Сохранение «" + slot + "» записано.")
+                        if (resumeAfterSave) continueExecution()
+                    }
                 }
                 .onFailure { failure ->
                     mainHandler.post { uiState.value = uiState.value.copy(status = "Ошибка сохранения: " + (failure.message ?: "ошибка")) }

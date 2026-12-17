@@ -111,7 +111,7 @@ class VisualNovelDetector {
 
             val scriptEvidence = if (program != null) {
                 "Decoded ${program.instructions.size} YSTB commands using the matching YSCM table; " +
-                    "text, CG, SOUND, flow-control and script-transfer command kinds are identified."
+                    "an experimental player implements a limited subset of expressions, control flow and media commands."
             } else {
                 "Validated YSTB version ${header.version}, layout ${header.layout} and section boundaries. " +
                     "A matching YSCM table was not available or the command stream could not be decoded."
@@ -121,7 +121,7 @@ class VisualNovelDetector {
                 engineId = "yu-ris",
                 engineLabel = "YU-RIS (YSTB parser available)",
                 compatibilityStatus = "PARSER_AVAILABLE",
-                evidence = "$scriptEvidence Script execution and full runtime compatibility are not implemented."
+                evidence = "$scriptEvidence Full E-ris compatibility, cross-script routing and title-specific extensions are not confirmed."
             )
         }
 

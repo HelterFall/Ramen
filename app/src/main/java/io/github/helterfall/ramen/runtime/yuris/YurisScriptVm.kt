@@ -97,6 +97,7 @@ sealed class YurisRuntimeEvent {
     data class Unsupported(val commandName: String, val lineNumber: Long) : YurisRuntimeEvent()
     data class SaveRequested(val slot: String) : YurisRuntimeEvent()
     data class LoadRequested(val slot: String) : YurisRuntimeEvent()
+    data class RuntimeError(val message: String) : YurisRuntimeEvent()
     data object Finished : YurisRuntimeEvent()
 }
 
@@ -174,6 +175,7 @@ class YurisCommandDispatcher(
                     }
                 }
                 if (applied == 0) return YurisRuntimeEvent.Unsupported(name, instruction.lineNumber)
+                return null
             }
             "END" -> return YurisRuntimeEvent.Finished
             "LABEL", "RETURNCODE", "SOUNDINFO", "SOUNDEND", "CGINFO", "CGEND" -> return null

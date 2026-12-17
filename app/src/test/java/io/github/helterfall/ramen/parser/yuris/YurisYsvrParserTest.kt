@@ -29,7 +29,8 @@ class YurisYsvrParserTest {
             writeLeShort(data, 0); writeLeShort(data, 14)
             data.writeByte(3); data.writeByte(0)
             val payload = "\"hello\"".toByteArray(Charsets.US_ASCII)
-            data.writeByte(0x4D); writeLeShort(data, payload.size); data.write(payload)
+            val expression = byteArrayOf(0x4D, payload.size.toByte(), 0) + payload
+            writeLeShort(data, expression.size); data.write(expression)
         }.toByteArray()
 
         val table = YurisYsvrParser().parse(bytes)

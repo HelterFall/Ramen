@@ -55,7 +55,7 @@ class YurisSaveStore(private val dataDirectory: File) {
         val source = slotFile(slot)
         if (!source.isFile) return null
         val properties = Properties()
-        FileInputStream(source).use(properties::load)
+        FileInputStream(source).use { input -> properties.load(input) }
         if (properties.getProperty("format") != SAVE_FORMAT) {
             throw IOException("Unsupported YU-RIS save format.")
         }
