@@ -138,6 +138,21 @@ ramen_patch_upstream_file(
     "declare TJS binary stream inside its namespace"
 )
 
+# Clang requires dependent-base members in this legacy pixel template to be
+# introduced into the derived scope before they are used unqualified.
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "struct tTVPARGB_AA : public tTVPARGB<base_type>
+{"
+    "struct tTVPARGB_AA : public tTVPARGB<base_type>
+{
+	using tTVPARGB<base_type>::a;
+	using tTVPARGB<base_type>::b;
+	using tTVPARGB<base_type>::g;
+	using tTVPARGB<base_type>::r;"
+    "make inherited ARGB channels visible in the dependent derived template"
+)
+
 ramen_patch_upstream_file(
     "visual/tvpgl.h"
     "#ifdef _WIN32\n#define TVP_GL_FUNC_DECL(rettype, funcname, arg)  rettype __cdecl funcname arg\n#define TVP_GL_FUNC_EXTERN_DECL(rettype, funcname, arg)  extern rettype __cdecl funcname arg\n#define TVP_GL_FUNC_PTR_DECL(rettype, funcname, arg) rettype (__cdecl * funcname) arg\n#define TVP_GL_FUNC_PTR_EXTERN_DECL_(rettype, funcname, arg) extern rettype (__cdecl * funcname) arg\n#define TVP_GL_FUNC_PTR_EXTERN_DECL TVP_GL_FUNC_PTR_EXTERN_DECL_\n#endif"

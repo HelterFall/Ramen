@@ -308,13 +308,9 @@ public:
         if (scheme == std::string::npos) {
             archiveRelativeName_ = full;
         } else {
-            // iTVPStorageMedia::CheckExistentStorage receives only the path
-            // portion (StorageIntf removes both media and domain). Keep that
-            // portion in the exact normalized form used by TVP.
-            const size_t domainEnd = full.find('/', scheme + 3);
-            archiveRelativeName_ = domainEnd == std::string::npos ? "/" : full.substr(domainEnd);
-            if (archiveRelativeName_.empty() || archiveRelativeName_.front() != '/')
-                archiveRelativeName_.insert(archiveRelativeName_.begin(), '/');
+            // StorageIntf passes the normalized "domain/path" pair to media
+            // callbacks, not just the path. Match that complete value.
+            archiveRelativeName_ = full.substr(scheme + 3);
         }
     }
 
@@ -341,7 +337,11 @@ public:
     }
     void TJS_INTF_METHOD GetListAt(const ttstr &name, iTVPStorageLister *lister) override {
         if (lister == nullptr) return;
-        const std::string prefix = ToLowerAscii(ToUtf8(name));
+        const std::string domainAndPath = ToLowerAscii(ToUtf8(name));
+        const size_t domainEnd = domainAndPath.find('/');
+        const std::string prefix = domainEnd == std::string::npos
+            ? std::string()
+            : domainAndPath.substr(domainEnd + 1);
         for (const ttstr &entry : provider_->entries()) {
             const std::string item = ToLowerAscii(ToUtf8(entry));
             if (item.compare(0, prefix.size(), prefix) == 0) lister->Add(entry);
@@ -407,12 +407,17 @@ std::filesystem::path ResolveGamePath(
     const ttstr &storagePath,
     bool requireExisting
 ) {
-    // StorageIntf strips the media and domain before calling the media
-    // implementation. NormalizeDomainName() has already restricted this media
-    // to the mounted "active" game, so storagePath is only the media path
-    // (normally "/scenario/startup.tjs"), not "active/scenario/startup.tjs".
+    // StorageIntf passes "domain/path" to media callbacks. Keep the mounted
+    // domain check here as well, then resolve only the path below the game root.
     std::string relative = ToUtf8(storagePath);
     std::replace(relative.begin(), relative.end(), '\\', '/');
+    if (relative == "active") {
+        relative.clear();
+    } else if (relative.rfind("active/", 0) == 0) {
+        relative.erase(0, 7);
+    } else {
+        throw std::runtime_error("Only game://active is mounted in the Android TVP host");
+    }
     while (!relative.empty() && relative.front() == '/') relative.erase(relative.begin());
 
     std::filesystem::path relativePath = std::filesystem::u8path(relative);
@@ -449,8 +454,11 @@ std::filesystem::path ResolveGamePath(
     const std::filesystem::path canonical = std::filesystem::canonical(candidate, ec);
     if (ec) throw std::runtime_error("Unable to resolve game storage path");
     const std::filesystem::path relativeToRoot = canonical.lexically_relative(root);
-    if (relativeToRoot.empty() || relativeToRoot.is_absolute() ||
-        *relativeToRoot.begin() == "..") {
+    if (relativeToRoot.empty()) {
+        if (canonical != root) {
+            throw std::runtime_error("Game storage path escaped its root directory");
+        }
+    } else if (relativeToRoot.is_absolute() || *relativeToRoot.begin() == "..") {
         throw std::runtime_error("Game storage path escaped its root directory");
     }
     return canonical;

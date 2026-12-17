@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,7 +46,7 @@ class KirikiriNativeRuntimeTest {
         val archiveFile = File.createTempFile("ramen-native-xp3-", ".xp3", context.cacheDir)
         archiveFile.writeBytes(buildSingleEntryXp3(
             entryName = "scenario/startup.tjs",
-            script = "var ramen_xp3_script_value = 40 + 2;\n"
+            script = "var ramen_xp3_script_value = 40 + 2; var ramen_xp3_script_text = \"あ\";\n"
         ))
 
         KirikiriXp3ContentSource.openFile(archiveFile).use { provider ->
@@ -59,6 +60,8 @@ class KirikiriNativeRuntimeTest {
                         Scripts.execStorage(ramen_xp3_script_path);
                         if (ramen_xp3_script_value != 42)
                             throw new Error("TJS2 did not execute the XP3 script");
+                        if (ramen_xp3_script_text != "あ")
+                            throw new Error("TJS2 did not decode the CP932 XP3 script text");
                     """.trimIndent(),
                     sourceName = "ramen://android-xp3-vfs-smoke.tjs"
                 )
@@ -75,8 +78,8 @@ class KirikiriNativeRuntimeTest {
         val scenarioDirectory = File(gameRoot, "scenario")
         check(scenarioDirectory.mkdirs())
         File(scenarioDirectory, "startup.tjs").writeText(
-            "var ramen_direct_game_value = 20 + 22;\n",
-            StandardCharsets.UTF_8
+            "var ramen_direct_game_value = 20 + 22; var ramen_direct_game_text = \"あ\";\n",
+            KIRIKIRI_SCRIPT_CHARSET
         )
 
         try {
@@ -90,6 +93,8 @@ class KirikiriNativeRuntimeTest {
                         Scripts.execStorage(ramen_direct_game_path);
                         if (ramen_direct_game_value != 42)
                             throw new Error("TJS2 did not execute the direct game script");
+                        if (ramen_direct_game_text != "あ")
+                            throw new Error("TJS2 did not decode the CP932 game script text");
                     """.trimIndent(),
                     sourceName = "ramen://android-direct-game-vfs-smoke.tjs"
                 )
@@ -169,7 +174,7 @@ class KirikiriNativeRuntimeTest {
         archive.write(XP3_MAGIC)
         writeLongLe(archive, 0L) // original XP3 index pointer, patched below
 
-        val scriptBytes = script.toByteArray(StandardCharsets.UTF_8)
+        val scriptBytes = script.toByteArray(KIRIKIRI_SCRIPT_CHARSET)
         val dataOffset = archive.size().toLong()
         archive.write(scriptBytes)
 
@@ -231,6 +236,7 @@ class KirikiriNativeRuntimeTest {
     }
 
     companion object {
+        private val KIRIKIRI_SCRIPT_CHARSET: Charset = Charset.forName("windows-31j")
         private val XP3_MAGIC = byteArrayOf(
             0x58, 0x50, 0x33, 0x0D, 0x0A, 0x20, 0x0A,
             0x1A, 0x8B.toByte(), 0x67, 0x01

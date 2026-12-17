@@ -1,5 +1,7 @@
 package io.github.helterfall.ramen.runtime.kirikiri
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -7,13 +9,17 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.MotionEvent
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import io.github.helterfall.ramen.library.GameRecord
 import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.Locale
 import kotlin.concurrent.thread
 
@@ -30,6 +36,8 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var archiveProvider: KirikiriXp3ContentSource? = null
     private var surfaceView: SurfaceView? = null
     private var statusView: TextView? = null
+    private var copyDiagnosticsButton: Button? = null
+    private val diagnosticLog = StringBuilder()
     @Volatile private var startRequested = false
     @Volatile private var destroyed = false
     private var startupThread: Thread? = null
@@ -105,6 +113,22 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
             )
+        )
+        val copyDiagnostics = Button(this).apply {
+            text = "Скопировать диагностический лог"
+            visibility = android.view.View.GONE
+            setOnClickListener { copyDiagnosticsLog() }
+        }
+        copyDiagnosticsButton = copyDiagnostics
+        root.addView(
+            copyDiagnostics,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = (24 * resources.displayMetrics.density).toInt()
+            }
         )
         setContentView(root)
     }
@@ -187,18 +211,7 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                 updateStatus("TJS startup выполнен; подходящий TLG-ресурс не найден.")
             }
         } catch (failure: Throwable) {
-            updateStatus("Не удалось запустить KiriKiri:\n${failure.message ?: failure.javaClass.simpleName}")
-            if (!destroyed && surface.isValid) {
-                runCatching {
-                    localRuntime?.drawText(
-                        surface = surface,
-                        text = "KiriKiri startup error\n${failure.message ?: "unknown error"}",
-                        textSizePx = 24f,
-                        colorArgb = Color.RED,
-                        maxWidthPx = 1280
-                    )
-                }
-            }
+            showStartupFailure(failure)
         }
     }
 
@@ -267,10 +280,44 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
         value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
     private fun updateStatus(message: String) {
+        synchronized(diagnosticLog) {
+            diagnosticLog.append(System.currentTimeMillis())
+                .append("  ").append(message).append('\n')
+            trimDiagnosticLogLocked()
+        }
         if (destroyed) return
         runOnUiThread {
             statusView?.text = message
         }
+    }
+
+    private fun showStartupFailure(failure: Throwable) {
+        val stackTrace = StringWriter().also { writer ->
+            failure.printStackTrace(PrintWriter(writer))
+        }.toString()
+        synchronized(diagnosticLog) {
+            diagnosticLog.append("STARTUP FAILURE\n")
+                .append(stackTrace).append('\n')
+            trimDiagnosticLogLocked()
+        }
+        if (destroyed) return
+        runOnUiThread {
+            statusView?.text = "Не удалось запустить KiriKiri."
+            copyDiagnosticsButton?.visibility = android.view.View.VISIBLE
+        }
+    }
+
+    private fun trimDiagnosticLogLocked() {
+        if (diagnosticLog.length > MAX_DIAGNOSTIC_LOG_CHARS) {
+            diagnosticLog.delete(0, diagnosticLog.length - MAX_DIAGNOSTIC_LOG_CHARS)
+        }
+    }
+
+    private fun copyDiagnosticsLog() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val log = synchronized(diagnosticLog) { diagnosticLog.toString() }
+        clipboard.setPrimaryClip(ClipData.newPlainText("KiriKiri diagnostics", log))
+        Toast.makeText(this, "Диагностический лог скопирован.", Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroy() {
@@ -285,6 +332,7 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
 
     companion object {
+        private const val MAX_DIAGNOSTIC_LOG_CHARS = 64 * 1024
         const val EXTRA_GAME_ID = "io.github.helterfall.ramen.kirikiri.GAME_ID"
     }
 }

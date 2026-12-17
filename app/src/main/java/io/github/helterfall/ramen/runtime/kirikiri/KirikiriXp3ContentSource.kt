@@ -23,7 +23,8 @@ import java.util.Locale
  *
  * The native side never opens content:// URIs or archive files itself. It calls
  * [readEntryText] through JNI; this class resolves the entry using the Kotlin XP3 index
- * and delegates segment decompression to [Xp3ArchiveReader].
+ * and delegates segment decompression to [Xp3ArchiveReader]. Unmarked scripts use
+ * KiriKiri's CP932 default; BOM-marked UTF-8/UTF-16 is decoded explicitly.
  */
 class KirikiriXp3ContentSource private constructor(
     private val source: ReadOnlyRandomAccessSource,
@@ -90,7 +91,7 @@ class KirikiriXp3ContentSource private constructor(
         @Throws(IOException::class)
         fun openFile(
             archiveFile: File,
-            scriptCharset: Charset = StandardCharsets.UTF_8
+            scriptCharset: Charset = Charset.forName("windows-31j")
         ): KirikiriXp3ContentSource {
             if (!archiveFile.isFile || !archiveFile.canRead()) {
                 throw IOException("XP3 archive is not a readable file: $archiveFile")
@@ -110,7 +111,7 @@ class KirikiriXp3ContentSource private constructor(
         fun openSaf(
             context: Context,
             documentUri: Uri,
-            scriptCharset: Charset = StandardCharsets.UTF_8,
+            scriptCharset: Charset = Charset.forName("windows-31j"),
             maxArchiveBytes: Long = DEFAULT_MAX_ARCHIVE_BYTES
         ): KirikiriXp3ContentSource {
             require(maxArchiveBytes > 0L) { "maxArchiveBytes must be positive." }
@@ -170,9 +171,9 @@ class KirikiriXp3ContentSource private constructor(
             }
             return when {
                 bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
-                    String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE)
+                    decodeStrict(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE)
                 bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
-                    String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
+                    decodeStrict(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
                 bytes.size >= 3 &&
                     bytes[0] == 0xEF.toByte() &&
                     bytes[1] == 0xBB.toByte() &&

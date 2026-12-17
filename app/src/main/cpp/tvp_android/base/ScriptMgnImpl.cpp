@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <climits>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,36 +22,8 @@ namespace {
 
 constexpr size_t kMaxScriptBytes = 8U * 1024U * 1024U;
 
-std::wstring DecodeScript(const std::vector<uint8_t> &bytes) {
-    if (bytes.size() > kMaxScriptBytes) {
-        throw std::runtime_error("TJS2 storage script exceeds the 8 MiB limit");
-    }
-
+std::wstring DecodeUtf8(const std::vector<uint8_t> &bytes, size_t offset) {
     std::wstring output;
-    if (bytes.size() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-        if ((bytes.size() - 2) % 2 != 0) {
-            throw std::runtime_error("Malformed UTF-16LE script in XP3 storage");
-        }
-        for (size_t i = 2; i < bytes.size(); i += 2) {
-            uint32_t cp = static_cast<uint32_t>(bytes[i]) |
-                          (static_cast<uint32_t>(bytes[i + 1]) << 8);
-            if (cp >= 0xD800 && cp <= 0xDBFF) {
-                if (i + 3 >= bytes.size()) throw std::runtime_error("Truncated UTF-16 surrogate pair");
-                const uint32_t low = static_cast<uint32_t>(bytes[i + 2]) |
-                                     (static_cast<uint32_t>(bytes[i + 3]) << 8);
-                if (low < 0xDC00 || low > 0xDFFF) throw std::runtime_error("Invalid UTF-16 surrogate pair");
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
-                i += 2;
-            } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                throw std::runtime_error("Unexpected UTF-16 low surrogate");
-            }
-            output.push_back(static_cast<wchar_t>(cp));
-        }
-        return output;
-    }
-
-    size_t offset = bytes.size() >= 3 && bytes[0] == 0xEF &&
-                    bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
     while (offset < bytes.size()) {
         const uint8_t lead = bytes[offset++];
         uint32_t cp = 0;
@@ -59,19 +32,21 @@ std::wstring DecodeScript(const std::vector<uint8_t> &bytes) {
         else if ((lead & 0xE0) == 0xC0) { cp = lead & 0x1F; continuation = 1; }
         else if ((lead & 0xF0) == 0xE0) { cp = lead & 0x0F; continuation = 2; }
         else if ((lead & 0xF8) == 0xF0) { cp = lead & 0x07; continuation = 3; }
-        else throw std::runtime_error("Invalid UTF-8 lead byte in XP3 script");
+        else throw std::runtime_error("Invalid UTF-8 lead byte in TJS2 storage script");
 
-        if (offset + continuation > bytes.size()) throw std::runtime_error("Truncated UTF-8 sequence in XP3 script");
+        if (offset + continuation > bytes.size())
+            throw std::runtime_error("Truncated UTF-8 sequence in TJS2 storage script");
         for (size_t i = 0; i < continuation; ++i) {
             const uint8_t next = bytes[offset++];
-            if ((next & 0xC0) != 0x80) throw std::runtime_error("Invalid UTF-8 continuation byte");
+            if ((next & 0xC0) != 0x80)
+                throw std::runtime_error("Invalid UTF-8 continuation byte in TJS2 storage script");
             cp = (cp << 6) | (next & 0x3F);
         }
         if ((continuation == 1 && cp < 0x80) ||
             (continuation == 2 && cp < 0x800) ||
             (continuation == 3 && cp < 0x10000) ||
             cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
-            throw std::runtime_error("Invalid UTF-8 code point in XP3 script");
+            throw std::runtime_error("Invalid UTF-8 code point in TJS2 storage script");
         }
 #if WCHAR_MAX > 0xFFFF
         output.push_back(static_cast<wchar_t>(cp));
@@ -88,13 +63,131 @@ std::wstring DecodeScript(const std::vector<uint8_t> &bytes) {
     return output;
 }
 
+std::wstring DecodeCp932(const std::vector<uint8_t> &bytes, size_t offset) {
+    if (offset > bytes.size()) throw std::runtime_error("Invalid TJS2 script encoding offset");
+    const size_t length = bytes.size() - offset;
+    std::string encoded;
+    if (length != 0) {
+        encoded.assign(reinterpret_cast<const char *>(bytes.data() + offset), length);
+    }
+    if (encoded.find('\0') != std::string::npos) {
+        throw std::runtime_error("TJS2 storage script contains an embedded NUL byte");
+    }
+
+    const size_t characterCount = TJS::TJS_mbstowcs(nullptr, encoded.c_str(), 0);
+    if (characterCount == static_cast<size_t>(-1)) {
+        throw std::runtime_error("TJS2 storage script is not valid CP932 data");
+    }
+    std::wstring output(characterCount, L'\0');
+    if (characterCount != 0) {
+        const size_t converted = TJS::TJS_mbstowcs(output.data(), encoded.c_str(), characterCount);
+        if (converted != characterCount) {
+            throw std::runtime_error("Could not decode the complete CP932 TJS2 storage script");
+        }
+    }
+    return output;
+}
+
+std::wstring DecodeScript(const std::vector<uint8_t> &bytes) {
+    if (bytes.size() > kMaxScriptBytes) {
+        throw std::runtime_error("TJS2 storage script exceeds the 8 MiB limit");
+    }
+
+    if (bytes.size() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        if ((bytes.size() - 2) % 2 != 0) {
+            throw std::runtime_error("Malformed UTF-16LE script in TVP storage");
+        }
+        std::wstring output;
+        for (size_t i = 2; i < bytes.size(); i += 2) {
+            uint32_t cp = static_cast<uint32_t>(bytes[i]) |
+                          (static_cast<uint32_t>(bytes[i + 1]) << 8);
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                if (i + 3 >= bytes.size()) throw std::runtime_error("Truncated UTF-16LE surrogate pair");
+                const uint32_t low = static_cast<uint32_t>(bytes[i + 2]) |
+                                     (static_cast<uint32_t>(bytes[i + 3]) << 8);
+                if (low < 0xDC00 || low > 0xDFFF) throw std::runtime_error("Invalid UTF-16LE surrogate pair");
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                i += 2;
+            } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                throw std::runtime_error("Unexpected UTF-16LE low surrogate");
+            }
+#if WCHAR_MAX > 0xFFFF
+            output.push_back(static_cast<wchar_t>(cp));
+#else
+            if (cp <= 0xFFFF) output.push_back(static_cast<wchar_t>(cp));
+            else {
+                cp -= 0x10000;
+                output.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+                output.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+            }
+#endif
+        }
+        return output;
+    }
+
+    if (bytes.size() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+        if ((bytes.size() - 2) % 2 != 0) {
+            throw std::runtime_error("Malformed UTF-16BE script in TVP storage");
+        }
+        std::wstring output;
+        for (size_t i = 2; i < bytes.size(); i += 2) {
+            uint32_t cp = (static_cast<uint32_t>(bytes[i]) << 8) |
+                          static_cast<uint32_t>(bytes[i + 1]);
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                if (i + 3 >= bytes.size()) throw std::runtime_error("Truncated UTF-16BE surrogate pair");
+                const uint32_t low = (static_cast<uint32_t>(bytes[i + 2]) << 8) |
+                                     static_cast<uint32_t>(bytes[i + 3]);
+                if (low < 0xDC00 || low > 0xDFFF) throw std::runtime_error("Invalid UTF-16BE surrogate pair");
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                i += 2;
+            } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                throw std::runtime_error("Unexpected UTF-16BE low surrogate");
+            }
+#if WCHAR_MAX > 0xFFFF
+            output.push_back(static_cast<wchar_t>(cp));
+#else
+            if (cp <= 0xFFFF) output.push_back(static_cast<wchar_t>(cp));
+            else {
+                cp -= 0x10000;
+                output.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+                output.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+            }
+#endif
+        }
+        return output;
+    }
+
+    const bool utf8Bom = bytes.size() >= 3 && bytes[0] == 0xEF &&
+                         bytes[1] == 0xBB && bytes[2] == 0xBF;
+    if (utf8Bom) return DecodeUtf8(bytes, 3);
+
+    // KiriKiri's unmarked TJS storage scripts use CP932. UTF-8 is accepted
+    // when explicitly marked with its BOM; UTF-16LE/BE are handled above.
+    return DecodeCp932(bytes, 0);
+}
+
 ttstr ReadStorageText(const ttstr &name) {
     std::unique_ptr<tTJSBinaryStream> stream(TVPCreateStream(name, TJS_BS_READ));
     if (!stream) throw std::runtime_error("TVP storage could not be opened");
     const tjs_uint64 size = stream->GetSize();
     if (size > kMaxScriptBytes) throw std::runtime_error("TJS2 storage script exceeds the 8 MiB limit");
+    if (stream->Seek(0, TJS_BS_SEEK_SET) != 0) {
+        throw std::runtime_error("TJS2 storage stream could not seek to its beginning");
+    }
+
     std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    if (!bytes.empty()) stream->ReadBuffer(bytes.data(), static_cast<tjs_uint>(bytes.size()));
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        const size_t remaining = bytes.size() - offset;
+        const tjs_uint requested = static_cast<tjs_uint>(
+            std::min(remaining, static_cast<size_t>(std::numeric_limits<tjs_uint>::max()))
+        );
+        const tjs_uint read = stream->Read(bytes.data() + offset, requested);
+        if (read == 0) {
+            throw std::runtime_error("TJS2 storage stream ended before its declared size");
+        }
+        offset += static_cast<size_t>(read);
+    }
     std::wstring decoded = DecodeScript(bytes);
     return ttstr(decoded.c_str());
 }
