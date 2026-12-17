@@ -185,9 +185,24 @@ class YurisYstbBytecodeParser(
     private fun hasPlausibleLineNumbers(rawLines: ByteArray, key: Long): Boolean {
         val count = minOf(16, rawLines.size / 4)
         if (count == 0) return false
+        val keyBytes = byteArrayOf(
+            (key ushr 24).toByte(),
+            (key ushr 16).toByte(),
+            (key ushr 8).toByte(),
+            key.toByte()
+        )
         var previous = -1L
         repeat(count) { index ->
-            val line = readUInt32(rawLines, index * 4) xor key
+            val offset = index * 4
+            // XOR is applied to serialized bytes in big-endian key-byte order,
+            // while the decoded line value itself is stored little-endian.
+            val lineBytes = LongArray(4) { byteIndex ->
+                ((rawLines[offset + byteIndex].toInt() xor keyBytes[byteIndex].toInt()) and 0xFF).toLong()
+            }
+            val line = lineBytes[0] or
+                (lineBytes[1] shl 8) or
+                (lineBytes[2] shl 16) or
+                (lineBytes[3] shl 24)
             if (line > MAX_PLAUSIBLE_LINE_NUMBER || (index > 0 && line < previous)) return false
             previous = line
         }
