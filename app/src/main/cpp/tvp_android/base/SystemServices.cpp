@@ -23,6 +23,8 @@
 #include <mutex>
 #include <random>
 #include <stdexcept>
+#include <cstdlib>
+#include <functional>
 
 // Keep the Android System services independent of LayerIntf.h and its Win32-era
 // drawing headers; SystemIntf only needs the standalone color helper signature.
@@ -54,6 +56,32 @@ bool TVPSystemUninitCalled = false;
 tjs_int TVPDrawThreadNum = 1;
 
 namespace {
+struct AndroidAtExitHandler {
+    tjs_int priority;
+    void (*handler)();
+};
+
+std::mutex g_atExitMutex;
+std::vector<AndroidAtExitHandler> g_atExitHandlers;
+std::once_flag g_atExitRegistration;
+
+void RunAndroidAtExitHandlers()
+{
+    std::vector<AndroidAtExitHandler> handlers;
+    {
+        std::lock_guard<std::mutex> guard(g_atExitMutex);
+        handlers.swap(g_atExitHandlers);
+    }
+    std::stable_sort(handlers.begin(), handlers.end(),
+        [](const AndroidAtExitHandler &a, const AndroidAtExitHandler &b) {
+            return a.priority < b.priority;
+        });
+    for (const auto &entry : handlers) {
+        if (entry.handler == nullptr) continue;
+        try { entry.handler(); } catch (...) { /* process shutdown must continue */ }
+    }
+}
+
 std::atomic<bool> g_systemEventsDisabled{false};
 std::atomic<tjs_uint64> g_graphicCacheLimit{0};
 std::mutex g_scriptEngineMutex;
@@ -100,6 +128,14 @@ TJS::tTJS *TVPGetScriptEngine()
 {
     std::lock_guard<std::mutex> guard(g_scriptEngineMutex);
     return g_scriptEngine;
+}
+
+void TVPAddAtExitHandler(tjs_int priority, void (*handler)())
+{
+    if (handler == nullptr) return;
+    std::call_once(g_atExitRegistration, [] { std::atexit(RunAndroidAtExitHandlers); });
+    std::lock_guard<std::mutex> guard(g_atExitMutex);
+    g_atExitHandlers.push_back(AndroidAtExitHandler{priority, handler});
 }
 
 void TVPTerminateAsync(int code)
