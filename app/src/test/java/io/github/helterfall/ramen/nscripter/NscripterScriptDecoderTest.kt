@@ -81,11 +81,19 @@ class NscripterScriptDecoderTest {
     }
 
     @Test
-    fun doesNotTreatUtfExtensionAsAnEntryScript() {
-        val root = Files.createTempDirectory("onscripter-no-utf-entry").toFile()
+    fun loadsZeroUtfEntryScriptAndNumberedUtfSegments() {
+        val root = Files.createTempDirectory("onscripter-utf-entry").toFile()
         try {
-            File(root, "0.utf").writeText("*start\nend\n")
-            assertTrue(decoder.findScriptFiles(root).isEmpty())
+            File(root, "0.utf").writeText("*start\n", Charsets.UTF_8)
+            File(root, "1.utf").writeText("end\n", Charsets.UTF_8)
+
+            val scripts = decoder.loadScripts(root)
+
+            assertEquals(listOf("0.utf", "1.utf"), scripts.map { it.relativePath })
+            assertEquals("*start\n", scripts.first().text)
+            assertEquals("UTF-8", scripts.first().encoding)
+            assertEquals("utf8-script", scripts.first().mode)
+            assertEquals("end\n", scripts.last().text)
         } finally {
             root.deleteRecursively()
         }
