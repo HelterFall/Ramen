@@ -156,7 +156,7 @@ void TVPLoadGraphic(
     (void)desw;
     (void)desh;
     if (destination == nullptr) throw std::invalid_argument("TVP image destination is null");
-    if (provincename != nullptr) provincename->Clear();
+    if (provincename != nullptr) *provincename = ttstr();
     if (metainfo != nullptr) *metainfo = nullptr;
 
     std::unique_ptr<TJS::tTJSBinaryStream> stream(TVPCreateStream(storageName, TJS_BS_READ));
@@ -170,9 +170,7 @@ void TVPLoadGraphic(
     }
 
     tjs_uint8 signature[3] = {};
-    if (stream->ReadBuffer(signature, 3) != 3) {
-        throw std::runtime_error("Truncated image header");
-    }
+    stream->ReadBuffer(signature, 3);
     stream->Seek(0, TJS_BS_SEEK_SET);
 
     if (signature[0] == 'T' && signature[1] == 'L' && signature[2] == 'G') {
