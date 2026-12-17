@@ -465,7 +465,7 @@ class YurisYpfArchiveParserTest {
                 else -> index.toLong()
             }
             writeUInt32(output, nameHash)
-            output.write(name.size xor 0xFF)
+            output.write(encryptLength(name.size, 474))
             name.forEach { value -> output.write((value.toInt() and 0xFF) xor 0xFF) }
             output.write(0) // file type
             output.write(if (index == 0) 1 else 0) // compression
