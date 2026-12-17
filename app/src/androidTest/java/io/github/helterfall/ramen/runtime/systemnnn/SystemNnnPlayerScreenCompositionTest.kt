@@ -2,6 +2,7 @@ package io.github.helterfall.ramen.runtime.systemnnn
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -22,7 +23,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -37,7 +38,7 @@ import org.junit.runner.RunWith
 class SystemNnnPlayerScreenCompositionTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun step131MeasuresCenterAndBrightEv0601aPixelsAfterEachNativeLayer() {
@@ -307,9 +308,37 @@ class SystemNnnPlayerScreenCompositionTest {
     }
 
     @Test
-    fun fadeInOverlayCoversHigherNativeTextLayerAndRevealsItByDrawFrame() {
-        composeRule.mainClock.autoAdvance = false
+    fun fadeInOverlayCoversHigherNativeTextLayerAtFrameZero() {
+        composeFadeInScene(frame = 0)
 
+        assertTrue(
+            "FADEIN frame 0 must cover the higher English text layer",
+            captureFadeInSceneRed() < 0.05f
+        )
+    }
+
+    @Test
+    fun fadeInOverlayBlendsHigherNativeTextLayerAtMidpoint() {
+        composeFadeInScene(frame = 30)
+
+        val midpoint = captureFadeInSceneRed()
+        assertTrue(
+            "FADEIN should reveal the text smoothly at frame 30; red=$midpoint",
+            midpoint in 0.35f..0.65f
+        )
+    }
+
+    @Test
+    fun fadeInOverlayRevealsHigherNativeTextLayerAtCountMax() {
+        composeFadeInScene(frame = 60)
+
+        assertTrue(
+            "The English text should be fully visible at FADEIN CountMax",
+            captureFadeInSceneRed() > 0.95f
+        )
+    }
+
+    private fun composeFadeInScene(frame: Int) {
         val textBitmap = Bitmap.createBitmap(800, 89, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.WHITE)
             setHasAlpha(true)
@@ -323,7 +352,6 @@ class SystemNnnPlayerScreenCompositionTest {
                 nativeEffectId = 0
             )
         )
-        val drawFrame = mutableIntStateOf(0)
         val effects = listOf(
             SystemNnnActiveLayerEffect(0, 54, emptyList()),
             SystemNnnActiveLayerEffect(11, 10, listOf(60, 0, 0, 0, 0))
@@ -364,36 +392,18 @@ class SystemNnnPlayerScreenCompositionTest {
                             inlineHaikeiYure = false,
                             screenEffectLayerIndex = 10,
                             inlineHaikeiYureParameters = emptyList(),
-                            drawDrivenEffectFrame = drawFrame.intValue
+                            drawDrivenEffectFrame = frame
                         )
                     }
                 }
             }
         }
-
-        fun centerPixelRed(): Float {
-            val pixels = composeRule.onNodeWithTag("fade-in-scene").captureToImage().toPixelMap()
-            return pixels[pixels.width / 2, pixels.height / 2].red
-        }
-
         composeRule.waitForIdle()
-        assertTrue(
-            "FADEIN frame 0 must cover the higher English text layer",
-            centerPixelRed() < 0.05f
-        )
+    }
 
-        composeRule.runOnIdle { drawFrame.intValue = 30 }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        val midpoint = centerPixelRed()
-        assertTrue("FADEIN should reveal the text smoothly at frame 30; red=$midpoint",
-            midpoint in 0.35f..0.65f)
-
-        composeRule.runOnIdle { drawFrame.intValue = 60 }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        assertTrue("The English text should be fully visible at FADEIN CountMax",
-            centerPixelRed() > 0.95f)
+    private fun captureFadeInSceneRed(): Float {
+        val pixels = composeRule.onNodeWithTag("fade-in-scene").captureToImage().toPixelMap()
+        return pixels[pixels.width / 2, pixels.height / 2].red
     }
 
     @Test
