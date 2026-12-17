@@ -59,6 +59,7 @@ import io.github.helterfall.ramen.parser.yuris.YurisYsvrParser
 import io.github.helterfall.ramen.parser.yuris.YurisYscdParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstlParser
+import io.github.helterfall.ramen.parser.yuris.YurisYstdParser
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisAudioDataSource
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisImageDecoder
@@ -213,8 +214,8 @@ class YurisPlayerActivity : ComponentActivity() {
         val variableBytes = readWithMagic("YSVR", MAX_METADATA_BYTES).firstOrNull()?.second
         val variableTable = variableBytes?.let { YurisYsvrParser().parse(it) }
         val sharedVariableTable = variableTable?.let { table ->
-            // Global, folder and engine-defined system slots are shared across YSTB modules.
-            // Static/local slots remain script-scoped and are not conflated by variable id.
+            // Global and engine-defined system slots are shared across YSTB modules.
+            // Folder/static scopes are intentionally not merged without folder-context resolution.
             YurisYsvrTable(
                 version = table.version,
                 variables = table.variables.filter { definition ->
@@ -228,6 +229,8 @@ class YurisPlayerActivity : ComponentActivity() {
         val yscdTable = yscdBytes?.let { YurisYscdParser().parse(it) }
         val systemVariableIds = yscdTable?.systemVariables?.associate { it.name to it.index }.orEmpty()
 
+        val ystdBytes = readWithMagic("YSTD", MAX_METADATA_BYTES).firstOrNull()?.second
+        val globalCounts = ystdBytes?.let { YurisYstdParser().parse(it) }
         val labelBytes = readWithMagic("YSLB", MAX_METADATA_BYTES).firstOrNull()?.second
         val labelTable = labelBytes?.let { YurisYslbParser().parse(it) }
         val ystlBytes = readWithMagic("YSTL", MAX_METADATA_BYTES).firstOrNull()?.second
@@ -284,7 +287,8 @@ class YurisPlayerActivity : ComponentActivity() {
             scripts = modules,
             variables = variables,
             labels = labels,
-            entryScriptId = entryScriptId
+            entryScriptId = entryScriptId,
+            globalCounts = globalCounts
         )
         if (systemStart != null) vm.startAtLabel(systemStart.name)
         return vm to roots

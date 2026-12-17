@@ -6,6 +6,7 @@ import io.github.helterfall.ramen.parser.yuris.YurisOperandType
 import io.github.helterfall.ramen.parser.yuris.YurisYstbInstruction
 import io.github.helterfall.ramen.parser.yuris.YurisYstbOperand
 import io.github.helterfall.ramen.parser.yuris.YurisYstbProgram
+import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -70,13 +71,13 @@ class YurisProjectVmTest {
             0 to script(
                 0,
                 "main.yst",
-                command(0, "GOSUB", listOf(textOperand("LABEL", "HELPER"), numberOperand("PINT1", 41))),
-                command(1, "END", emptyList())
+                command(0, "GOSUB", textOperand("LABEL", "HELPER"), numberOperand("PINT1", 41)),
+                command(1, "END")
             ),
             1 to script(
                 1,
                 "helper.yst",
-                command(0, "RETURN", listOf(numberOperand("RINT1", 42)))
+                command(0, "RETURN", numberOperand("RINT1", 42))
             )
         )
         val vm = YurisProjectVm(scripts, variables, listOf(label("HELPER", 1, 0)), 0)
@@ -90,11 +91,8 @@ class YurisProjectVmTest {
     private fun script(id: Int, path: String, vararg instructions: YurisYstbInstruction) =
         YurisProjectScript(id, path, YurisYstbProgram(300, 0, instructions.toList()))
 
-    private fun command(index: Int, name: String, operand: YurisYstbOperand) =
-        command(index, name, listOf(operand))
-
-    private fun command(index: Int, name: String, operands: List<YurisYstbOperand>) =
-        YurisYstbInstruction(index, index.toLong(), index, name, YurisCommandKind.OTHER, 0, operands, index.toLong())
+    private fun command(index: Int, name: String, vararg operands: YurisYstbOperand) =
+        YurisYstbInstruction(index, index.toLong(), index, name, YurisCommandKind.OTHER, 0, operands.toList(), index.toLong())
 
     private fun textOperand(value: String) = textOperand("LABEL", value)
 

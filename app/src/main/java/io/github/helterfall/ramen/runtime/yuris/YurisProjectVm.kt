@@ -2,6 +2,7 @@ package io.github.helterfall.ramen.runtime.yuris
 
 import io.github.helterfall.ramen.parser.yuris.YurisYstbInstruction
 import io.github.helterfall.ramen.parser.yuris.YurisYstbProgram
+import io.github.helterfall.ramen.parser.yuris.YurisYstdCounts
 import java.io.IOException
 
 data class YurisProjectScript(val scriptId: Int, val sourcePath: String, val program: YurisYstbProgram)
@@ -19,6 +20,7 @@ class YurisProjectVm(
     private val variables: YurisVariableStore,
     labels: List<YurisLabel>,
     entryScriptId: Int,
+    val globalCounts: YurisYstdCounts? = null,
     private val maxCallDepth: Int = 64,
     private val maxLoopDepth: Int = 64,
     private val maxIfDepth: Int = 64

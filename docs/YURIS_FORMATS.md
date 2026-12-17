@@ -91,8 +91,13 @@ This is an experimental baseline, not complete YU-RIS/E-ris compatibility. Macro
 - The project VM loads indexed YSTB modules, resolves YSLB labels by script_id, supports cross-file GO/GOSUB/RETURN, and saves/restores the current script id and complete caller frames.
 - The YSCD parser reads SDK system-variable names and indexes. Typed PINT/PSTR/PFLT arguments are mapped to _P... arrays; RINT/RSTR/RFLT values are returned through _R...; _MENUCODE receives menu results, and _LC receives the loop counter when declared.
 - The player handles CG layer positions, dimensions, Z order, opacity, rotation, basic transition alpha and FLASH events. MENU/MENUACT produce interactive choice buttons. A bounded, in-session dialogue history is available.
-- Global/folder/system declarations are shared between modules. The public format list documents YSVR and YSCD; no standalone YSVF binary schema was found, so no speculative YSVF parser is included.
+- Global and system declarations are shared between modules. Folder/static scopes are not merged into the global store: correct folder visibility needs per-script path context. The documented public formats are YSVR, YSCD and YSTD; no standalone YSVF schema was found, so no speculative YSVF parser is included.
 
 ### YCG compression method 2
 
 The public YU-RIS format breakdown does not document YCG compression method 2. The decoder supports the validated method-1 two-zlib-stream layout. Method 2 produces UnsupportedYurisYcgCompressionException with its numeric method id rather than guessing an unrelated codec. A reliable binary fixture or authoritative layout description is required to implement that method.
+
+
+### YSTD global counts
+
+`YSTD` (the public `yst.ybn` file) is a fixed 16-byte header: signature, version, project-wide variable count, and project-wide `RETURNCODE`/text count. `YurisYstdParser` validates both counts against configured limits and the player exposes the parsed totals as project metadata. The public format index names this file YSTD, not YSVF.
