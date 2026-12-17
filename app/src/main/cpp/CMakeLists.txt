@@ -174,8 +174,21 @@ ramen_patch_upstream_file(
 ramen_patch_upstream_file(
     "base/SystemIntf.cpp"
     "#include \"LayerIntf.h\"\n#include \"LayerBitmapIntf.h\""
-    "extern tjs_uint32 TVPToActualColor(tjs_uint32 color);"
+    "#include \"SystemImpl.h\"\nextern tjs_uint32 TVPToActualColor(tjs_uint32 color);"
     "remove drawing-only headers from the shared SystemIntf Android build"
+)
+
+ramen_patch_upstream_file(
+    "base/SystemIntf.cpp"
+    "int code = numparams > 0 ? *param[0] : 0;"
+    "tjs_int code = numparams > 0 ? static_cast<tjs_int>(*param[0]) : 0;"
+    "disambiguate the optional terminate argument for Android Clang"
+)
+ramen_patch_upstream_file(
+    "base/SystemIntf.cpp"
+    "int code = numparams > 0 ? *param[0] : 0;"
+    "tjs_int code = numparams > 0 ? static_cast<tjs_int>(*param[0]) : 0;"
+    "disambiguate the optional exit argument for Android Clang"
 )
 
 FetchContent_Declare(
