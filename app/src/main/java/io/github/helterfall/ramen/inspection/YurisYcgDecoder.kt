@@ -86,7 +86,7 @@ class YurisYcgDecoder(
             throw IOException("The YCG uncompressed segment sizes do not match its BGRA pixel dimensions.")
         }
 
-        val compressedOffset1 = HEADER_SIZE_BYTES
+        val compressedOffset1 = HEADER_SIZE_BYTES.toLong()
         val compressedOffset2 = checkedAdd(compressedOffset1, compressedSize1)
         val fileEnd = checkedAdd(compressedOffset2, compressedSize2)
         if (fileEnd > bytes.size.toLong()) {

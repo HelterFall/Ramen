@@ -1,76 +1,142 @@
-# Binary and Container Format Registry
+package io.github.helterfall.ramen.inspection
 
-This registry is an evidence catalogue. It is not a claim that Ramen can decode every listed format.
+import java.util.Locale
 
-## Evidence levels
+enum class FormatEvidenceLevel {
+    VERIFIED_SIGNATURE,
+    OBSERVED_EXTENSION_ONLY,
+    STRUCTURE_VALIDATED,
+    PARSER_IMPLEMENTED,
+    SUPPORTED_RUNTIME
+}
 
-| Level | Meaning |
-|---|---|
-| `VERIFIED_SIGNATURE` | A known byte signature or validated header identifies the format family. |
-| `OBSERVED_EXTENSION_ONLY` | The extension was seen in a directory listing, but the byte layout and semantics are unknown. |
-| `STRUCTURE_VALIDATED` | A parser has validated documented structural fields and bounds against fixtures. |
-| `PARSER_IMPLEMENTED` | A bounded parser exists and has automated tests. |
-| `SUPPORTED_RUNTIME` | A compatible runtime can consume the format and passes the declared device test suite. |
+data class ContainerFormatDefinition(
+    val id: String,
+    val label: String,
+    val extensions: Set<String>,
+    val signatureHex: String?,
+    val evidenceLevel: FormatEvidenceLevel,
+    val notes: String
+)
 
-Evidence must only move forward when new bytes, documentation, or repeatable tests support the change.
+/**
+ * Central catalogue for container-format knowledge.
+ *
+ * An extension-only observation is never promoted to a verified format until a byte-level
+ * signature or a documented parser establishes what the file actually contains.
+ */
+object ContainerFormatRegistry {
+    val verified: List<ContainerFormatDefinition> = listOf(
+        ContainerFormatDefinition(
+            id = "zip",
+            label = "ZIP archive",
+            extensions = setOf("zip"),
+            signatureHex = "50 4B 03 04 / 50 4B 05 06 / 50 4B 07 08",
+            evidenceLevel = FormatEvidenceLevel.VERIFIED_SIGNATURE,
+            notes = "Recognized by ZIP local-file, empty-archive, or spanning signatures."
+        ),
+        ContainerFormatDefinition(
+            id = "ogg",
+            label = "Ogg container",
+            extensions = setOf("ogg", "oga", "ogv"),
+            signatureHex = "4F 67 67 53",
+            evidenceLevel = FormatEvidenceLevel.VERIFIED_SIGNATURE,
+            notes = "Recognized by the OggS capture pattern."
+        ),
+        ContainerFormatDefinition(
+            id = "riff",
+            label = "RIFF container",
+            extensions = setOf("wav", "avi", "webp"),
+            signatureHex = "52 49 46 46",
+            evidenceLevel = FormatEvidenceLevel.VERIFIED_SIGNATURE,
+            notes = "Recognized by the RIFF marker; the subtype must be inspected separately."
+        )
+    )
 
-## Current signature-backed entries
+    /**
+     * These pairs were visible in a user-provided directory listing. Their semantics,
+     * internal layout, compression, and relationship are not yet verified from file bytes.
+     */
+    val yuris: List<ContainerFormatDefinition> = listOf(
+        ContainerFormatDefinition(
+            id = "yu-ris-ypf",
+            label = "YU-RIS YPF archive",
+            extensions = setOf("ypf"),
+            signatureHex = "59 50 46 00",
+            evidenceLevel = FormatEvidenceLevel.PARSER_IMPLEMENTED,
+            notes = "Bounded YPF directory parsing and safe extraction are implemented."
+        ),
+        ContainerFormatDefinition(
+            id = "yu-ris-ystb",
+            label = "YU-RIS YSTB script",
+            extensions = setOf("ybn", "ystb"),
+            signatureHex = "59 53 54 42",
+            evidenceLevel = FormatEvidenceLevel.PARSER_IMPLEMENTED,
+            notes = "YSTB command/operand tables are parsed; execution is provided by an experimental runtime."
+        ),
+        ContainerFormatDefinition(
+            id = "yu-ris-yscm",
+            label = "YU-RIS YSCM command metadata",
+            extensions = setOf("ybn"),
+            signatureHex = "59 53 43 4D",
+            evidenceLevel = FormatEvidenceLevel.PARSER_IMPLEMENTED,
+            notes = "Command and parameter metadata parser is implemented."
+        ),
+        ContainerFormatDefinition(
+            id = "yu-ris-ysvr",
+            label = "YU-RIS YSVR variable table",
+            extensions = setOf("ybn"),
+            signatureHex = "59 53 56 52",
+            evidenceLevel = FormatEvidenceLevel.PARSER_IMPLEMENTED,
+            notes = "Variable declarations and initial values are parsed."
+        ),
+        ContainerFormatDefinition(
+            id = "yu-ris-ycg",
+            label = "YU-RIS YCG image",
+            extensions = setOf("ycg"),
+            signatureHex = "59 43 47",
+            evidenceLevel = FormatEvidenceLevel.PARSER_IMPLEMENTED,
+            notes = "The public zlib-compressed BGRA32 image variant is decoded."
+        )
+    )
 
-| ID | Signature / marker | Current inspector result | Notes |
-|---|---|---|---|
-| PE image | `MZ` followed by PE signature at the DOS header offset | Machine, PE32/PE32+, section count, DLL flag, standard imported DLL names | Bounded PE32/PE32+ import-directory parsing is implemented; delay-load imports and transitive resolution are not. |
-| ELF image | `7F 45 4C 46` | ELF signature | ELF header fields are not parsed yet. |
-| ZIP | `PK 03 04`, `PK 05 06`, or `PK 07 08` | ZIP container | This signature probe does not replace the bounded ZIP extractor. |
-| YU-RIS YPF | `59 50 46 00` (`YPF\0`) | Validated YPF directory and data ranges | YPF parsing and streaming extraction are implemented; version-specific hashes and YCG decoding are not. See [YU-RIS format support](YURIS_FORMATS.md). |
-| YU-RIS YSCF | `YSCF` | Validated fixed configuration fields and CP932 caption | Parsed by `YurisYscfgParser`; settings are not applied to a player runtime. |
-| YU-RIS YSCM | `YSCM` | Validated command and parameter metadata | Parsed by `YurisYscmParser`; used to resolve YSTB opcode/operand names. |
-| YU-RIS YSTB | `YSTB` | Validated header, command records and operand descriptors | Public legacy and split-table forms are parsed; expressions are retained, not evaluated or executed. |
-| YU-RIS YCG | `YCG` | Validated 0x38-byte header and zlib segment bounds | Compression method 1 yields BGRA32 pixels; YSSnp method 2 remains unsupported. |
-| RIFF | `RIFF` | RIFF container | RIFF subtype is not yet inspected. |
-| Ogg | `OggS` | Ogg stream | Page structure and codec are not parsed by this inspector. |
-| PNG | `89 50 4E 47 0D 0A 1A 0A` | PNG image | Signature only. |
-| JPEG | `FF D8 FF` | JPEG image | Start marker only. |
+    val observedUnverified: List<ContainerFormatDefinition> = listOf(
+        ContainerFormatDefinition(
+            id = "observed-gpk-gtb",
+            label = "Unverified .gpk / .gtb file family",
+            extensions = setOf("gpk", "gtb"),
+            signatureHex = null,
+            evidenceLevel = FormatEvidenceLevel.OBSERVED_EXTENSION_ONLY,
+            notes = "Paired extensions appeared in the same game-data directory listing. " +
+                "No binary samples have been inspected; do not infer that one file indexes the other."
+        ),
+        ContainerFormatDefinition(
+            id = "observed-vpk-vtb",
+            label = "Unverified .vpk / .vtb file family",
+            extensions = setOf("vpk", "vtb"),
+            signatureHex = null,
+            evidenceLevel = FormatEvidenceLevel.OBSERVED_EXTENSION_ONLY,
+            notes = "Paired extensions appeared in the same game-data directory listing. " +
+                "Container semantics and pairing behavior are unknown."
+        ),
+        ContainerFormatDefinition(
+            id = "observed-xtx",
+            label = "Unverified .xtx files",
+            extensions = setOf("xtx"),
+            signatureHex = null,
+            evidenceLevel = FormatEvidenceLevel.OBSERVED_EXTENSION_ONLY,
+            notes = "Several .xtx filenames appeared in an initialization directory. " +
+                "Their role as scripts, configuration, indexes, or another format is unverified."
+        )
+    )
 
-Implementation: `app/src/main/java/io/github/helterfall/ramen/inspection/BinaryArtifactInspector.kt`.
+    fun findVerifiedByExtension(extension: String): List<ContainerFormatDefinition> {
+        val normalized = extension.removePrefix(".").lowercase(Locale.ROOT)
+        return (verified + yuris).filter { normalized in it.extensions }
+    }
 
-The inspector accepts either a `File` convenience wrapper or an open `ReadOnlyRandomAccessSource`; the caller owns the source lifetime. `Sha256FileHasher` computes per-file fingerprints incrementally. `DirectoryInventoryScanner` combines relative paths, sizes, hashes, and artifact reports under bounded file-count, depth, and total-hash budgets.
-
-## Unverified extension observations
-
-The following were visible together in a user-provided directory listing. No sample bytes have been inspected.
-
-| Candidate ID | Observed extensions | Evidence | Unknowns |
-|---|---|---|---|
-| `observed-gpk-gtb` | `.gpk`, `.gtb` | Both extensions appeared as repeated pairs in one resource directory. | Whether these are archive/data/index pairs, their endianness, compression, record layout, or whether the extensions share one format. |
-| `observed-vpk-vtb` | `.vpk`, `.vtb` | Both extensions appeared as repeated pairs in another resource directory. | Same unknowns; do not assume the pair has the same structure as GPK/GTB. |
-| `observed-xtx` | `.xtx` | Multiple `.xtx` filenames appeared in an initialization directory. | Whether these are text, bytecode, configuration, indexes, or another format. |
-
-Implementation: `app/src/main/java/io/github/helterfall/ramen/inspection/ContainerFormatRegistry.kt`.
-
-These observations are not a decoder specification. File names and file sizes can help prioritize later inspection, but they cannot establish a binary format.
-
-## Registry entry template
-
-When adding a candidate, record:
-
-- Stable ID and display label.
-- Extensions (hints only).
-- Evidence level.
-- Exact magic bytes or validated header fields, if known.
-- Endianness and integer widths, if established.
-- Header size and version fields, if established.
-- Index/data relationship, if demonstrated by a fixture.
-- Compression and checksum behavior, if established.
-- Parser implementation and test fixture references.
-- Malformed-input limits and failure behavior.
-- Licence/provenance notes for documentation and samples.
-
-## Parser contract
-
-Future probes should return an explicit result rather than a boolean:
-
-- `MATCH`: a recognized structure was parsed within all bounds.
-- `NO_MATCH`: the bytes do not match this format.
-- `MALFORMED`: the signature matches or partially matches, but a structural invariant is invalid.
-
-A probe must not allocate based only on an untrusted declared length. All offset arithmetic must be overflow-safe and checked against the available source length. Unknown formats must remain inspectable without being executed. The current `FixedSignatureProbe` validates only a magic value; it does not claim that the complete container structure is valid. Inventory exports use a separate versioned report contract; see [Inventory Report JSON Schema](INVENTORY_REPORT_SCHEMA.md).
+    fun findObservedByExtension(extension: String): List<ContainerFormatDefinition> {
+        val normalized = extension.removePrefix(".").lowercase()
+        return observedUnverified.filter { normalized in it.extensions }
+    }
+}
