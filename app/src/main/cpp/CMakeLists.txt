@@ -988,6 +988,229 @@ ramen_patch_upstream_file(
     "use the portable synchronous graphics loader for Android Bitmap.loadAsync"
 )
 
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[iTJSDispatch2 * TVPGetScriptDispatch()
+{
+	if(TVPScriptEngine) return TVPScriptEngine->GetGlobal(); else return NULL;
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteScript(const ttstr& content, tTJSVariant *result)
+{
+	if(TVPScriptEngine)
+		TVPScriptEngine->ExecScript(content, result);
+	else
+		TVPThrowInternalError;
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteScript(const ttstr& content, const ttstr &name, tjs_int lineofs, tTJSVariant *result)
+{
+	if(TVPScriptEngine)
+		TVPScriptEngine->ExecScript(content, result, NULL, &name, lineofs);
+	else
+		TVPThrowInternalError;
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteScript(const ttstr& content, iTJSDispatch2 *context, tTJSVariant *result)
+{
+	if(TVPScriptEngine)
+		TVPScriptEngine->ExecScript(content, result, context);
+	else
+		TVPThrowInternalError;
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteScript(const ttstr& content, const ttstr &name, tjs_int lineofs, iTJSDispatch2 *context, tTJSVariant *result)
+{
+	if(TVPScriptEngine)
+		TVPScriptEngine->ExecScript(content, result, context, &name, lineofs);
+	else
+		TVPThrowInternalError;
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteExpression(const ttstr& content, tTJSVariant *result)
+{
+	TVPExecuteExpression(content, NULL, result);
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteExpression(const ttstr& content, const ttstr &name, tjs_int lineofs, tTJSVariant *result)
+{
+	TVPExecuteExpression(content, name, lineofs, NULL, result);
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteExpression(const ttstr& content, iTJSDispatch2 *context, tTJSVariant *result)
+{
+	if(TVPScriptEngine)
+	{
+		iTJSConsoleOutput *output = TVPScriptEngine->GetConsoleOutput();
+		TVPScriptEngine->SetConsoleOutput(NULL); // once set TJS console to null
+		try
+		{
+			TVPScriptEngine->EvalExpression(content, result, context);
+		}
+		catch(...)
+		{
+			TVPScriptEngine->SetConsoleOutput(output);
+			throw;
+		}
+		TVPScriptEngine->SetConsoleOutput(output);
+	}
+	else
+	{
+		TVPThrowInternalError;
+	}
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteExpression(const ttstr& content, const ttstr &name, tjs_int lineofs, iTJSDispatch2 *context, tTJSVariant *result)
+{
+	if(TVPScriptEngine)
+	{
+		iTJSConsoleOutput *output = TVPScriptEngine->GetConsoleOutput();
+		TVPScriptEngine->SetConsoleOutput(NULL); // once set TJS console to null
+		try
+		{
+			TVPScriptEngine->EvalExpression(content, result, context, &name, lineofs);
+		}
+		catch(...)
+		{
+			TVPScriptEngine->SetConsoleOutput(output);
+			throw;
+		}
+		TVPScriptEngine->SetConsoleOutput(output);
+	}
+	else
+	{
+		TVPThrowInternalError;
+	}
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteStorage(const ttstr &name, tTJSVariant *result, bool isexpression,
+	const tjs_char * modestr)
+{
+	TVPExecuteStorage(name, NULL, result, isexpression, modestr);
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPExecuteStorage(const ttstr &name, iTJSDispatch2 *context, tTJSVariant *result, bool isexpression,
+	const tjs_char * modestr)
+{
+	// execute storage which contains script
+	if(!TVPScriptEngine) TVPThrowInternalError;
+	
+	{ // for bytecode
+		ttstr place(TVPSearchPlacedPath(name));
+		ttstr shortname(TVPExtractStorageName(place));
+		tTJSBinaryStream* stream = TVPCreateBinaryStreamForRead(place, modestr);
+		if( stream ) {
+			bool isbytecode = false;
+			try {
+				isbytecode = TVPScriptEngine->LoadByteCode( stream, result, context, shortname.c_str() );
+			} catch(...) {
+				delete stream;
+				throw;
+			}
+			delete stream;
+			if( isbytecode ) return;
+		}
+	}
+
+	ttstr place(TVPSearchPlacedPath(name));
+	ttstr shortname(TVPExtractStorageName(place));
+
+	iTJSTextReadStream * stream = TVPCreateTextStreamForReadByEncoding(place, modestr,TVPScriptTextEncoding);
+	ttstr buffer;
+	try
+	{
+		stream->Read(buffer, 0);
+	}
+	catch(...)
+	{
+		stream->Destruct();
+		throw;
+	}
+	stream->Destruct();
+
+	if(TVPScriptEngine)
+	{
+		if(!isexpression)
+			TVPScriptEngine->ExecScript(buffer, result, context,
+				&shortname);
+		else
+			TVPScriptEngine->EvalExpression(buffer, result, context,
+				&shortname);
+	}
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[tTJSNativeClass * TVPCreateNativeClass_Scripts()
+{
+	tTJSNC_Scripts *cls = new tTJSNC_Scripts();
+
+	// setup some platform-specific members
+
+//----------------------------------------------------------------------
+
+// currently none
+
+//----------------------------------------------------------------------
+	return cls;
+}
+]]
+    [[// Provided by tvp_android/base/ScriptMgnImpl.cpp.]]
+    "use the Android script manager implementation instead of the desktop version"
+)
 add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
