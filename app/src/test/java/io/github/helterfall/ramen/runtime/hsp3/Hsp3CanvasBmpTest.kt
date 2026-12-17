@@ -33,7 +33,7 @@ class Hsp3CanvasBmpTest {
 
             renderer.gsel(0)
             assertEquals(1 to 1, renderer.currentPosition())
-            renderer.boxf(0, 0, 0, 0)
+            renderer.boxf(1, 1, 1, 1)
 
             // New ARGB_8888 surfaces begin transparent; the game window composites
             // that untouched area over black when it is presented.
@@ -227,7 +227,7 @@ class Hsp3CanvasBmpTest {
             renderer.picload("splash.png", 0)
             assertTrue(renderer.presentationRevision() > beforePicload)
             renderer.draw(Canvas(target))
-            assertEquals(Color.BLUE, target.getPixel(0, 0))
+            assertEquals(Color.BLUE, target.getPixel(3, 3))
 
             // redraw 0 suspends visible publication; drawing commands still
             // update the backing bitmap and redraw 1 publishes that new frame.
@@ -238,13 +238,13 @@ class Hsp3CanvasBmpTest {
             assertEquals(frozenRevision, renderer.presentationRevision())
             target.eraseColor(Color.BLACK)
             renderer.draw(Canvas(target))
-            assertEquals(Color.BLUE, target.getPixel(1, 1))
+            assertEquals(Color.BLUE, target.getPixel(3, 3))
 
             renderer.redraw(true)
             assertTrue(renderer.presentationRevision() > frozenRevision)
             target.eraseColor(Color.BLACK)
             renderer.draw(Canvas(target))
-            assertEquals(Color.RED, target.getPixel(1, 1))
+            assertEquals(Color.RED, target.getPixel(3, 3))
         } finally {
             target.recycle()
             renderer.close()

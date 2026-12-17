@@ -388,7 +388,7 @@ class Hsp3BytecodeDecoderTest {
         withProgram(createAx(
             listOf(
                 0x2013, 7, // HPI type 19 = TYPE_USERDEF + 1; command ID 7 is plugin-local.
-                0x4004, 11,
+                0x0004, 11,
                 0x4004, 22,
                 0x4004, 33,
                 0x4004, 44,
