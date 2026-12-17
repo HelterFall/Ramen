@@ -1,6 +1,9 @@
 package io.github.helterfall.ramen.runtime.yuris
 
 import io.github.helterfall.ramen.parser.yuris.YurisExpressionInstruction
+import io.github.helterfall.ramen.parser.yuris.YurisVariableDefinition
+import io.github.helterfall.ramen.parser.yuris.YurisVariableType
+import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,6 +47,32 @@ class YurisExpressionVmTest {
         val string = vm.evaluate(listOf(instruction(0x48, byteArrayOf(0x24, 13, 0))))
         assertEquals(8.0, number.asNumber(), 0.0)
         assertEquals("text", string.asString())
+    }
+
+    @Test
+    fun setsSystemVariableByYscdNameAndOneBasedIndex() {
+        val table = YurisYsvrTable(
+            version = 500,
+            variables = listOf(
+                YurisVariableDefinition(
+                    scope = 0,
+                    scopeExtension = 0,
+                    scriptId = 0,
+                    variableId = 17,
+                    type = YurisVariableType.INTEGER,
+                    dimensions = listOf(3L),
+                    initialInteger = 0L
+                )
+            )
+        )
+        val store = YurisVariableStore(
+            table = table,
+            activeScriptId = null,
+            systemVariableIds = mapOf("@_PINT" to 17)
+        )
+        assertTrue(store.setSystemVariable("_PINT", 2, YurisValue.NumberValue(42.0)))
+        assertEquals(42.0, store.get(YurisVariableStore.NUMBER_TAG, 17, listOf(1)).asNumber(), 0.0)
+        assertTrue(!store.setSystemVariable("_MISSING", null, YurisValue.ZERO))
     }
 
     @Test

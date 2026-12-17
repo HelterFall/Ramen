@@ -5,6 +5,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.InflaterInputStream
 
+class UnsupportedYurisYcgCompressionException(val method: Int) :
+    IOException("YCG compression method $method has no verified public decoder.")
+
 data class YurisYcgImage(
     val width: Int,
     val height: Int,
@@ -73,7 +76,8 @@ class YurisYcgDecoder(
             throw IOException("Unsupported YCG pixel depth: $bitsPerPixel.")
         }
         if (compressionMethod != COMPRESSION_ZLIB) {
-            throw IOException("Unsupported YCG compression method: $compressionMethod.")
+            // Do not guess a codec: method 2 has no verified public YCG binary layout.
+            throw UnsupportedYurisYcgCompressionException(compressionMethod)
         }
 
         val expectedBytes = width * height * BYTES_PER_PIXEL

@@ -83,3 +83,16 @@ The Ramen implementation in this branch is independently authored Kotlin. No GAR
 - Quick save/load stores program counter, variable values, call stack and active control frames under GameStorage.dataDirectory. Imported game folders remain read-only.
 
 This is an experimental baseline, not complete YU-RIS/E-ris compatibility. Macro expansion, the full command catalogue, cross-script routing, choices, transitions/effects, all audio formats, video, YSSnp/YCG method 2 and game-specific extensions remain unsupported. Many titles delegate presentation and save behavior to E-ris, so parsing a subset does not guarantee a playable title.
+
+
+## Stage 4: project routing and interactive player
+
+- The YSTL parser reads the public script index (YSTL): script index, CP932 source path, FILETIME, variable count, label count, and the version-4.77+ text count. Source paths are treated as metadata, not trusted file paths.
+- The project VM loads indexed YSTB modules, resolves YSLB labels by script_id, supports cross-file GO/GOSUB/RETURN, and saves/restores the current script id and complete caller frames.
+- The YSCD parser reads SDK system-variable names and indexes. Typed PINT/PSTR/PFLT arguments are mapped to _P... arrays; RINT/RSTR/RFLT values are returned through _R...; _MENUCODE receives menu results, and _LC receives the loop counter when declared.
+- The player handles CG layer positions, dimensions, Z order, opacity, rotation, basic transition alpha and FLASH events. MENU/MENUACT produce interactive choice buttons. A bounded, in-session dialogue history is available.
+- Global/folder/system declarations are shared between modules. The public format list documents YSVR and YSCD; no standalone YSVF binary schema was found, so no speculative YSVF parser is included.
+
+### YCG compression method 2
+
+The public YU-RIS format breakdown does not document YCG compression method 2. The decoder supports the validated method-1 two-zlib-stream layout. Method 2 produces UnsupportedYurisYcgCompressionException with its numeric method id rather than guessing an unrelated codec. A reliable binary fixture or authoritative layout description is required to implement that method.

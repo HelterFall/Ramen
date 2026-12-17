@@ -25,11 +25,13 @@ class YurisYcgDecoderTest {
     }
 
     @Test
-    fun reportsUnsupportedCompressionMethodInsteadOfGuessing() {
+    fun reportsMethodTwoAsUnspecifiedInsteadOfGuessing() {
         val invalid = makeYcg(byteArrayOf(1, 2), byteArrayOf(3, 4)).also { bytes ->
             putInt(bytes, 16, 2)
         }
-        assertTrue(runCatching { YurisYcgDecoder().decode(invalid) }.exceptionOrNull() is java.io.IOException)
+        val error = runCatching { YurisYcgDecoder().decode(invalid) }.exceptionOrNull()
+        assertTrue(error is UnsupportedYurisYcgCompressionException)
+        assertEquals(2, (error as UnsupportedYurisYcgCompressionException).method)
     }
 
     @Test
