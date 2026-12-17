@@ -17,7 +17,14 @@ class Hsp3ExternalCallShim(
         val diagnostic: String
     )
 
+    private data class ScriptWindow(
+        val className: String,
+        var title: String?
+    )
+
     private val menuHandles = linkedSetOf<Long>()
+    /** Windows created explicitly through this script's virtual CreateWindowEx calls. */
+    private val scriptWindows = linkedMapOf<Long, ScriptWindow>()
     private val windowStyles = mutableMapOf(VIRTUAL_MAIN_WINDOW_HANDLE to DEFAULT_WINDOW_STYLE)
     private var nextVirtualHandle = FIRST_MENU_HANDLE
 
@@ -58,6 +65,8 @@ class Hsp3ExternalCallShim(
     ): Result? {
         val name = functionName.lowercase()
         fun arg(index: Int): Long = arguments.getOrNull(index)?.asInt()?.toLong() ?: 0L
+        fun stringArg(index: Int): String? =
+            (arguments.getOrNull(index) as? Hsp3RuntimeValue.StringValue)?.value
         fun result(value: Long): Result =
             Result(value, recognized = true, diagnostic = "")
 
@@ -96,7 +105,7 @@ class Hsp3ExternalCallShim(
                 if (arguments.size != 2) return null
                 val hwnd = arg(0)
                 val index = arg(1).toInt()
-                result(if (hwnd == VIRTUAL_MAIN_WINDOW_HANDLE) {
+                result(if (hwnd == VIRTUAL_MAIN_WINDOW_HANDLE || hwnd in scriptWindows) {
                     if (index == GWL_STYLE) windowStyles[hwnd] ?: DEFAULT_WINDOW_STYLE else 0L
                 } else 0L)
             }
@@ -104,14 +113,41 @@ class Hsp3ExternalCallShim(
                 if (arguments.size != 3) return null
                 val hwnd = arg(0)
                 val index = arg(1).toInt()
-                if (hwnd != VIRTUAL_MAIN_WINDOW_HANDLE || index != GWL_STYLE) return result(0L)
+                if ((hwnd != VIRTUAL_MAIN_WINDOW_HANDLE && hwnd !in scriptWindows) || index != GWL_STYLE) {
+                    return result(0L)
+                }
                 val previous = windowStyles[hwnd] ?: DEFAULT_WINDOW_STYLE
                 windowStyles[hwnd] = arg(2)
                 result(previous)
             }
+            "createwindowexa", "createwindowexw" -> {
+                // Create a script-owned virtual HWND; never expose an Android/JVM native window.
+                if (arguments.size != 12) return null
+                val className = stringArg(1) ?: return result(0L)
+                val handle = nextVirtualHandle++
+                scriptWindows[handle] = ScriptWindow(className, stringArg(2))
+                windowStyles[handle] = arg(3)
+                result(handle)
+            }
             "findwindowa", "findwindoww" -> {
                 if (arguments.size != 2) return null
-                result(VIRTUAL_MAIN_WINDOW_HANDLE)
+                // Win32 FindWindow searches actual top-level windows. In this sandbox,
+                // only windows explicitly created by the script are visible here;
+                // the host Canvas window must not look like another game instance.
+                val className = stringArg(0)
+                val title = stringArg(1)
+                val match = scriptWindows.entries.firstOrNull { (_, window) ->
+                    (className == null || window.className.equals(className, ignoreCase = true)) &&
+                        (title == null || window.title.equals(title, ignoreCase = true))
+                }
+                result(match?.key ?: 0L)
+            }
+            "destroywindow" -> {
+                if (arguments.size != 1) return null
+                val handle = arg(0)
+                val removed = scriptWindows.remove(handle) != null
+                windowStyles.remove(handle)
+                result(if (removed) 1L else 0L)
             }
             "getactivewindow", "getforegroundwindow" -> {
                 if (arguments.isNotEmpty()) return null
@@ -123,23 +159,31 @@ class Hsp3ExternalCallShim(
             }
             "iswindow" -> {
                 if (arguments.size != 1) return null
-                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE || arg(0) == VIRTUAL_DESKTOP_WINDOW_HANDLE) 1L else 0L)
+                val handle = arg(0)
+                result(if (handle == VIRTUAL_MAIN_WINDOW_HANDLE ||
+                    handle == VIRTUAL_DESKTOP_WINDOW_HANDLE || handle in scriptWindows) 1L else 0L)
             }
             "setwindowpos" -> {
                 if (arguments.size != 7) return null
-                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
+                val handle = arg(0)
+                result(if (handle == VIRTUAL_MAIN_WINDOW_HANDLE || handle in scriptWindows) 1L else 0L)
             }
             "movewindow" -> {
                 if (arguments.size != 6) return null
-                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
+                val handle = arg(0)
+                result(if (handle == VIRTUAL_MAIN_WINDOW_HANDLE || handle in scriptWindows) 1L else 0L)
             }
             "invalidaterect" -> {
                 if (arguments.size != 3) return null
-                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
+                val handle = arg(0)
+                result(if (handle == VIRTUAL_MAIN_WINDOW_HANDLE || handle in scriptWindows) 1L else 0L)
             }
             "setwindowtexta", "setwindowtextw" -> {
                 if (arguments.size != 2) return null
-                result(if (arg(0) == VIRTUAL_MAIN_WINDOW_HANDLE) 1L else 0L)
+                val handle = arg(0)
+                val scriptWindow = scriptWindows[handle]
+                if (scriptWindow != null) scriptWindow.title = stringArg(1)
+                result(if (handle == VIRTUAL_MAIN_WINDOW_HANDLE || scriptWindow != null) 1L else 0L)
             }
             else -> null
         }

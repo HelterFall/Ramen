@@ -1781,20 +1781,9 @@ class Hsp3VirtualMachine(
 
             // Match OpenHSP reffunc_sysvar(): IDs below 0x100 are system
             // variables; IDs with bit 0x100 set are extended system functions.
+            // The same resolver is used by bare TYPE_EXTSYSVAR tokens below.
             if ((commandId and 0x100) == 0) {
-                val mouse = input.mousePosition()
-                return when (commandId) {
-                    0x000 -> Hsp3RuntimeValue.IntegerValue(mouse.first) // mousex
-                    0x001 -> Hsp3RuntimeValue.IntegerValue(mouse.second) // mousey
-                    0x002 -> Hsp3RuntimeValue.IntegerValue(0) // mousew; Android touch host has no wheel
-                    0x003 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt()) // virtual hwnd
-                    0x004 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_INSTANCE_HANDLE.toInt()) // virtual hinstance
-                    0x005 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_DEVICE_CONTEXT_HANDLE.toInt()) // virtual hdc
-                    else -> {
-                        vmDiagnostics += "Unsupported HSP external system variable ID $commandId."
-                        Hsp3RuntimeValue.IntegerValue(0)
-                    }
-                }
+                return externalSystemValue(commandId)
             }
 
             return when (commandId and 0xFF) {
@@ -2412,6 +2401,10 @@ class Hsp3VirtualMachine(
         return when (index) {
             0 -> Hsp3RuntimeValue.IntegerValue(p.first) // mousex
             1 -> Hsp3RuntimeValue.IntegerValue(p.second) // mousey
+            2 -> Hsp3RuntimeValue.IntegerValue(0) // mousew; Android touch host has no wheel
+            3 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt()) // hwnd
+            4 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_INSTANCE_HANDLE.toInt()) // hinstance
+            5 -> Hsp3RuntimeValue.IntegerValue(Hsp3ExternalCallShim.VIRTUAL_DEVICE_CONTEXT_HANDLE.toInt()) // hdc
             else -> {
                 vmDiagnostics += "Unsupported HSP external system variable ID $index; defaulted to 0."
                 Hsp3RuntimeValue.IntegerValue(0)

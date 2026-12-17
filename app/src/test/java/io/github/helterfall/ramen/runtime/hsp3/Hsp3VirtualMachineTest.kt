@@ -328,6 +328,72 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun bareExternalSystemVariablesExposeVirtualHwndInstanceAndDeviceContext() {
+        fun externalVariable(id: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.SystemVariable(id, external = true)
+        )
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            input = object : Hsp3InputProvider {
+                override fun stickMask() = 0
+                override fun mousePosition() = 17 to 29
+            }
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(20, Hsp3BytecodeDecoder.CALCCODE_EQ, externalVariable(2)),
+                Hsp3Instruction.Assign(21, Hsp3BytecodeDecoder.CALCCODE_EQ, externalVariable(3)),
+                Hsp3Instruction.Assign(22, Hsp3BytecodeDecoder.CALCCODE_EQ, externalVariable(4)),
+                Hsp3Instruction.Assign(23, Hsp3BytecodeDecoder.CALCCODE_EQ, externalVariable(5)),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(0, snapshot.variables[20]) // mousew
+        assertEquals(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt(), snapshot.variables[21]) // hwnd
+        assertEquals(Hsp3ExternalCallShim.VIRTUAL_INSTANCE_HANDLE.toInt(), snapshot.variables[22]) // hinstance
+        assertEquals(Hsp3ExternalCallShim.VIRTUAL_DEVICE_CONTEXT_HANDLE.toInt(), snapshot.variables[23]) // hdc
+        assertTrue(snapshot.diagnostics.none { it.contains("external system variable ID") })
+    }
+
+    @Test
+    fun findWindowOnlyReturnsMatchingScriptCreatedWindows() {
+        fun int(value: Int) = Hsp3RuntimeValue.IntegerValue(value)
+        fun text(value: String) = Hsp3RuntimeValue.StringValue(value)
+        val shim = Hsp3ExternalCallShim()
+        val className = "ElonaPlusWindow"
+        val title = "Elona+ 1.97"
+        val find = listOf(text(className), text(title))
+
+        // The host's Canvas window is intentionally not discoverable as a duplicate game window.
+        assertEquals(0L, shim.invoke("user32.dll", "FindWindowA", find).returnValue)
+
+        val created = shim.invoke(
+            "user32.dll",
+            "CreateWindowExA",
+            listOf(
+                int(0), text(className), text(title), int(0),
+                int(0), int(0), int(640), int(480),
+                int(0), int(0), int(0), int(0)
+            )
+        )
+        assertTrue(created.recognized)
+        assertTrue(created.returnValue > 0L)
+        assertTrue(created.returnValue != Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE)
+
+        assertEquals(
+            created.returnValue,
+            shim.invoke("user32.dll", "FindWindowA", listOf(text(className.lowercase()), text(title.lowercase()))).returnValue
+        )
+        assertEquals(
+            0L,
+            shim.invoke("user32.dll", "FindWindowA", listOf(text("OtherClass"), text(title))).returnValue
+        )
+        assertEquals(1L, shim.invoke("user32.dll", "DestroyWindow", listOf(int(created.returnValue.toInt()))).returnValue)
+        assertEquals(0L, shim.invoke("user32.dll", "FindWindowA", find).returnValue)
+    }
+
+    @Test
     fun unknownHpidatCallIncludesDecodedDllFilenamesFromThePluginTable() {
         val manifest = Hsp3ExternalLibraryManifest(
             libraries = emptyList(),
