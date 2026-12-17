@@ -26,6 +26,33 @@ class YurisSaveStoreTest {
     }
 
     @Test
+    fun roundTripsCrossScriptStack() {
+        val root = Files.createTempDirectory("yuris-save-test").toFile()
+        try {
+            val frame = YurisProjectControlSnapshot(
+                scriptId = 12,
+                programCounter = 7,
+                loopFrames = listOf(YurisScriptVm.YurisLoopSnapshot(2, 5, 3)),
+                ifFrames = listOf(YurisScriptVm.YurisIfSnapshot(1, 6))
+            )
+            val snapshot = YurisVmSnapshot(
+                programCounter = 4,
+                variables = mapOf("40:1:0" to "N8"),
+                callStack = emptyList(),
+                loopFrames = emptyList(),
+                finished = false,
+                scriptId = 3,
+                projectCallStack = listOf(frame)
+            )
+            val store = YurisSaveStore(root)
+            store.save("project", snapshot)
+            assertEquals(snapshot, store.load("project"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun missingSlotReturnsNullAndRejectsUnsafeSlotNames() {
         val root = Files.createTempDirectory("yuris-save-test").toFile()
         try {

@@ -15,7 +15,22 @@ class YurisSaveStore(private val dataDirectory: File) {
         }
         val properties = Properties().apply {
             setProperty("format", SAVE_FORMAT)
+            setProperty("scriptId", snapshot.scriptId.toString())
             setProperty("pc", snapshot.programCounter.toString())
+            setProperty("projectCallCount", snapshot.projectCallStack.size.toString())
+            snapshot.projectCallStack.forEachIndexed { callIndex, frame ->
+                val prefix = "project." + callIndex + "."
+                setProperty(prefix + "scriptId", frame.scriptId.toString())
+                setProperty(prefix + "pc", frame.programCounter.toString())
+                setProperty(prefix + "loopCount", frame.loopFrames.size.toString())
+                setProperty(prefix + "ifCount", frame.ifFrames.size.toString())
+                frame.loopFrames.forEachIndexed { index, loop ->
+                    setProperty(prefix + "loop." + index, listOf(loop.startIndex, loop.endIndex, loop.remaining).joinToString(","))
+                }
+                frame.ifFrames.forEachIndexed { index, branch ->
+                    setProperty(prefix + "if." + index, listOf(branch.startIndex, branch.endIndex).joinToString(","))
+                }
+            }
             setProperty("finished", snapshot.finished.toString())
             setProperty("callStack", snapshot.callStack.joinToString(","))
             setProperty("loopCount", snapshot.loopFrames.size.toString())
@@ -56,9 +71,11 @@ class YurisSaveStore(private val dataDirectory: File) {
         if (!source.isFile) return null
         val properties = Properties()
         FileInputStream(source).use { input -> properties.load(input) }
-        if (properties.getProperty("format") != SAVE_FORMAT) {
+        val format = properties.getProperty("format")
+        if (format != SAVE_FORMAT && format != LEGACY_SAVE_FORMAT) {
             throw IOException("Unsupported YU-RIS save format.")
         }
+        val scriptId = properties.getProperty("scriptId")?.toIntOrNull() ?: 0
         val pc = properties.getProperty("pc")?.toIntOrNull()
             ?: throw IOException("The YU-RIS save has no valid program counter.")
         val finished = properties.getProperty("finished").toBoolean()
@@ -83,6 +100,34 @@ class YurisSaveStore(private val dataDirectory: File) {
                 fields[1].toIntOrNull() ?: throw IOException("Invalid YU-RIS IF end.")
             )
         }
+        val projectCallCount = boundedCount(properties.getProperty("projectCallCount") ?: "0", 64)
+        val projectCallStack = List(projectCallCount) { callIndex ->
+            val prefix = "project." + callIndex + "."
+            val savedScriptId = properties.getProperty(prefix + "scriptId")?.toIntOrNull()
+                ?: throw IOException("A cross-script save frame has no script id.")
+            val savedPc = properties.getProperty(prefix + "pc")?.toIntOrNull()
+                ?: throw IOException("A cross-script save frame has no program counter.")
+            val savedLoopCount = boundedCount(properties.getProperty(prefix + "loopCount"), 64)
+            val savedLoops = List(savedLoopCount) { index ->
+                val fields = properties.getProperty(prefix + "loop." + index).orEmpty().split(',')
+                if (fields.size != 3) throw IOException("Invalid cross-script loop state.")
+                YurisScriptVm.YurisLoopSnapshot(
+                    fields[0].toIntOrNull() ?: throw IOException("Invalid cross-script loop start."),
+                    fields[1].toIntOrNull() ?: throw IOException("Invalid cross-script loop end."),
+                    fields[2].toLongOrNull() ?: throw IOException("Invalid cross-script loop counter.")
+                )
+            }
+            val savedIfCount = boundedCount(properties.getProperty(prefix + "ifCount"), 64)
+            val savedIfs = List(savedIfCount) { index ->
+                val fields = properties.getProperty(prefix + "if." + index).orEmpty().split(',')
+                if (fields.size != 2) throw IOException("Invalid cross-script IF state.")
+                YurisScriptVm.YurisIfSnapshot(
+                    fields[0].toIntOrNull() ?: throw IOException("Invalid cross-script IF start."),
+                    fields[1].toIntOrNull() ?: throw IOException("Invalid cross-script IF end.")
+                )
+            }
+            YurisProjectControlSnapshot(savedScriptId, savedPc, savedLoops, savedIfs)
+        }
         val variableCount = boundedCount(properties.getProperty("variableCount"), MAX_SAVE_VARIABLES)
         val variables = LinkedHashMap<String, String>()
         repeat(variableCount) { index ->
@@ -95,7 +140,16 @@ class YurisSaveStore(private val dataDirectory: File) {
             }
             variables[key] = value
         }
-        return YurisVmSnapshot(pc, variables, callStack, loops, finished, ifFrames)
+        return YurisVmSnapshot(
+            programCounter = pc,
+            variables = variables,
+            callStack = callStack,
+            loopFrames = loops,
+            finished = finished,
+            ifFrames = ifFrames,
+            scriptId = scriptId,
+            projectCallStack = projectCallStack
+        )
     }
 
     private fun slotFile(slot: String): File {
@@ -120,7 +174,8 @@ class YurisSaveStore(private val dataDirectory: File) {
     }
 
     companion object {
-        private const val SAVE_FORMAT = "ramen-yuris-save-1"
+        private const val SAVE_FORMAT = "ramen-yuris-save-2"
+        private const val LEGACY_SAVE_FORMAT = "ramen-yuris-save-1"
         private const val MAX_SAVE_VARIABLES = 100_000
         private const val MAX_VARIABLE_VALUE_CHARS = 64 * 1024
     }

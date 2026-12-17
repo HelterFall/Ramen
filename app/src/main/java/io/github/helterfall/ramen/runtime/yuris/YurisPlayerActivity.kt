@@ -48,6 +48,8 @@ import io.github.helterfall.ramen.library.LibraryRepository
 import io.github.helterfall.ramen.parser.yuris.YurisYscmParser
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
+import io.github.helterfall.ramen.parser.yuris.YurisYstlParser
+import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisAudioDataSource
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisImageDecoder
 import java.io.File
@@ -73,7 +75,7 @@ class YurisPlayerActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val uiState = mutableStateOf(YurisPlayerUiState())
     private lateinit var worker: ExecutorService
-    private var runtime: YurisScriptVm? = null
+    private var runtime: YurisProjectVm? = null
     private var saveStore: YurisSaveStore? = null
     private var gameTitle: String = "YU-RIS"
     private var assetRoots: List<File> = emptyList()
@@ -143,7 +145,7 @@ class YurisPlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun prepareRuntime(gameDirectory: File, gameId: String): Pair<YurisScriptVm, List<File>> {
+    private fun prepareRuntime(gameDirectory: File, gameId: String): Pair<YurisProjectVm, List<File>> {
         val roots = mutableListOf(gameDirectory)
         val archives = gameDirectory.walkTopDown().maxDepth(3)
             .filter { it.isFile && it.extension.equals("ypf", true) }
@@ -173,32 +175,76 @@ class YurisPlayerActivity : ComponentActivity() {
         val commandMetadataBytes = readWithMagic("YSCM", MAX_METADATA_BYTES).firstOrNull()?.second
             ?: throw IOException("Не найден YSCM со списком команд сценария.")
         val commandTable = YurisYscmParser().parse(commandMetadataBytes)
+
         val variableBytes = readWithMagic("YSVR", MAX_METADATA_BYTES).firstOrNull()?.second
         val variableTable = variableBytes?.let { YurisYsvrParser().parse(it) }
+        val sharedVariableTable = variableTable?.let { table ->
+            // Global, folder and engine-defined system slots are shared across YSTB modules.
+            // Static/local slots remain script-scoped and are not conflated by variable id.
+            YurisYsvrTable(
+                version = table.version,
+                variables = table.variables.filter { definition ->
+                    definition.scope == GLOBAL_SCOPE ||
+                        definition.scope == FOLDER_SCOPE ||
+                        (table.version >= 481L && definition.scopeExtension == SYSTEM_SCOPE_EXTENSION)
+                }
+            )
+        }
+
         val labelBytes = readWithMagic("YSLB", MAX_METADATA_BYTES).firstOrNull()?.second
         val labelTable = labelBytes?.let { YurisYslbParser().parse(it) }
+        val ystlBytes = readWithMagic("YSTL", MAX_METADATA_BYTES).firstOrNull()?.second
+        val ystlTable = ystlBytes?.let { YurisYstlParser().parse(it) }
 
-        val scripts = readWithMagic("YSTB", MAX_SCRIPT_BYTES)
-        if (scripts.isEmpty()) throw IOException("Не найден ни один YSTB-файл сценария.")
-        val selected = scripts.firstOrNull { (file, _) ->
-            file.nameWithoutExtension.contains("system_start", true) ||
-                file.name.contains("system_start", true)
-        } ?: scripts.firstOrNull { (file, _) ->
-            file.nameWithoutExtension.contains("00000")
-        } ?: scripts.first()
-        val scriptFile = selected.first
-        val program = YurisYstbBytecodeParser().parse(selected.second, commandTable)
-        val scriptId = Regex("\\d+").findAll(scriptFile.nameWithoutExtension).lastOrNull()
-            ?.value?.toIntOrNull()
-        val scriptLabels = labelTable?.labels.orEmpty().filter { label ->
-            scriptId == null || label.scriptId == scriptId
+        val scriptFiles = readWithMagic("YSTB", MAX_SCRIPT_BYTES).take(MAX_PROJECT_SCRIPTS)
+        if (scriptFiles.isEmpty()) throw IOException("Не найден ни один YSTB-файл сценария.")
+
+        fun numericScriptId(file: File): Int? =
+            Regex("(\\d+)$").find(file.nameWithoutExtension)?.value?.toIntOrNull()
+
+        fun normalizedPath(value: String): String =
+            value.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').lowercase()
+
+        val modules = LinkedHashMap<Int, YurisProjectScript>()
+        scriptFiles.forEachIndexed { ordinal, (file, bytes) ->
+            val suffixId = numericScriptId(file)
+            val ystlEntry = suffixId?.let { ystlTable?.script(it) }
+                ?: ystlTable?.scripts?.firstOrNull { normalizedPath(it.sourcePath) == file.nameWithoutExtension.lowercase() }
+                ?: ystlTable?.scripts?.getOrNull(ordinal)
+            val scriptId = ystlEntry?.index ?: suffixId ?: ordinal
+            if (modules.containsKey(scriptId)) {
+                throw IOException("Повторяется индекс YSTL для сценария " + scriptId + ".")
+            }
+            val program = YurisYstbBytecodeParser().parse(bytes, commandTable)
+            modules[scriptId] = YurisProjectScript(
+                scriptId = scriptId,
+                sourcePath = ystlEntry?.sourcePath ?: file.name,
+                program = program
+            )
         }
-        val labels = scriptLabels.associate { it.name to it.codePosition }
-        val variables = YurisVariableStore(variableTable, scriptId)
-        val vm = YurisScriptVm(program, variables, labels)
-        if (labels.keys.any { it.equals("SYSTEM_START", true) }) {
-            vm.startAtLabel("SYSTEM_START")
-        }
+
+        val labels = labelTable?.labels.orEmpty()
+        val variables = YurisVariableStore(sharedVariableTable, activeScriptId = null)
+        val systemStart = labels.firstOrNull { it.name.equals("SYSTEM_START", true) }
+        val entryBySource = ystlTable?.scripts?.firstOrNull {
+            it.sourcePath.contains("system_start", ignoreCase = true)
+        }?.index
+        val entryByFile = modules.values.firstOrNull {
+            it.sourcePath.contains("system_start", ignoreCase = true)
+        }?.scriptId
+        val entryScriptId = systemStart?.scriptId
+            ?: entryBySource
+            ?: entryByFile
+            ?: modules.keys.minOrNull()
+            ?: throw IOException("Не удалось определить стартовый YSTB.")
+
+        val vm = YurisProjectVm(
+            scripts = modules,
+            variables = variables,
+            labels = labels,
+            entryScriptId = entryScriptId
+        )
+        if (systemStart != null) vm.startAtLabel(systemStart.name)
         return vm to roots
     }
 
@@ -440,6 +486,10 @@ class YurisPlayerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_GAME_ID = "io.github.helterfall.ramen.extra.GAME_ID"
+        private const val GLOBAL_SCOPE = 1
+        private const val FOLDER_SCOPE = 3
+        private const val SYSTEM_SCOPE_EXTENSION = 0
+        private const val MAX_PROJECT_SCRIPTS = 4_096
         private const val MAX_ARCHIVES = 24
         private const val MAX_RESOURCE_DEPTH = 10
         private const val MAX_RESOURCE_FILES = 30_000

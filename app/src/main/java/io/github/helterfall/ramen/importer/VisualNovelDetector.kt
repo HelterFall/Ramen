@@ -262,7 +262,7 @@ class VisualNovelDetector {
         private const val MAX_YSCM_BYTES = 16 * 1024 * 1024
         private const val MAX_YSCFG_BYTES = 1024 * 1024
         private val YURIS_YBN_MAGICS = setOf(
-            "YSCM", "YSCF", "YSER", "YSTD", "YSLB", "YSVR", "YSTL", "YSTB"
+            "YSCM", "YSCF", "YSER", "YSTD", "YSLB", "YSVR", "YSTL", "YSTB", "YSVF"
         )
     }
 }
