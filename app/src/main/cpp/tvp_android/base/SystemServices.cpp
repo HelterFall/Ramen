@@ -2,6 +2,7 @@
 // Android host services required by the shared KiriKiriZ SystemIntf.
 
 #include "tjsCommHead.h"
+#include "tjsError.h"
 
 #include "SystemIntf.h"
 #include "AndroidTvpStubs.h"
@@ -255,46 +256,62 @@ void TVPGetRandomBits128(void *dest)
     for (size_t i = 0; i < 16; ++i) bytes[i] = static_cast<tjs_uint8>(source());
 }
 
+namespace {
+ttstr AndroidFormatTvPMessage(const tjs_char *message,
+                              const ttstr &first = ttstr(),
+                              const ttstr &second = ttstr())
+{
+    if (message == nullptr) return ttstr(TJS_W("TVP error"));
+    std::wstring output;
+    const std::wstring one = first.AsStdString();
+    const std::wstring two = second.AsStdString();
+    const tjs_char *cursor = message;
+    while (*cursor != 0) {
+        if (*cursor == TJS_W('%') && cursor[1] == TJS_W('%')) {
+            output.push_back(TJS_W('%'));
+            cursor += 2;
+        } else if (*cursor == TJS_W('%') && cursor[1] == TJS_W('1')) {
+            output += one;
+            cursor += 2;
+        } else if (*cursor == TJS_W('%') && cursor[1] == TJS_W('2')) {
+            output += two;
+            cursor += 2;
+        } else {
+            output.push_back(*cursor++);
+        }
+    }
+    return ttstr(output.c_str());
+}
+}
+
 void TVPThrowExceptionMessage(const tjs_char *msg)
 {
-    (void)msg;
-    throw std::runtime_error("TVP exception");
+    throw TJS::eTJSError(AndroidFormatTvPMessage(msg));
 }
 
 void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1, tjs_int num)
 {
-    (void)msg;
-    (void)p1;
-    (void)num;
-    throw std::runtime_error("TVP exception");
+    throw TJS::eTJSError(AndroidFormatTvPMessage(msg, p1, ttstr(num)));
 }
 
 void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1)
 {
-    (void)msg;
-    (void)p1;
-    throw std::runtime_error("TVP exception");
+    throw TJS::eTJSError(AndroidFormatTvPMessage(msg, p1));
 }
 
 void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1, const ttstr &p2)
 {
-    (void)msg;
-    (void)p1;
-    (void)p2;
-    throw std::runtime_error("TVP exception");
+    throw TJS::eTJSError(AndroidFormatTvPMessage(msg, p1, p2));
 }
 
 ttstr TVPFormatMessage(const tjs_char *msg, const ttstr &p1)
 {
-    (void)p1;
-    return ttstr(msg);
+    return AndroidFormatTvPMessage(msg, p1);
 }
 
 ttstr TVPFormatMessage(const tjs_char *msg, const ttstr &p1, const ttstr &p2)
 {
-    (void)p1;
-    (void)p2;
-    return ttstr(msg);
+    return AndroidFormatTvPMessage(msg, p1, p2);
 }
 
 ttstr TVPGetVersionInformation()
