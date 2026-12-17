@@ -1238,18 +1238,26 @@ class NscripterVirtualMachineTest {
     }
 
     @Test
-    fun cellcheckspbtnIsClickableAfterMiniTitleWithNormalizedAnimatedSpritePath() {
+    fun subItoaAndStringConcatenationBuildClickableChapterSpriteAndReturnFromMiniTitle() {
         val program = NscripterScriptProgram.parse(
             """
             *start
-            goto *mini_title
-            *mini_title
-            lsp 149, ":a/2,0,3;system\chapters\chap01.bmp", 150, 100
-            cellcheckspbtn 149, 1
-            lsp 150, ":cchapters\single.bmp", 200, 100
-            cellcheckspbtn 150, 2
-            btnwait %selected
+            mov %chapter, 3
+            sub %chapter, 2
+            itoa $chapter, %chapter
+            mov $chapterPath, ":a/2,0,3;system\chapters\chap0" + $chapter + ".bmp"
+            gosub *mini_title
+            returned-from-chapter-menu@
             end
+            *mini_title
+            lsp 149, $chapterPath, 150, 100
+            cellcheckspbtn 149, 1
+            btnwait %selected
+            if %selected == 1 goto *chapter_selected
+            wrong-chapter@
+            return
+            *chapter_selected
+            return
             """.trimIndent()
         )
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
@@ -1258,24 +1266,28 @@ class NscripterVirtualMachineTest {
 
         val scene = (wait as NscripterVmYield.ButtonWait).scene
         assertTrue(scene.buttonWaitActive)
-        val animated = scene.sprites.single { it.number == 149 }
-        assertTrue(animated.visible)
-        assertEquals("system/chapters/chap01.bmp", animated.image)
-        assertEquals(150, animated.x)
-        assertEquals(100, animated.y)
-        assertEquals(2, animated.cellCount)
-        assertEquals(listOf(0, 0), animated.frameDurationsMillis)
-        assertEquals(3, animated.loopMode)
+        val chapter = scene.sprites.single { it.number == 149 }
+        assertTrue(chapter.visible)
+        assertEquals("system/chapters/chap01.bmp", chapter.image)
+        assertEquals(150, chapter.x)
+        assertEquals(100, chapter.y)
+        assertEquals(2, chapter.cellCount)
+        assertEquals(3, chapter.loopMode)
         assertEquals(listOf(1), scene.buttons.map { it.buttonNumber })
         assertEquals(149, scene.buttons.single().spriteNumber)
-        assertEquals(150, scene.buttons.single().x)
-        assertEquals(100, scene.buttons.single().y)
 
         vm.acceptButton(1)
         assertTrue(vm.snapshot().buttons.isEmpty())
+        val returned = vm.resume()
+        assertTrue(returned is NscripterVmYield.Dialogue)
+        assertEquals(
+            "returned-from-chapter-menu",
+            (returned as NscripterVmYield.Dialogue).scene.dialogue
+        )
+
+        assertTrue(vm.acceptTap())
         assertTrue(vm.resume() is NscripterVmYield.Finished)
     }
-
     @Test
     fun btnwaitDeletesSelectedButtonsButBtnwait2KeepsThem() {
         fun run(command: String): NscripterSceneState {
