@@ -116,8 +116,11 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::NotifyBitmapCompleted(
 
     const auto *source = static_cast<const tjs_uint8 *>(bits);
     for (tjs_int row = 0; row < copy_height; ++row) {
+        // TVP bitmap storage is bottom-up: GetBits() points at the physical
+        // first row, while image-space y=0 is at the highest address.
+        const tjs_int source_y = src_height - (top + row) - 1;
         const tjs_uint8 *src = source +
-            static_cast<size_t>(top + row) * static_cast<size_t>(src_pitch) +
+            static_cast<size_t>(source_y) * static_cast<size_t>(src_pitch) +
             static_cast<size_t>(left) * 4ULL;
         tjs_uint8 *dst = frame_bgra_.data() +
             (static_cast<size_t>(dst_top + row) * static_cast<size_t>(frame_width_) +
