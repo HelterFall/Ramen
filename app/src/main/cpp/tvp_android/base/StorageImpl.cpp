@@ -11,6 +11,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <climits>
+#include <cstring>
+#include <stdexcept>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -424,6 +427,10 @@ std::filesystem::path FilePathFromMediaName(const ttstr &name) {
 }
 
 } // namespace
+
+void TVPClearXP3SegmentCache() {
+    // XP3 segments are extracted by the Kotlin parser; no native segment cache exists.
+}
 
 void TVPAndroidSetJavaVm(JavaVM *vm) {
     gJavaVm = vm;
