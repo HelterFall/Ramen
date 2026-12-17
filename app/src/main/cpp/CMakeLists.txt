@@ -301,7 +301,6 @@ add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/EventIntf.cpp"
-    "${kirikiri_upstream_SOURCE_DIR}/msg/MsgIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/WindowIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerManager.cpp"
@@ -316,6 +315,7 @@ add_library(kirikiri_tvp_system STATIC
     tvp_android/base/AndroidTvpStubs.cpp
     tvp_android/visual/BitmapInfomation.cpp
     tvp_android/visual/AndroidBitmap.cpp
+    tvp_android/utils/AndroidThreadImpl.cpp
     tvp_android/visual/GraphicsLoaderImpl.cpp
     tvp_android/visual/DrawDeviceBase.cpp
     tvp_android/visual/BasicDrawDevice.cpp
@@ -327,6 +327,7 @@ target_include_directories(kirikiri_tvp_system
         "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/msg"
         "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/base"
         "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/visual"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/utils"
 )
 target_include_directories(kirikiri_tvp_system
     PUBLIC
