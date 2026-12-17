@@ -224,7 +224,8 @@ class YurisVirtualFileSystemTest {
 
             entries.forEachIndexed { index, entry ->
                 writeUInt32(0)
-                write(encryptNameLength(encodedNames[index].size))
+                // v474 stores raw name length XOR 0xFF, without SwapTable.
+                write(encodedNames[index].size xor 0xFF)
                 encodedNames[index].forEach { value ->
                     write((value.toInt() and 0xFF) xor nameXorKey)
                 }
@@ -337,8 +338,20 @@ class YurisVirtualFileSystemTest {
         return bytes
     }
 
-    private fun encryptNameLength(length: Int): Int =
-        length xor 0xFF
+    private fun encryptNameLength(length: Int): Int {
+        var mapped = length
+        for (index in SWAP_DEFAULT.indices step 2) {
+            if (length == SWAP_DEFAULT[index]) {
+                mapped = SWAP_DEFAULT[index + 1]
+                break
+            }
+            if (length == SWAP_DEFAULT[index + 1]) {
+                mapped = SWAP_DEFAULT[index]
+                break
+            }
+        }
+        return mapped xor 0xFF
+    }
 
     private fun writeUInt16(target: ByteArray, offset: Int, value: Int) {
         target[offset] = (value and 0xFF).toByte()
