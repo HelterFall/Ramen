@@ -172,28 +172,25 @@ class NscripterScriptDecoder(
         }
 
         // Some ONScripter distributions ship the UTF-8 script as 0.utf.
-        // It uses the same numbered-segment loading path as 0.txt/00.txt.
+        // Resolve all root entry names case-insensitively and independently of
+        // recursive scanner limits; numbered segments use the entry's extension.
+        val rootFiles = gameDirectory.listFiles().orEmpty()
+            .filter { it.isFile }
+            .associateBy { it.name.lowercase(Locale.ROOT) }
         val entryCandidates = listOf("0.utf", "0.txt", "00.txt")
         val entryScript = entryCandidates
             .asSequence()
-            .map { File(gameDirectory, it) }
-            .firstOrNull { it.isFile }
+            .mapNotNull { rootFiles[it] }
+            .firstOrNull()
 
         if (entryScript != null) {
-            val extension = entryScript.extension
+            val extension = entryScript.extension.lowercase(Locale.ROOT)
             return buildList {
                 add(entryScript)
                 for (number in 1..99) {
-                    val unpadded = File(gameDirectory, "$number.$extension")
-                    val padded = File(
-                        gameDirectory,
-                        number.toString().padStart(2, '0') + ".$extension"
-                    )
-                    val segment = when {
-                        unpadded.isFile -> unpadded
-                        padded.isFile -> padded
-                        else -> null
-                    }
+                    val unpadded = rootFiles["$number.$extension"]
+                    val padded = rootFiles[number.toString().padStart(2, '0') + ".$extension"]
+                    val segment = unpadded ?: padded
                     if (segment != null) add(segment)
                 }
             }
@@ -201,25 +198,25 @@ class NscripterScriptDecoder(
 
         // Match ONScripter's root entry precedence: nscr_sec.dat, nscript.___,
         // nscript.dat, onscript.nt2, then onscript.nt3.
-        val nscrSec = File(gameDirectory, "nscr_sec.dat")
-        if (nscrSec.isFile) return listOf(nscrSec)
+        val nscrSec = rootFiles["nscr_sec.dat"]
+        if (nscrSec != null) return listOf(nscrSec)
 
-        val exeKeyed = File(gameDirectory, "nscript.___")
-        if (exeKeyed.isFile) {
+        val exeKeyed = rootFiles["nscript.___"]
+        if (exeKeyed != null) {
             throw UnsupportedNscripterScriptFormatException(
                 exeKeyed.name,
                 "the executable key table is unavailable"
             )
         }
 
-        val encrypted = File(gameDirectory, "nscript.dat")
-        if (encrypted.isFile) return listOf(encrypted)
+        val encrypted = rootFiles["nscript.dat"]
+        if (encrypted != null) return listOf(encrypted)
 
-        val nt2 = File(gameDirectory, "onscript.nt2")
-        if (nt2.isFile) return listOf(nt2)
+        val nt2 = rootFiles["onscript.nt2"]
+        if (nt2 != null) return listOf(nt2)
 
-        val nt3 = File(gameDirectory, "onscript.nt3")
-        if (nt3.isFile) {
+        val nt3 = rootFiles["onscript.nt3"]
+        if (nt3 != null) {
             throw UnsupportedNscripterScriptFormatException(
                 nt3.name,
                 "NT3 rolling-key decoding is not implemented"
