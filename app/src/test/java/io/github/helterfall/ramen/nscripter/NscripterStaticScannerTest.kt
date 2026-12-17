@@ -173,11 +173,15 @@ class NscripterStaticScannerTest {
                 "*start\nbg \"scene.bmp\",1\nend\n",
                 Charsets.UTF_8
             )
+            File(root, "arc.nsa").writeBytes(
+                createNsa("system/chapters/chap01.bmp", byteArrayOf(1, 2, 3), compression = 0)
+            )
 
             val report = NscripterStaticScanner().scan(root)
 
             assertEquals(listOf("0.utf"), report.scriptFiles)
             assertEquals(1, report.commandCounts["bg"])
+            assertEquals(listOf("arc.nsa"), report.archives.map { it.path })
             assertTrue(report.parseErrors.isEmpty())
         } finally {
             root.deleteRecursively()
