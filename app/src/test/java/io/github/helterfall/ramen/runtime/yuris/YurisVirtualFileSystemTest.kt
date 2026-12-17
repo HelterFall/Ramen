@@ -241,9 +241,9 @@ class YurisVirtualFileSystemTest {
 
     private fun createArchive474(nameXorKey: Int, entries: List<Entry>): ByteArray {
         val encodedNames = entries.map { it.name.toByteArray(CP932) }
-        val extraRecordBytes = 4
+        // v474 has one 18-byte tail ending in the 4-byte CRC; no trailing bytes.
         val directoryBytes = entries.indices.sumOf { index ->
-            5 + encodedNames[index].size + 18 + extraRecordBytes
+            5 + encodedNames[index].size + 18
         }
         val dataStart = FIXED_HEADER_BYTES + directoryBytes
         var nextOffset = dataStart.toLong()
@@ -271,8 +271,7 @@ class YurisVirtualFileSystemTest {
                 writeUInt32(entry.uncompressed.size.toLong())
                 writeUInt32(entry.stored.size.toLong())
                 writeUInt32(offsets[index])
-                writeUInt32(0)
-                repeat(extraRecordBytes) { write(0) }
+                writeUInt32(0) // four-byte CRC completes the 18-byte tail
             }
             entries.forEach { write(it.stored) }
         }.toByteArray()
@@ -338,20 +337,8 @@ class YurisVirtualFileSystemTest {
         return bytes
     }
 
-    private fun encryptNameLength(length: Int): Int {
-        var mapped = length
-        for (index in SWAP_DEFAULT.indices step 2) {
-            if (length == SWAP_DEFAULT[index]) {
-                mapped = SWAP_DEFAULT[index + 1]
-                break
-            }
-            if (length == SWAP_DEFAULT[index + 1]) {
-                mapped = SWAP_DEFAULT[index]
-                break
-            }
-        }
-        return mapped xor 0xFF
-    }
+    private fun encryptNameLength(length: Int): Int =
+        length xor 0xFF
 
     private fun writeUInt16(target: ByteArray, offset: Int, value: Int) {
         target[offset] = (value and 0xFF).toByte()

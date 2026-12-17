@@ -85,7 +85,8 @@ class YurisYpfArchiveParserTest {
             val bytes = createArchive(version = 474, entries = entries, nameXorKey = 0xA7)
             assertTrue(bytes.copyOfRange(4, 8).contentEquals(byteArrayOf(0xDA.toByte(), 0x01, 0, 0)))
             assertTrue(bytes.copyOfRange(8, 12).contentEquals(byteArrayOf(0x55, 0x02, 0, 0)))
-            assertTrue(bytes.copyOfRange(12, 16).contentEquals(byteArrayOf(0xA1.toByte(), 0x5F, 0, 0)))
+            // With the v474 18-byte tail including CRC (no extra trailer), the fixture directory ends at 0x564D.
+            assertTrue(bytes.copyOfRange(12, 16).contentEquals(byteArrayOf(0x4D, 0x56, 0, 0)))
             archiveFile.writeBytes(bytes)
 
             FileRandomAccessSource(archiveFile).use { source ->
