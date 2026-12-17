@@ -185,12 +185,15 @@ class YurisYpfArchiveParserTest {
     }
 
     @Test
-    fun v474UsesOnlyTheSevenObservedNameLengthSwapPairs() {
+    fun v474AppliesAllTenObservedNameLengthSwapPairs() {
         val names = listOf(
-            "a".repeat(13),
-            "b".repeat(23),
+            "ysbin\\ysc.ybn",
+            "cg\\ev\\ev_nem_t02_03.png",
             "c".repeat(32),
-            "d".repeat(43),
+            "bgm\\rakuen_full_offvocal.ogg",
+            "cg\\stand\\02_kan\\st_kan02_1011ct.png",
+            "cgsys\\extra\\cgmode\\bgv\\梨香：キス・吐息.png",
+            "m".repeat(45),
             "e".repeat(3),
             "f".repeat(6),
             "g".repeat(9),
@@ -199,6 +202,25 @@ class YurisYpfArchiveParserTest {
             "j".repeat(17),
             "k".repeat(21)
         )
+        val expectedLengths = listOf(13, 23, 32, 28, 35, 43, 45, 3, 6, 9, 11, 12, 17, 21)
+        val expectedEncodedLengthBytes = listOf(
+            0xEC, // 13 <-> 19
+            0xE8, // 23 unchanged
+            0xDF, // 32 -> 35
+            0xE1, // 28 -> 30
+            0xDF, // 35 -> 32
+            0xD2, // The supplied CP932 path is 43 bytes and maps to 45.
+            0xD4, // 45 -> 43
+            0xB7, // 3 <-> 0x48
+            0xCA, // 6 <-> 0x35
+            0xF4, // 9 <-> 11
+            0xF6, // 11 <-> 9
+            0xEF, // 12 <-> 16
+            0xE6, // 17 <-> 25
+            0xE4  // 21 <-> 27
+        )
+        assertEquals(expectedLengths, names.map { it.toByteArray(CP932).size })
+
         val bytes = createArchive(
             version = 474,
             entries = names.map { name ->
@@ -212,20 +234,21 @@ class YurisYpfArchiveParserTest {
             FileRandomAccessSource(file).use { source ->
                 val archive = YurisYpfArchiveParser().parse(source)
                 assertEquals(names, archive.entries.map { it.name })
-                // The encoded length byte is the complemented, swapped value.
-                assertEquals(0xEC, bytes[0x24].toInt() and 0xFF) // 13 -> 0x13 -> complement
-                assertEquals(0xE8, bytes[0x24 + 5 + 13 + 18].toInt() and 0xFF) // 23 unchanged
-                assertEquals(0xDF, bytes[0x24 + 5 + 13 + 18 + 5 + 23 + 18].toInt() and 0xFF) // 32 unchanged
-                assertEquals(
-                    0xD4,
-                    bytes[0x24 + 5 + 13 + 18 + 5 + 23 + 18 + 5 + 32 + 18].toInt() and 0xFF
-                ) // 43 (0x2B) unchanged
+
+                var recordOffset = 0x20
+                names.indices.forEach { index ->
+                    assertEquals(
+                        "encoded length for ${expectedLengths[index]}-byte name",
+                        expectedEncodedLengthBytes[index],
+                        bytes[recordOffset + 4].toInt() and 0xFF
+                    )
+                    recordOffset += 5 + expectedLengths[index] + 18
+                }
             }
         } finally {
             file.delete()
         }
     }
-
     @Test
     fun versions473Through476UseVersionSpecificNameLengthsAndNoCrcTrailer() {
         val shortName = "ysbin\\yst0087.ybn".toByteArray(CP932)

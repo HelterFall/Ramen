@@ -87,7 +87,7 @@ class YurisYstlParser(
     }
 
     companion object {
-        private const val VERSION_WITH_TEXT_COUNT = 477L
+        private const val VERSION_WITH_TEXT_COUNT = 474L
         private val MAGIC = "YSTL".toByteArray(Charsets.US_ASCII)
         private val CP932 = Charset.forName("windows-31j")
     }
