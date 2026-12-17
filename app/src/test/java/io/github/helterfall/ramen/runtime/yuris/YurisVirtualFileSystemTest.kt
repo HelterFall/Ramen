@@ -64,6 +64,74 @@ class YurisVirtualFileSystemTest {
         }
     }
 
+    @Test
+    fun mountsYpfOverlayEmbeddedInPeExecutableAndMergesItWithPacArchives() {
+        val game = Files.createTempDirectory("ramen-yuris-exe-overlay-game").toFile()
+        val cache = Files.createTempDirectory("ramen-yuris-exe-overlay-cache").toFile()
+        val pac = File(game, "pac").also { it.mkdirs() }
+        val nameKey = 0xA7
+        val config = createYscf490()
+        val script = createEmptyV490Ystb()
+        val pacPayload = "from-pac".toByteArray(Charsets.US_ASCII)
+        val exePayload = "from-exe-overlay".toByteArray(Charsets.US_ASCII)
+
+        try {
+            File(pac, "cgsys2.ypf").writeBytes(
+                createArchive490(
+                    nameXorKey = nameKey,
+                    entries = listOf(
+                        Entry("shared.bin", 0, 0, pacPayload, pacPayload),
+                        Entry("pac-only.bin", 0, 0, pacPayload, pacPayload)
+                    )
+                )
+            )
+            File(pac, "op.ypf").writeBytes(byteArrayOf(0, 0, 1, 0xBA.toByte(), 1, 2, 3))
+
+            val overlayArchive = createArchive490(
+                nameXorKey = nameKey,
+                entries = listOf(
+                    Entry("ysbin/yscfg.ybn", 0, 0, config, config),
+                    Entry("ysbin/yst00001.ybn", 0, 0, script, script),
+                    Entry("shared.bin", 0, 0, exePayload, exePayload),
+                    Entry("exe-only.bin", 0, 0, exePayload, exePayload)
+                )
+            )
+            val ypfOffset = 391_114
+            val overlayStart = 390_656 // PE section raw end, aligned to 0x200
+            val yserOffset = overlayStart + 2
+            File(game, "game.exe").writeBytes(
+                createPeExecutableWithYserOverlay(
+                    overlayStart = overlayStart,
+                    yserOffset = yserOffset,
+                    ypfOffset = ypfOffset,
+                    archive = overlayArchive
+                )
+            )
+
+            val mounted = YurisVirtualFileSystem().mount(game, cache, "embedded-v490")
+
+            assertEquals(3, mounted.roots.size)
+            val pacRoot = mounted.roots[1]
+            val exeOverlayRoot = mounted.roots[2]
+            assertTrue(File(pacRoot, "pac-only.bin").readBytes().contentEquals(pacPayload))
+            assertTrue(File(exeOverlayRoot, "ysbin/yscfg.ybn").readBytes().contentEquals(config))
+            assertTrue(File(exeOverlayRoot, "ysbin/yst00001.ybn").readBytes().contentEquals(script))
+            assertTrue(File(exeOverlayRoot, "exe-only.bin").readBytes().contentEquals(exePayload))
+
+            assertEquals("from-pac", File(pacRoot, "shared.bin").readText(Charsets.US_ASCII))
+            assertEquals("from-exe-overlay", File(exeOverlayRoot, "shared.bin").readText(Charsets.US_ASCII))
+            assertTrue(mounted.archiveLog.any {
+                it.contains("game.exe") && it.contains("embedded YPF overlay") && it.contains("391114")
+            })
+            assertTrue(mounted.archiveLog.any {
+                it.contains("pac/op.ypf") && it.contains("MPEG-1 program stream")
+            })
+        } finally {
+            game.deleteRecursively()
+            cache.deleteRecursively()
+        }
+    }
+
     private data class Entry(
         val name: String,
         val fileType: Int,
@@ -109,6 +177,44 @@ class YurisVirtualFileSystemTest {
         }.toByteArray()
     }
 
+    private fun createPeExecutableWithYserOverlay(
+        overlayStart: Int,
+        yserOffset: Int,
+        ypfOffset: Int,
+        archive: ByteArray
+    ): ByteArray {
+        require(yserOffset >= overlayStart && yserOffset - overlayStart < 0x10)
+        require(ypfOffset - yserOffset == 456)
+        val peOffset = 0x80
+        val optionalHeaderSize = 0xE0
+        val sizeOfHeaders = 0x200
+        val sectionHeader = peOffset + 24 + optionalHeaderSize
+        require(overlayStart >= sizeOfHeaders)
+
+        val executable = ByteArray(ypfOffset + archive.size)
+        executable[0] = 'M'.code.toByte()
+        executable[1] = 'Z'.code.toByte()
+        writeUInt32(executable, 0x3C, peOffset.toLong())
+
+        byteArrayOf('P'.code.toByte(), 'E'.code.toByte(), 0, 0).copyInto(executable, peOffset)
+        writeUInt16(executable, peOffset + 4, 0x014C)
+        writeUInt16(executable, peOffset + 6, 1)
+        writeUInt16(executable, peOffset + 20, optionalHeaderSize)
+
+        val optionalHeader = peOffset + 24
+        writeUInt16(executable, optionalHeader, 0x010B)
+        writeUInt32(executable, optionalHeader + 60, sizeOfHeaders.toLong())
+
+        ".text".toByteArray(Charsets.US_ASCII).copyInto(executable, sectionHeader)
+        writeUInt32(executable, sectionHeader + 16, (overlayStart - sizeOfHeaders).toLong())
+        writeUInt32(executable, sectionHeader + 20, sizeOfHeaders.toLong())
+
+        "YSER".toByteArray(Charsets.US_ASCII).copyInto(executable, yserOffset)
+        writeUInt32(executable, yserOffset + 4, (ypfOffset - yserOffset).toLong())
+        archive.copyInto(executable, ypfOffset)
+        return executable
+    }
+
     private fun createEmptyV490Ystb(): ByteArray = ByteArrayOutputStream().apply {
         write("YSTB".toByteArray(Charsets.US_ASCII))
         writeUInt32(490)
@@ -144,6 +250,17 @@ class YurisVirtualFileSystemTest {
             }
         }
         return mapped xor 0xFF
+    }
+
+    private fun writeUInt16(target: ByteArray, offset: Int, value: Int) {
+        target[offset] = (value and 0xFF).toByte()
+        target[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun writeUInt32(target: ByteArray, offset: Int, value: Long) {
+        repeat(4) { index ->
+            target[offset + index] = ((value ushr (index * 8)) and 0xFFL).toByte()
+        }
     }
 
     private fun ByteArrayOutputStream.writeUInt32(value: Long) {

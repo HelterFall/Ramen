@@ -194,12 +194,22 @@ class YurisPlayerActivity : ComponentActivity() {
         diagnostics.setArchiveLog(mounted.archiveLog)
         val roots = mounted.roots
 
-        val files = roots.flatMap { root ->
+        // Merge loose files, standalone pac/*.ypf archives and executable overlays by
+        // relative path. Root order defines precedence: loose > standalone YPF > EXE overlay.
+        val filesByRelativePath = LinkedHashMap<String, File>()
+        roots.forEach { root ->
             root.walkTopDown().maxDepth(MAX_RESOURCE_DEPTH)
                 .filter { it.isFile }
-                .take(MAX_RESOURCE_FILES)
-                .toList()
+                .forEach { file ->
+                    val relativePath = runCatching {
+                        file.relativeTo(root).invariantSeparatorsPath.lowercase()
+                    }.getOrDefault(file.name.lowercase())
+                    if (!filesByRelativePath.containsKey(relativePath)) {
+                        filesByRelativePath[relativePath] = file
+                    }
+                }
         }
+        val files = filesByRelativePath.values.take(MAX_RESOURCE_FILES)
         fun readWithMagic(magic: String, limit: Long): List<Pair<File, ByteArray>> =
             files.asSequence()
                 .filter { it.length() in 4..limit && hasMagic(it, magic) }

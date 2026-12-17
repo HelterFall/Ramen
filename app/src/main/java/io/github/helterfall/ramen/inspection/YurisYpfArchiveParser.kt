@@ -56,13 +56,19 @@ class YurisYpfArchiveParser(
     }
 
     @Throws(IOException::class)
-    fun parse(source: ReadOnlyRandomAccessSource): YurisYpfArchive {
-        if (source.sizeBytes < HEADER_SIZE_BYTES) {
-            throw IOException("The YPF file is shorter than its fixed header.")
+    fun parse(
+        source: ReadOnlyRandomAccessSource,
+        baseOffsetBytes: Long = 0L
+    ): YurisYpfArchive {
+        if (baseOffsetBytes < 0L ||
+            baseOffsetBytes > source.sizeBytes ||
+            HEADER_SIZE_BYTES > source.sizeBytes - baseOffsetBytes
+        ) {
+            throw IOException("The YPF fixed header is outside the source.")
         }
 
         val header = ByteArray(HEADER_SIZE_BYTES.toInt())
-        source.readFullyAt(0L, header)
+        source.readFullyAt(baseOffsetBytes, header)
         if (!header.copyOfRange(0, 4).contentEquals(MAGIC)) {
             throw IOException("The YPF signature is missing.")
         }
@@ -79,30 +85,40 @@ class YurisYpfArchiveParser(
         }
 
         // Older versions store the directory length; newer versions store its end offset.
-        val dataRegionOffset = if (version < VERSION_300) {
+        val relativeDataRegionOffset = if (version < VERSION_300) {
             checkedAdd(HEADER_SIZE_BYTES, headerSize, "YPF header size overflows.")
         } else {
             headerSize
         }
-        if (dataRegionOffset < HEADER_SIZE_BYTES || dataRegionOffset > source.sizeBytes) {
-            throw IOException("The YPF directory boundary is outside the file.")
+        if (relativeDataRegionOffset < HEADER_SIZE_BYTES) {
+            throw IOException("The YPF directory boundary precedes its fixed header.")
+        }
+        val dataRegionOffset = checkedAdd(
+            baseOffsetBytes,
+            relativeDataRegionOffset,
+            "YPF data region offset overflows."
+        )
+        if (dataRegionOffset > source.sizeBytes) {
+            throw IOException("The YPF directory boundary is outside the source.")
         }
 
         val offsetWidth = if (version >= VERSION_477) 8 else 4
         val extraRecordBytes = extraRecordBytes(version)
         val tailBytes = BASE_ENTRY_TAIL_BYTES + (offsetWidth - 4) + extraRecordBytes
-        val directoryLength = dataRegionOffset - HEADER_SIZE_BYTES
+        val directoryStart = checkedAdd(baseOffsetBytes, HEADER_SIZE_BYTES, "YPF directory offset overflows.")
+        val directoryLength = dataRegionOffset - directoryStart
         val minimumDirectoryLength = entryCountValue * (5L + tailBytes.toLong())
         if (minimumDirectoryLength > directoryLength) {
             throw IOException("The YPF directory is too small for its declared entry count.")
         }
 
         val parsedEntries = ArrayList<YurisYpfEntry>(entryCountValue.toInt())
-        var cursor = HEADER_SIZE_BYTES
+        var cursor = directoryStart
         // Some commercial builds (including titles reporting v490) use a per-title
         // filename XOR byte. Recover it from a known extension before decoding any names.
         val detectedNameXorKey = nameXorKey ?: guessNameXorKey(
             source = source,
+            directoryStart = directoryStart,
             entryCount = entryCountValue.toInt(),
             directoryEnd = dataRegionOffset,
             tailBytes = tailBytes,
@@ -144,11 +160,16 @@ class YurisYpfArchiveParser(
             val compression = readUInt8(source, cursor + 1L)
             val uncompressedSize = readUInt32(source, cursor + 2L)
             val storedSize = readUInt32(source, cursor + 6L)
-            val dataOffset = if (offsetWidth == 8) {
+            val relativeDataOffset = if (offsetWidth == 8) {
                 readUInt64(source, cursor + 10L)
             } else {
                 readUInt32(source, cursor + 10L)
             }
+            val dataOffset = checkedAdd(
+                baseOffsetBytes,
+                relativeDataOffset,
+                "YPF entry data offset overflows."
+            )
             val dataHashOffset = cursor + 10L + offsetWidth.toLong()
             val dataHash = readUInt32(source, dataHashOffset)
             cursor += tailBytes.toLong()
@@ -350,12 +371,13 @@ class YurisYpfArchiveParser(
 
     private fun guessNameXorKey(
         source: ReadOnlyRandomAccessSource,
+        directoryStart: Long,
         entryCount: Int,
         directoryEnd: Long,
         tailBytes: Int,
         version: Long
     ): Int? {
-        var cursor = HEADER_SIZE_BYTES
+        var cursor = directoryStart
         repeat(entryCount) {
             requireRange(cursor, 5L, directoryEnd, "The YPF entry header is truncated.")
             val nameLength = decryptNameLength(readUInt8(source, cursor + 4L), version)
