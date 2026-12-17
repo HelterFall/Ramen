@@ -210,48 +210,7 @@ void TVPAddLog(const ttstr &line)
     (void)line;
 }
 
-void TVPAddContinuousHandler(tTJSVariantClosure closure)
-{
-    (void)closure;
-}
-
-void TVPRemoveContinuousHandler(tTJSVariantClosure closure)
-{
-    (void)closure;
-}
-
-namespace {
-std::mutex g_compactHookMutex;
-std::vector<tTVPCompactEventCallbackIntf *> g_compactHooks;
-}
-
-void TVPAddCompactEventHook(tTVPCompactEventCallbackIntf *callback)
-{
-    if (callback == nullptr) return;
-    std::lock_guard<std::mutex> guard(g_compactHookMutex);
-    if (std::find(g_compactHooks.begin(), g_compactHooks.end(), callback) == g_compactHooks.end()) {
-        g_compactHooks.push_back(callback);
-    }
-}
-
-void TVPRemoveCompactEventHook(tTVPCompactEventCallbackIntf *callback)
-{
-    std::lock_guard<std::mutex> guard(g_compactHookMutex);
-    g_compactHooks.erase(std::remove(g_compactHooks.begin(), g_compactHooks.end(), callback),
-                         g_compactHooks.end());
-}
-
-void TVPDeliverCompactEvent(tjs_int level)
-{
-    std::vector<tTVPCompactEventCallbackIntf *> callbacks;
-    {
-        std::lock_guard<std::mutex> guard(g_compactHookMutex);
-        callbacks = g_compactHooks;
-    }
-    for (auto *callback : callbacks) {
-        if (callback != nullptr) callback->OnCompact(level);
-    }
-}
+// Continuous and compact-event handling is supplied by upstream EventIntf.cpp.
 
 tjs_uint64 TVPGetTickCount()
 {
