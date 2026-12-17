@@ -207,7 +207,7 @@ tTJSNC_Scripts::tTJSNC_Scripts() : inherited(TJS_W("Scripts")) {
         if (numparams >= 3 && param[2]->Type() != tvtVoid) line = *param[2];
         iTJSDispatch2 *context = numparams >= 4 && param[3]->Type() != tvtVoid
             ? param[3]->AsObjectNoAddRef() : nullptr;
-        RequireScriptEngine()->ExecScript(source, result, context, name.IsEmpty() ? nullptr : name.c_str(), line);
+        RequireScriptEngine()->ExecScript(source, result, context, name.IsEmpty() ? nullptr : &name, line);
         return TJS_S_OK;
     }
     TJS_END_NATIVE_STATIC_METHOD_DECL(exec)
@@ -222,7 +222,7 @@ tTJSNC_Scripts::tTJSNC_Scripts() : inherited(TJS_W("Scripts")) {
         if (numparams >= 3 && param[2]->Type() != tvtVoid) line = *param[2];
         iTJSDispatch2 *context = numparams >= 4 && param[3]->Type() != tvtVoid
             ? param[3]->AsObjectNoAddRef() : nullptr;
-        RequireScriptEngine()->EvalExpression(source, result, context, name.IsEmpty() ? nullptr : name.c_str(), line);
+        RequireScriptEngine()->EvalExpression(source, result, context, name.IsEmpty() ? nullptr : &name, line);
         return TJS_S_OK;
     }
     TJS_END_NATIVE_STATIC_METHOD_DECL(eval)
