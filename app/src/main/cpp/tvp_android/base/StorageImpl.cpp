@@ -305,7 +305,17 @@ public:
         : provider_(std::move(provider)), archivePath_(archiveName) {
         const std::string full = ToLowerAscii(ToUtf8(archiveName));
         const size_t scheme = full.find("://");
-        archiveRelativeName_ = scheme == std::string::npos ? full : full.substr(scheme + 3);
+        if (scheme == std::string::npos) {
+            archiveRelativeName_ = full;
+        } else {
+            // iTVPStorageMedia::CheckExistentStorage receives only the path
+            // portion (StorageIntf removes both media and domain). Keep that
+            // portion in the exact normalized form used by TVP.
+            const size_t domainEnd = full.find('/', scheme + 3);
+            archiveRelativeName_ = domainEnd == std::string::npos ? "/" : full.substr(domainEnd);
+            if (archiveRelativeName_.empty() || archiveRelativeName_.front() != '/')
+                archiveRelativeName_.insert(archiveRelativeName_.begin(), '/');
+        }
     }
 
     void TJS_INTF_METHOD AddRef() override { ++refCount_; }
@@ -397,18 +407,16 @@ std::filesystem::path ResolveGamePath(
     const ttstr &storagePath,
     bool requireExisting
 ) {
+    // StorageIntf strips the media and domain before calling the media
+    // implementation. NormalizeDomainName() has already restricted this media
+    // to the mounted "active" game, so storagePath is only the media path
+    // (normally "/scenario/startup.tjs"), not "active/scenario/startup.tjs".
     std::string relative = ToUtf8(storagePath);
-    if (relative == "active") {
-        relative.clear();
-    } else if (relative.compare(0, 7, "active/") == 0) {
-        relative.erase(0, 7);
-    } else {
-        throw std::runtime_error("game: storage requires the active game domain");
-    }
     std::replace(relative.begin(), relative.end(), '\\', '/');
+    while (!relative.empty() && relative.front() == '/') relative.erase(relative.begin());
 
     std::filesystem::path relativePath = std::filesystem::u8path(relative);
-    if (relativePath.is_absolute()) {
+    if (relativePath.is_absolute() || relativePath.has_root_name() || relativePath.has_root_directory()) {
         throw std::runtime_error("Absolute paths are not allowed inside game: storage");
     }
     for (const auto &part : relativePath) {
