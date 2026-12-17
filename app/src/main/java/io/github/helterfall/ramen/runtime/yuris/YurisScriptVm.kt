@@ -95,6 +95,8 @@ sealed class YurisRuntimeEvent {
     data object WaitForClick : YurisRuntimeEvent()
     data class Delay(val milliseconds: Long) : YurisRuntimeEvent()
     data class Unsupported(val commandName: String, val lineNumber: Long) : YurisRuntimeEvent()
+    data class SaveRequested(val slot: String) : YurisRuntimeEvent()
+    data class LoadRequested(val slot: String) : YurisRuntimeEvent()
     data object Finished : YurisRuntimeEvent()
 }
 
@@ -123,7 +125,7 @@ class YurisCommandDispatcher(
                     ?: instruction.operands.firstOrNull()
                 val text = if (textOperand?.textValue != null) textOperand.textValue
                     else value(textOperand).asString()
-                val speaker = string("NAME", "SPEAKER", "CHARA").ifBlank { null }
+                val speaker = string("NAME", "SPEAKER", "CHARA").takeIf { it.isNotBlank() }
                 return YurisRuntimeEvent.ShowText(text, speaker)
             }
             "CG", "CGACT" -> {
@@ -153,8 +155,8 @@ class YurisCommandDispatcher(
                     else -> YurisRuntimeEvent.WaitForClick
                 }
             }
-            "SAVE" -> return YurisRuntimeEvent.Unsupported("SAVE command requires the player save service", instruction.lineNumber)
-            "LOAD" -> return YurisRuntimeEvent.Unsupported("LOAD command requires the player save service", instruction.lineNumber)
+            "SAVE" -> return YurisRuntimeEvent.SaveRequested(string("SLOT", "NAME", "NO").ifBlank { "quick" })
+            "LOAD" -> return YurisRuntimeEvent.LoadRequested(string("SLOT", "NAME", "NO").ifBlank { "quick" })
             "END" -> return YurisRuntimeEvent.Finished
             "LABEL", "RETURNCODE", "SOUNDINFO", "SOUNDEND", "CGINFO", "CGEND" -> return null
         }
@@ -364,6 +366,14 @@ class YurisScriptVm(
                 return dispatcher.dispatch(instruction)
             }
         }
+    }
+
+    fun startAtLabel(label: String) {
+        val target = labelsByName[normalizeLabel(label)]
+            ?: throw IOException("YU-RIS entry label not found: " + label)
+        programCounter = positionToIndex[target]
+            ?: throw IOException("YU-RIS entry label target is outside the loaded script.")
+        isFinished = false
     }
 
     fun snapshot(): YurisVmSnapshot = YurisVmSnapshot(

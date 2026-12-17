@@ -66,6 +66,7 @@ import io.github.helterfall.ramen.inspection.DirectoryInventoryTextWriter
 import io.github.helterfall.ramen.runtime.html5.Html5PlayerActivity
 import io.github.helterfall.ramen.runtime.resources.ResourceInspectorActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnPlayerActivity
+import io.github.helterfall.ramen.runtime.yuris.YurisPlayerActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditService
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditStateStore
 import io.github.helterfall.ramen.library.ExternalGameDirectoryRepository
@@ -289,6 +290,9 @@ fun RamenApp() {
             "html5" ->
                 Intent(context, Html5PlayerActivity::class.java)
                     .putExtra(Html5PlayerActivity.EXTRA_GAME_ID, game.id)
+            "yu-ris" ->
+                Intent(context, YurisPlayerActivity::class.java)
+                    .putExtra(YurisPlayerActivity.EXTRA_GAME_ID, game.id)
             else -> {
                 statusMessage = "Для этого формата запуск пока не подключён."
                 return
@@ -1278,10 +1282,12 @@ private fun GameCard(
             Text(
                 text = when (game.compatibilityStatus) {
                     "PARSER_AVAILABLE" ->
-                        if (game.engineId == "system-nnn-spt") {
-                            "Экспериментальный запуск System-NNN: поддерживается только часть команд, полная совместимость не подтверждена."
-                        } else {
-                            "Формат сценария распознан; запуск пока не подключён."
+                        when (game.engineId) {
+                            "system-nnn-spt" ->
+                                "Экспериментальный запуск System-NNN: поддерживается только часть команд, полная совместимость не подтверждена."
+                            "yu-ris" ->
+                                "Экспериментальный YU-RIS player: поддерживается базовый набор выражений и команд, совместимость с конкретной игрой не гарантирована."
+                            else -> "Формат сценария распознан; запуск пока не подключён."
                         }
                     "SUPPORTED_LIMITED" ->
                         "Доступен ограниченный автономный HTML5-запуск."
@@ -1327,7 +1333,8 @@ private fun GameCard(
                 }
             }
             if (game.compatibilityStatus == "SUPPORTED_LIMITED" ||
-                (game.engineId == "system-nnn-spt" && game.compatibilityStatus == "PARSER_AVAILABLE")
+                ((game.engineId == "system-nnn-spt" || game.engineId == "yu-ris") &&
+                    game.compatibilityStatus == "PARSER_AVAILABLE")
             ) {
                 Button(
                     onClick = onLaunch,
@@ -1340,7 +1347,7 @@ private fun GameCard(
                     )
                 ) {
                     Text(
-                        if (game.engineId == "system-nnn-spt") "Пробный запуск" else "Запустить",
+                        if (game.engineId == "system-nnn-spt" || game.engineId == "yu-ris") "Пробный запуск" else "Запустить",
                         fontWeight = FontWeight.Bold
                     )
                 }

@@ -1,0 +1,520 @@
+package io.github.helterfall.ramen.runtime.yuris
+
+import android.graphics.Bitmap
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.helterfall.ramen.inspection.FileRandomAccessSource
+import io.github.helterfall.ramen.inspection.ImageEncoding
+import io.github.helterfall.ramen.inspection.YurisAssetDecoder
+import io.github.helterfall.ramen.inspection.YurisDecodedAsset
+import io.github.helterfall.ramen.inspection.YurisYcgDecoder
+import io.github.helterfall.ramen.inspection.YurisYpfArchiveParser
+import io.github.helterfall.ramen.library.GameRecord
+import io.github.helterfall.ramen.library.GameStorage
+import io.github.helterfall.ramen.library.LibraryRepository
+import io.github.helterfall.ramen.parser.yuris.YurisYscmParser
+import io.github.helterfall.ramen.parser.yuris.YurisYsvrParser
+import io.github.helterfall.ramen.parser.yuris.YurisYslbParser
+import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
+import io.github.helterfall.ramen.runtime.resources.AndroidYurisAudioDataSource
+import io.github.helterfall.ramen.runtime.resources.AndroidYurisImageDecoder
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+private data class YurisPlayerUiState(
+    val status: String = "Подготовка игры…",
+    val message: String = "",
+    val speaker: String? = null,
+    val layers: Map<String, Bitmap> = emptyMap(),
+    val waitingForInput: Boolean = false,
+    val finished: Boolean = false,
+    val error: String? = null
+)
+
+/**
+ * Experimental baseline YU-RIS player. The selected game directory is read-only;
+ * extracted archives live in cacheDir and save files live in GameStorage.dataDirectory.
+ */
+class YurisPlayerActivity : ComponentActivity() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val uiState = mutableStateOf(YurisPlayerUiState())
+    private lateinit var worker: ExecutorService
+    private var runtime: YurisScriptVm? = null
+    private var saveStore: YurisSaveStore? = null
+    private var gameTitle: String = "YU-RIS"
+    private var assetRoots: List<File> = emptyList()
+    private var bgmPlayer: MediaPlayer? = null
+    private val effectPlayers = mutableListOf<MediaPlayer>()
+    private val audioSources = mutableListOf<AndroidYurisAudioDataSource>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val gameId = intent.getStringExtra(EXTRA_GAME_ID)
+        val game = gameId?.let { id ->
+            LibraryRepository(applicationContext).load().firstOrNull { it.id == id }
+        }
+        if (game == null || game.engineId != "yu-ris") {
+            finish()
+            return
+        }
+        gameTitle = game.title
+        val gameDirectory: File
+        val dataDirectory: File
+        try {
+            gameDirectory = GameStorage.resolveGameDirectory(applicationContext, game)
+            dataDirectory = GameStorage.dataDirectory(applicationContext, game)
+        } catch (failure: Exception) {
+            uiState.value = YurisPlayerUiState(error = failure.message ?: "Папка игры недоступна.")
+            finish()
+            return
+        }
+        saveStore = YurisSaveStore(dataDirectory)
+
+        worker = Executors.newSingleThreadExecutor()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFFF2B766),
+                background = Color(0xFF101216),
+                surface = Color(0xFF1A1E25)
+            )) {
+                YurisPlayerScreen(
+                    title = gameTitle,
+                    state = uiState.value,
+                    onContinue = ::continueExecution,
+                    onSave = { saveGame("quick") },
+                    onLoad = { loadGame("quick") },
+                    onExit = ::finish
+                )
+            }
+        }
+
+        worker.execute {
+            runCatching { prepareRuntime(gameDirectory, game.id) }
+                .onSuccess { (vm, roots) ->
+                    runtime = vm
+                    assetRoots = roots
+                    mainHandler.post {
+                        uiState.value = uiState.value.copy(status = "Экспериментальный YU-RIS runtime", waitingForInput = false)
+                        continueExecution()
+                    }
+                }
+                .onFailure { failure ->
+                    mainHandler.post {
+                        uiState.value = YurisPlayerUiState(
+                            status = "Не удалось запустить игру",
+                            error = failure.message ?: failure.javaClass.simpleName
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun prepareRuntime(gameDirectory: File, gameId: String): Pair<YurisScriptVm, List<File>> {
+        val roots = mutableListOf(gameDirectory)
+        val archives = gameDirectory.walkTopDown().maxDepth(3)
+            .filter { it.isFile && it.extension.equals("ypf", true) }
+            .take(MAX_ARCHIVES)
+            .toList()
+        archives.forEachIndexed { index, archiveFile ->
+            val destination = File(cacheDir, "yuris-" + gameId + "-" + index)
+            FileRandomAccessSource(archiveFile).use { source ->
+                val archive = YurisYpfArchiveParser().parse(source)
+                YurisYpfArchiveParser().extractAll(source, archive, destination)
+            }
+            roots += destination
+        }
+
+        val files = roots.flatMap { root ->
+            root.walkTopDown().maxDepth(MAX_RESOURCE_DEPTH)
+                .filter { it.isFile }
+                .take(MAX_RESOURCE_FILES)
+                .toList()
+        }
+        fun readWithMagic(magic: String, limit: Long): List<Pair<File, ByteArray>> =
+            files.asSequence()
+                .filter { it.length() in 4..limit && hasMagic(it, magic) }
+                .mapNotNull { file -> readBounded(file, limit)?.let { file to it } }
+                .toList()
+
+        val commandMetadataBytes = readWithMagic("YSCM", MAX_METADATA_BYTES).firstOrNull()?.second
+            ?: throw IOException("Не найден YSCM со списком команд сценария.")
+        val commandTable = YurisYscmParser().parse(commandMetadataBytes)
+        val variableBytes = readWithMagic("YSVR", MAX_METADATA_BYTES).firstOrNull()?.second
+        val variableTable = variableBytes?.let { YurisYsvrParser().parse(it) }
+        val labelBytes = readWithMagic("YSLB", MAX_METADATA_BYTES).firstOrNull()?.second
+        val labelTable = labelBytes?.let { YurisYslbParser().parse(it) }
+
+        val scripts = readWithMagic("YSTB", MAX_SCRIPT_BYTES)
+        if (scripts.isEmpty()) throw IOException("Не найден ни один YSTB-файл сценария.")
+        val selected = scripts.firstOrNull { (file, _) ->
+            file.nameWithoutExtension.contains("system_start", true) ||
+                file.name.contains("system_start", true)
+        } ?: scripts.firstOrNull { (file, _) ->
+            file.nameWithoutExtension.contains("00000")
+        } ?: scripts.first()
+        val scriptFile = selected.first
+        val program = YurisYstbBytecodeParser().parse(selected.second, commandTable)
+        val scriptId = Regex("\\d+").findAll(scriptFile.nameWithoutExtension).lastOrNull()
+            ?.value?.toIntOrNull()
+        val scriptLabels = labelTable?.labels.orEmpty().filter { label ->
+            scriptId == null || label.scriptId == scriptId
+        }
+        val labels = scriptLabels.associate { it.name to it.codePosition }
+        val variables = YurisVariableStore(variableTable, scriptId)
+        val vm = YurisScriptVm(program, variables, labels)
+        if (labels.keys.any { it.equals("SYSTEM_START", true) }) {
+            vm.startAtLabel("SYSTEM_START")
+        }
+        return vm to roots
+    }
+
+    private fun continueExecution() {
+        val current = runtime ?: return
+        if (uiState.value.finished || uiState.value.error != null) return
+        uiState.value = uiState.value.copy(waitingForInput = false, status = "Выполнение сценария…")
+        worker.execute {
+            val event = runCatching { current.runUntilEvent(MAX_STEPS_PER_TICK) }
+                .getOrElse { YurisRuntimeEvent.Unsupported(it.message ?: "Ошибка VM", -1L) }
+            mainHandler.post { handleEvent(event) }
+        }
+    }
+
+    private fun handleEvent(event: YurisRuntimeEvent) {
+        when (event) {
+            is YurisRuntimeEvent.ShowText -> {
+                uiState.value = uiState.value.copy(
+                    message = event.text,
+                    speaker = event.speaker,
+                    waitingForInput = true,
+                    status = "Нажмите «Далее»"
+                )
+            }
+            is YurisRuntimeEvent.WaitForClick -> {
+                uiState.value = uiState.value.copy(waitingForInput = true, status = "Ожидание нажатия")
+            }
+            is YurisRuntimeEvent.Delay -> {
+                uiState.value = uiState.value.copy(status = "Пауза…")
+                mainHandler.postDelayed({ continueExecution() }, event.milliseconds.coerceIn(1L, MAX_RUNTIME_DELAY))
+            }
+            is YurisRuntimeEvent.ShowImage -> {
+                worker.execute {
+                    runCatching { loadImage(event.fileName) }
+                        .onSuccess { bitmap ->
+                            mainHandler.post {
+                                uiState.value = uiState.value.copy(
+                                    layers = uiState.value.layers + (event.layer to bitmap),
+                                    status = "Загрузка изображения"
+                                )
+                                continueExecution()
+                            }
+                        }
+                        .onFailure { failure ->
+                            mainHandler.post {
+                                uiState.value = uiState.value.copy(
+                                    status = "Не удалось загрузить изображение",
+                                    error = failure.message
+                                )
+                            }
+                        }
+                }
+            }
+            is YurisRuntimeEvent.ClearLayer -> {
+                uiState.value = uiState.value.copy(layers = uiState.value.layers - event.layer)
+                continueExecution()
+            }
+            is YurisRuntimeEvent.PlayAudio -> {
+                playAudio(event.fileName, event.isBgm)
+                continueExecution()
+            }
+            YurisRuntimeEvent.StopAudio -> {
+                stopAudio()
+                continueExecution()
+            }
+            is YurisRuntimeEvent.SaveRequested -> saveGame(event.slot)
+            is YurisRuntimeEvent.LoadRequested -> loadGame(event.slot)
+            is YurisRuntimeEvent.Unsupported -> {
+                uiState.value = uiState.value.copy(
+                    status = "Команда пропущена: " + event.commandName,
+                    message = uiState.value.message,
+                    waitingForInput = true
+                )
+            }
+            YurisRuntimeEvent.Finished -> {
+                uiState.value = uiState.value.copy(status = "Сценарий завершён", finished = true, waitingForInput = false)
+                stopAudio()
+            }
+        }
+    }
+
+    private fun loadImage(name: String): Bitmap {
+        val file = findAsset(name)
+        val bytes = readAsset(file, MAX_IMAGE_BYTES)
+        val asset = YurisAssetDecoder(
+            ycgDecoder = YurisYcgDecoder(maxDecodedPixels = MAX_IMAGE_PIXELS, maxDecodedBytes = MAX_IMAGE_PIXELS * 4L),
+            maxStandardImagePixels = MAX_IMAGE_PIXELS
+        ).decode(file.name, bytes) as? YurisDecodedAsset.Image
+            ?: throw IOException("Ресурс не является изображением: " + name)
+        return AndroidYurisImageDecoder().decode(asset)
+    }
+
+    private fun playAudio(name: String, isBgm: Boolean) {
+        worker.execute {
+            runCatching {
+                val file = findAsset(name)
+                val bytes = readAsset(file, MAX_AUDIO_BYTES)
+                YurisAssetDecoder().decode(file.name, bytes) as? YurisDecodedAsset.Audio
+                    ?: throw IOException("Ресурс не является OGG/OGA: " + name)
+            }.onSuccess { asset ->
+                mainHandler.post {
+                    runCatching {
+                        val source = AndroidYurisAudioDataSource(asset)
+                        val player = MediaPlayer()
+                        player.isLooping = isBgm
+                        player.setDataSource(source)
+                        player.setOnPreparedListener { media ->
+                            runCatching { media.start() }
+                        }
+                        player.setOnCompletionListener { media ->
+                            if (!isBgm) {
+                                media.release()
+                                effectPlayers.remove(media)
+                            }
+                        }
+                        player.setOnErrorListener { media, _, _ ->
+                            media.release()
+                            effectPlayers.remove(media)
+                            true
+                        }
+                        if (isBgm) {
+                            bgmPlayer?.release()
+                            bgmPlayer = player
+                        } else effectPlayers += player
+                        audioSources += source
+                        player.prepareAsync()
+                    }.onFailure { failure ->
+                        uiState.value = uiState.value.copy(status = "Аудио недоступно: " + (failure.message ?: "ошибка"))
+                    }
+                }
+            }.onFailure { failure ->
+                mainHandler.post {
+                    uiState.value = uiState.value.copy(status = "Аудио пропущено: " + (failure.message ?: "ошибка"))
+                }
+            }
+        }
+    }
+
+    private fun stopAudio() {
+        runCatching { bgmPlayer?.stop() }
+        bgmPlayer?.release()
+        bgmPlayer = null
+        effectPlayers.toList().forEach { player -> runCatching { player.stop() }; player.release() }
+        effectPlayers.clear()
+        audioSources.clear()
+    }
+
+    private fun saveGame(slot: String) {
+        val current = runtime ?: return
+        val store = saveStore ?: return
+        worker.execute {
+            runCatching { store.save(slot, current.snapshot()) }
+                .onSuccess {
+                    mainHandler.post { uiState.value = uiState.value.copy(status = "Сохранение «" + slot + "» записано.") }
+                }
+                .onFailure { failure ->
+                    mainHandler.post { uiState.value = uiState.value.copy(status = "Ошибка сохранения: " + (failure.message ?: "ошибка")) }
+                }
+        }
+    }
+
+    private fun loadGame(slot: String) {
+        val current = runtime ?: return
+        val store = saveStore ?: return
+        worker.execute {
+            runCatching {
+                val snapshot = store.load(slot) ?: throw IOException("Слот сохранения пуст.")
+                current.restore(snapshot)
+            }.onSuccess {
+                mainHandler.post {
+                    uiState.value = uiState.value.copy(status = "Сохранение загружено.", finished = false)
+                    continueExecution()
+                }
+            }.onFailure { failure ->
+                mainHandler.post { uiState.value = uiState.value.copy(status = "Ошибка загрузки: " + (failure.message ?: "ошибка")) }
+            }
+        }
+    }
+
+    private fun findAsset(rawName: String): File {
+        val name = rawName.replace('\\', '/').trimStart('/')
+        if (name.isBlank() || name.split('/').any { it == ".." }) {
+            throw IOException("Недопустимый путь ресурса YU-RIS.")
+        }
+        assetRoots.forEach { root ->
+            val canonicalRoot = root.canonicalFile
+            val candidate = File(canonicalRoot, name).canonicalFile
+            if (candidate.toPath().startsWith(canonicalRoot.toPath()) && candidate.isFile) return candidate
+        }
+        throw IOException("Файл ресурса не найден: " + rawName)
+    }
+
+    private fun readAsset(file: File, limit: Long): ByteArray {
+        if (file.length() < 4L || file.length() > limit) throw IOException("Размер ресурса выходит за пределы бюджета.")
+        return file.inputStream().use { input ->
+            val bytes = input.readBytes()
+            if (bytes.size.toLong() > limit) throw IOException("Ресурс превысил лимит чтения.")
+            bytes
+        }
+    }
+
+    private fun hasMagic(file: File, magic: String): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val bytes = ByteArray(4)
+            var cursor = 0
+            while (cursor < 4) {
+                val read = input.read(bytes, cursor, 4 - cursor)
+                if (read < 0) return false
+                if (read > 0) cursor += read
+            }
+            bytes.contentEquals(magic.toByteArray(Charsets.US_ASCII))
+        }
+    }.getOrDefault(false)
+
+    private fun readBounded(file: File, limit: Long): ByteArray? =
+        if (file.length() !in 4..limit) null else runCatching { file.inputStream().use { it.readBytes() } }.getOrNull()
+
+    override fun onPause() {
+        bgmPlayer?.let { runCatching { it.pause() } }
+        effectPlayers.forEach { runCatching { it.pause() } }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopAudio()
+        if (::worker.isInitialized) worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_GAME_ID = "io.github.helterfall.ramen.extra.GAME_ID"
+        private const val MAX_ARCHIVES = 24
+        private const val MAX_RESOURCE_DEPTH = 10
+        private const val MAX_RESOURCE_FILES = 30_000
+        private const val MAX_METADATA_BYTES = 32L * 1024L * 1024L
+        private const val MAX_SCRIPT_BYTES = 64L * 1024L * 1024L
+        private const val MAX_IMAGE_BYTES = 48L * 1024L * 1024L
+        private const val MAX_AUDIO_BYTES = 64L * 1024L * 1024L
+        private const val MAX_IMAGE_PIXELS = 16L * 1024L * 1024L
+        private const val MAX_STEPS_PER_TICK = 20_000
+        private const val MAX_RUNTIME_DELAY = 60_000L
+    }
+}
+
+@Composable
+private fun YurisPlayerScreen(
+    title: String,
+    state: YurisPlayerUiState,
+    onContinue: () -> Unit,
+    onSave: () -> Unit,
+    onLoad: () -> Unit,
+    onExit: () -> Unit
+) {
+    BackHandler(onBack = onExit)
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF101216)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1E25)).padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, color = Color(0xFFF4F1EA), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(state.status, color = Color(0xFFA8ADB7), fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = onSave) { Text("Сохранить") }
+                Spacer(modifier = Modifier.height(1.dp))
+                OutlinedButton(onClick = onLoad) { Text("Загрузить") }
+                OutlinedButton(onClick = onExit) { Text("Выход") }
+            }
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                state.layers.toSortedMap().forEach { (_, bitmap) ->
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+                if (state.message.isNotEmpty() || state.error != null) {
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color(0xE6101216))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.speaker?.let { Text(it, color = Color(0xFFF2B766), fontWeight = FontWeight.Bold) }
+                        Text(
+                            state.error ?: state.message,
+                            color = Color(0xFFF4F1EA),
+                            fontSize = 18.sp
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1E25)).padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (state.finished) "Конец сценария" else state.status,
+                    color = Color(0xFFA8ADB7),
+                    modifier = Modifier.weight(1f),
+                    fontSize = 12.sp
+                )
+                Button(onClick = onContinue, enabled = state.waitingForInput && !state.finished && state.error == null) {
+                    Text("Далее")
+                }
+            }
+        }
+    }
+}
