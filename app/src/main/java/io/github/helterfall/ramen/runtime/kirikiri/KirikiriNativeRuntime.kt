@@ -40,6 +40,27 @@ class KirikiriNativeRuntime : Closeable {
         nativeExecuteXp3Entry(handle, provider, entryName, sourceName)
     }
 
+    /**
+     * Mounts a Kotlin XP3/SAF provider as a native TVP storage archive.
+     * Scripts.execStorage can then use paths such as:
+     * xp3://runtime/game.xp3>scenario/startup.tjs
+     */
+    fun mountXp3Provider(
+        provider: KirikiriXp3ContentSource,
+        archiveStorageName: String = "xp3://runtime/game.xp3"
+    ) {
+        ensureOpen()
+        require(archiveStorageName.startsWith("xp3://", ignoreCase = true)) {
+            "The XP3 storage name must use the xp3:// media."
+        }
+        nativeMountXp3Provider(handle, provider, archiveStorageName)
+    }
+
+    /** Removes the mounted archive after flushing TVP's archive-object cache. */
+    fun unmountXp3Provider() {
+        if (handle != 0L) nativeUnmountXp3Provider(handle)
+    }
+
     /** Reads any decompressed XP3 entry through the Kotlin parser and JNI callback. */
     fun readXp3Entry(provider: KirikiriXp3ContentSource, entryName: String): ByteArray {
         ensureOpen()
@@ -126,6 +147,12 @@ class KirikiriNativeRuntime : Closeable {
         entryName: String,
         sourceName: String
     )
+    private external fun nativeMountXp3Provider(
+        handle: Long,
+        entryProvider: KirikiriXp3ContentSource,
+        archiveStorageName: String
+    )
+    private external fun nativeUnmountXp3Provider(handle: Long)
     private external fun nativeReadXp3Entry(
         entryProvider: KirikiriXp3ContentSource,
         entryName: String
