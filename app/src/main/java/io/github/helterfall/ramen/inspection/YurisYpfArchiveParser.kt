@@ -375,7 +375,7 @@ class YurisYpfArchiveParser(
      */
     private fun nameLengthSwapTable(version: Long): IntArray = when {
         version == VERSION_500 -> SWAP_TABLE_500
-        version == VERSION_474 -> SWAP_TABLE_474
+        version == 474L -> SWAP_TABLE_474
         version in VERSION_473 until VERSION_477 -> NO_NAME_LENGTH_SWAP
         version < VERSION_256 -> SWAP_TABLE_04
         version in VERSION_300 until VERSION_406 -> SWAP_TABLE_10
