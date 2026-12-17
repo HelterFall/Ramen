@@ -10,13 +10,16 @@
 #include "GraphicsLoaderIntf.h"
 #include "Random.h"
 #include "ScriptMgnIntf.h"
-#include "LayerIntf.h"
 #include "MsgIntf.h"
 
 #include <atomic>
 #include <mutex>
 #include <random>
 #include <stdexcept>
+
+// Keep the Android System services independent of LayerIntf.h and its Win32-era
+// drawing headers; SystemIntf only needs the standalone color helper signature.
+extern tjs_uint32 TVPToActualColor(tjs_uint32 color);
 
 const tjs_char *TVPInternalError = TJS_W("KiriKiri internal error");
 const tjs_char *TVPCannotCreateInstance = TJS_W("This TVP class cannot be instantiated");
