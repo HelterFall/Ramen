@@ -82,12 +82,7 @@ class YurisVariableStore(
                 YurisVariableType.STRING -> {
                     val raw = definition.initialStringExpression
                     if (raw != null) {
-                        val decoded = runCatching { decodeExpression(raw) }.getOrNull()
-                        values[0] = if (decoded != null) {
-                            runCatching { YurisExpressionVm(this).evaluate(decoded) }.getOrNull() ?: YurisValue.EMPTY
-                        } else {
-                            YurisValue.StringValue(CP932.decode(ByteBuffer.wrap(raw)).toString())
-                        }
+                        values[0] = YurisValue.StringValue(CP932.decode(ByteBuffer.wrap(raw)).toString())
                     }
                 }
                 YurisVariableType.NONE -> Unit
@@ -289,7 +284,10 @@ class YurisExpressionVm(
                 0x41 -> binary { a, b -> YurisValue.NumberValue((a.asNumber().toLong() and b.asNumber().toLong()).toDouble()) }
                 0x4F -> binary { a, b -> YurisValue.NumberValue((a.asNumber().toLong() or b.asNumber().toLong()).toDouble()) }
                 0x5E -> binary { a, b -> YurisValue.NumberValue((a.asNumber().toLong() xor b.asNumber().toLong()).toDouble()) }
-                0x69 -> push(YurisValue.NumberValue(pop().asString().toDoubleOrNull() ?: popSafeNumber(stack)))
+                0x69 -> {
+                    val value = pop()
+                    push(YurisValue.NumberValue(value.asString().toDoubleOrNull() ?: value.asNumber()))
+                }
                 0x73 -> push(YurisValue.StringValue(pop().asString()))
                 else -> throw UnsupportedOperationException(
                     "Unsupported YU-RIS expression opcode 0x" + instruction.opcode.toString(16)
@@ -356,9 +354,6 @@ class YurisExpressionVm(
             return result
         }
 
-        private fun decodeExpression(bytes: ByteArray) = decodeExpression(bytes)
     }
 }
 
-private fun popSafeNumber(stack: List<YurisValue>): Double =
-    (stack.lastOrNull() as? YurisValue.NumberValue)?.value ?: 0.0
