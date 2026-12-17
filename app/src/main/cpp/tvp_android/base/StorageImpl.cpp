@@ -25,6 +25,7 @@
 // Defined by the shared upstream StorageIntf.cpp media manager.
 extern ttstr TVPCurrentMedia;
 extern const tjs_char *TVPCannotFindStorage;
+void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1);
 
 namespace {
 
