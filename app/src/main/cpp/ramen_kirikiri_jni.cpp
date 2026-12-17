@@ -249,6 +249,27 @@ struct AudioState {
 struct NativeRuntime;
 NativeRuntime *gActiveNativeRuntime = nullptr;
 
+jstring NewJavaString(JNIEnv *env, const std::wstring &value) {
+    if (env == nullptr) return nullptr;
+    std::vector<jchar> utf16;
+    utf16.reserve(value.size());
+    for (wchar_t raw : value) {
+        uint32_t cp = static_cast<uint32_t>(raw);
+#if WCHAR_MAX > 0xFFFF
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+        if (cp <= 0xFFFF) utf16.push_back(static_cast<jchar>(cp));
+        else {
+            cp -= 0x10000;
+            utf16.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+            utf16.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+        }
+#else
+        utf16.push_back(static_cast<jchar>(cp));
+#endif
+    }
+    return env->NewString(utf16.empty() ? nullptr : utf16.data(), static_cast<jsize>(utf16.size()));
+}
+
 struct NativeRuntime {
     TJS::tTJS *vm = nullptr;
     AAudioStream *audioStream = nullptr;
@@ -257,6 +278,8 @@ struct NativeRuntime {
     JavaVM *javaVm = nullptr;
     jobject javaOwner = nullptr;
     jmethodID renderTextMethod = nullptr;
+    jmethodID platformCommandMethod = nullptr;
+    std::mutex scriptMutex;
 
     NativeRuntime(JNIEnv *env, jobject owner) {
         if (env == nullptr || owner == nullptr || env->GetJavaVM(&javaVm) != JNI_OK) {
@@ -267,9 +290,13 @@ struct NativeRuntime {
         jclass ownerClass = env->GetObjectClass(owner);
         if (ownerClass != nullptr) {
             renderTextMethod = env->GetMethodID(ownerClass, "renderTextFromTjs", "(Ljava/lang/String;)V");
+            platformCommandMethod = env->GetMethodID(
+                ownerClass, "dispatchTjsPlatformCommand",
+                "(Ljava/lang/String;JJIIIIILjava/lang/String;[B)J"
+            );
             env->DeleteLocalRef(ownerClass);
         }
-        if (renderTextMethod == nullptr || env->ExceptionCheck()) {
+        if (renderTextMethod == nullptr || platformCommandMethod == nullptr || env->ExceptionCheck()) {
             env->DeleteGlobalRef(javaOwner);
             javaOwner = nullptr;
             if (env->ExceptionCheck()) env->ExceptionClear();
