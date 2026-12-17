@@ -5,12 +5,14 @@
 #ifndef RAMEN_TVP_ANDROID_TJS_STUBS_H
 #define RAMEN_TVP_ANDROID_TJS_STUBS_H
 
+#include <cstddef>
+
 #include "tjsNative.h"
 
 namespace TJS { class tTJS; }
 
 void TVPAndroidRegisterPlatformStubs(TJS::tTJS *engine);
-bool TVPAndroidPlayOggBytes(const tjs_uint8 *bytes, size_t length);
+bool TVPAndroidPlayOggBytes(const TJS::tjs_uint8 *bytes, std::size_t length);
 void TVPAndroidStopWave();
 
 #endif
