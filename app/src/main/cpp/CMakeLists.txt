@@ -156,6 +156,70 @@ ramen_patch_upstream_file(
     "make inherited ARGB channels visible in the dependent derived template"
 )
 
+# The upstream additive-alpha assignment mixes comma operators with a
+# declaration, which is not valid C++. Preserve the intended channel math.
+ramen_patch_upstream_file(
+    "visual/argb.h"
+    "	void operator = (tjs_uint32 v)
+	{
+		a = v >> 24,
+		tjs_int aadj = a + (a >> 7); // adjusted alpha
+		r = ((v >> 16) & 0xff) * aadj >> 8,
+		g = ((v >> 8) & 0xff) * aadj >> 8,
+		b = (v & 0xff) * aadj >> 8;"
+    "	void operator = (tjs_uint32 v)
+	{
+		a = v >> 24;
+		tjs_int aadj = a + (a >> 7); // adjusted alpha
+		r = ((v >> 16) & 0xff) * aadj >> 8;
+		g = ((v >> 8) & 0xff) * aadj >> 8;
+		b = (v & 0xff) * aadj >> 8;"
+    "separate the additive-alpha channel assignments from the local declaration"
+)
+
+ramen_patch_upstream_file(
+    "visual/LayerBitmapIntf.cpp"
+    "typedef tARGB::base_int_type base_type;"
+    "typedef typename tARGB::base_int_type base_type;"
+    "qualify the dependent bitmap component type"
+)
+
+# TVPColor.h in the upstream tree is Win32-only. The Android layer already
+# uses TVPToActualColor/TVPFromActualColor supplied by its platform adapter.
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "#include "TVPColor.h""
+    ""
+    "remove the Win32 GDI colour helper from the shared layer interface"
+)
+
+# VideoOverlay remains an explicitly unsupported Android platform service.
+# Keep Window's overlay list bookkeeping but omit the desktop implementation
+# and disconnect callback that depends on its Win32-only leaf class.
+ramen_patch_upstream_file(
+    "visual/WindowIntf.cpp"
+    "#include "VideoOvlIntf.h""
+    ""
+    "do not include the desktop VideoOverlay platform implementation"
+)
+ramen_patch_upstream_file(
+    "visual/WindowIntf.cpp"
+    "	// disconnect all VideoOverlay objects
+	{
+		tObjectListSafeLockHolder<tTJSNI_BaseVideoOverlay> holder(VideoOverlay);
+		tjs_int count = VideoOverlay.GetSafeLockedObjectCount();
+		for(tjs_int i = 0; i < count; i++)
+		{
+			tTJSNI_BaseVideoOverlay * item = VideoOverlay.GetSafeLockedObjectAt(i);
+			if(!item) continue;
+			
+			item->Disconnect();
+		}
+	}"
+    "	// The Android host does not provide the desktop VideoOverlay backend."
+    "omit the unavailable Win32 VideoOverlay disconnect path"
+)
+
 ramen_patch_upstream_file(
     "visual/tvpgl.h"
     "#ifdef _WIN32\n#define TVP_GL_FUNC_DECL(rettype, funcname, arg)  rettype __cdecl funcname arg\n#define TVP_GL_FUNC_EXTERN_DECL(rettype, funcname, arg)  extern rettype __cdecl funcname arg\n#define TVP_GL_FUNC_PTR_DECL(rettype, funcname, arg) rettype (__cdecl * funcname) arg\n#define TVP_GL_FUNC_PTR_EXTERN_DECL_(rettype, funcname, arg) extern rettype (__cdecl * funcname) arg\n#define TVP_GL_FUNC_PTR_EXTERN_DECL TVP_GL_FUNC_PTR_EXTERN_DECL_\n#endif"
@@ -323,7 +387,6 @@ add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerManager.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerBitmapIntf.cpp"
-    "${kirikiri_upstream_SOURCE_DIR}/visual/VideoOvlIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/RectItf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/FontSystem.cpp"
     tvp_android/base/SystemImpl.cpp
