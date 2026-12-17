@@ -70,6 +70,17 @@ tjs_error TJS_INTF_METHOD StubSetProperty(const tTJSVariant *param, iTJSDispatch
     return TJS_S_OK;
 }
 
+tjs_error TJS_INTF_METHOD LayerDrawText(
+    tTJSVariant *result, tjs_int numparams, tTJSVariant **param, iTJSDispatch2 *objthis
+) {
+    (void)objthis;
+    if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+    const ttstr text(*param[0]);
+    const bool rendered = TVPAndroidDrawTjsText(text);
+    if (result) *result = rendered;
+    return TJS_S_OK;
+}
+
 tjs_error TJS_INTF_METHOD PluginLink(
     tTJSVariant *result, tjs_int numparams, tTJSVariant **param, iTJSDispatch2 *objthis
 ) {
@@ -181,7 +192,8 @@ public:
         } else if (kind_ == Kind::Layer) {
             RegisterMethod(TJS_W("clear"));
             RegisterMethod(TJS_W("update"));
-            RegisterMethod(TJS_W("drawText"));
+            RegisterNCM(TJS_W("drawText"), TJSCreateNativeClassMethod(LayerDrawText),
+                        name_.c_str(), nitMethod);
             RegisterMethod(TJS_W("drawImage"));
             RegisterMethod(TJS_W("fillRect"));
             RegisterMethod(TJS_W("setSize"));
