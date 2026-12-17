@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <climits>
 #include <stdexcept>
 #include <string>
 #include <vector>
