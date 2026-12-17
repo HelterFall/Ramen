@@ -223,7 +223,7 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
 
         val archiveEntry = provider?.listEntryNames()
             ?.firstOrNull { it.substringAfterLast('.', "").equals("tlg", ignoreCase = true) }
-        return archiveEntry?.let { provider.readEntryBytes(it) }
+        return archiveEntry?.let { provider?.readEntryBytes(it) }
     }
 
     private fun escapeTjsString(value: String): String =
