@@ -16,6 +16,10 @@ class VisualNovelDetector {
             return unknown("The imported directory is unavailable.")
         }
 
+        // Root entry markers must never be hidden by the recursive scan cap:
+        // large game folders can contain more than MAX_SCANNED_FILES resources.
+        val rootFiles = gameDirectory.listFiles().orEmpty()
+            .filter { it.isFile }
         val scannedFiles = gameDirectory
             .walkTopDown()
             .maxDepth(MAX_SCAN_DEPTH)
@@ -53,18 +57,17 @@ class VisualNovelDetector {
         }
 
 
-        val rootEntryScript = files.firstOrNull { path ->
-            !path.contains('/') && path in setOf(
-                "0.utf", "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
-            )
-        }
+        val rootEntryScript = rootFiles.firstOrNull { file ->
+            file.name.lowercase() in ROOT_ENTRY_SCRIPT_MARKERS
+        }?.name?.lowercase()
         // Archive names are corroborating evidence for a recognized root script,
         // not standalone engine signatures (many unrelated games use .nsa/.sar).
-        val rootResourceArchives = files.filter { path ->
-            !path.contains('/') && (
+        val rootResourceArchives = rootFiles.map { it.name.lowercase() }
+            .filter { path ->
                 path == "arc.sar" || path == "arc.nsa" || STANDARD_NSA_PATTERN.matches(path)
-            )
-        }.distinct().sorted()
+            }
+            .distinct()
+            .sorted()
         val archiveEvidence = rootResourceArchives.joinToString()
         val protectedNscripterMarker = files.firstOrNull { path ->
             path == "nscript.___" || path == "onscript.nt3" ||
@@ -168,6 +171,9 @@ class VisualNovelDetector {
     companion object {
         private const val MAX_SCAN_DEPTH = 4
         private const val MAX_SCANNED_FILES = 10_000
+        private val ROOT_ENTRY_SCRIPT_MARKERS = setOf(
+            "0.utf", "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
+        )
         private val ENCRYPTED_NSA_PATTERN = Regex("^arc[1-9]\\.___$")
         private val STANDARD_NSA_PATTERN = Regex("^arc[1-9]\\.nsa$")
     }
