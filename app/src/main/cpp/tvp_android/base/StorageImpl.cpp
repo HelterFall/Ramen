@@ -24,6 +24,7 @@
 
 // Defined by the shared upstream StorageIntf.cpp media manager.
 extern ttstr TVPCurrentMedia;
+extern const tjs_char *TVPCannotFindStorage;
 
 namespace {
 
@@ -644,7 +645,7 @@ tTVPArchive *TVPOpenArchive(const ttstr &name) {
 
 ttstr TVPGetTemporaryName() {
     static std::atomic<uint64_t> counter{0};
-    return ttstr(TJS_W("file://./ramen-temp-")) + ttstr(static_cast<tjs_int64>(++counter));
+    return ttstr(TJS_W("file://./ramen-temp-")) + ttstr(std::to_wstring(++counter).c_str());
 }
 
 ttstr TVPGetAppPath() {
