@@ -494,5 +494,7 @@ data class YurisVmSnapshot(
     val callStack: List<Int>,
     val loopFrames: List<YurisScriptVm.YurisLoopSnapshot>,
     val finished: Boolean,
-    val ifFrames: List<YurisScriptVm.YurisIfSnapshot> = emptyList()
+    val ifFrames: List<YurisScriptVm.YurisIfSnapshot> = emptyList(),
+    val scriptId: Int = 0,
+    val projectCallStack: List<YurisProjectControlSnapshot> = emptyList()
 )
