@@ -12,6 +12,7 @@ void TVPAndroidSetJavaVm(JavaVM *vm);
 void TVPAndroidMountXp3Provider(JNIEnv *env, jobject provider, const ttstr &archiveName);
 void TVPAndroidUnmountXp3Provider();
 void TVPAndroidClearArchiveCache();
+void TVPAndroidClearUpstreamArchiveCache();
 
 tTVPArchive *TVPOpenArchive(const ttstr &name);
 ttstr TVPGetTemporaryName();
