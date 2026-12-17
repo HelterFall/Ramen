@@ -677,6 +677,15 @@ object Hsp3CommandIds {
     const val TYPE_EXTCMD = 9
     const val TYPE_PROGCMD = 15
 
+    // Native HSP window-object commands from OpenHSP's TYPE_EXTCMD dispatch.
+    const val BUTTON = 0x10000
+    const val OBJSIZE = 0x16
+    const val LISTBOX = 0x24
+    const val COMBOX = 0x26
+    const val INPUT = 0x27
+    const val MESBOX = 0x28
+    const val OBJPRM = 0x32
+
     const val MMLOAD = 0x08
     const val MMPLAY = 0x09
     const val MMSTOP = 0x0A

@@ -9,12 +9,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,14 +25,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +73,8 @@ class Hsp3PlayerActivity : ComponentActivity() {
     private val sessionState = mutableStateOf<Hsp3RuntimeSession?>(null)
     private val errorState = mutableStateOf<String?>(null)
     private val frameCounter = mutableStateOf(0)
+    private val virtualObjectsState = mutableStateOf<List<Hsp3VmObjectSnapshot>>(emptyList())
+    private val menuState = mutableStateOf(Hsp3VmMenuSnapshot())
     private val inputController = Hsp3TouchInputController()
     private lateinit var startupExecutor: java.util.concurrent.ExecutorService
     private var activityResumed = false
@@ -78,10 +99,20 @@ class Hsp3PlayerActivity : ComponentActivity() {
                         ) return@post
 
                         val revision = session.renderer.presentationRevision()
+                        var uiChanged = false
                         if (revision != lastPresentationRevision) {
                             lastPresentationRevision = revision
-                            frameCounter.value += 1
+                            uiChanged = true
                         }
+                        if (virtualObjectsState.value != result.virtualObjects) {
+                            virtualObjectsState.value = result.virtualObjects
+                            uiChanged = true
+                        }
+                        if (menuState.value != result.menu) {
+                            menuState.value = result.menu
+                            uiChanged = true
+                        }
+                        if (uiChanged) frameCounter.value += 1
                         when (result.status) {
                             Hsp3VmStatus.ENDED -> mainHandler.removeCallbacks(this)
                             Hsp3VmStatus.FAILED -> {
@@ -120,6 +151,24 @@ class Hsp3PlayerActivity : ComponentActivity() {
                     error = errorState.value,
                     frameToken = frameCounter,
                     input = inputController,
+                    virtualObjects = virtualObjectsState.value,
+                    menu = menuState.value,
+                    onObjectTextChange = { id, value ->
+                        sessionState.value?.virtualMachine?.updateVirtualObjectText(id, value)
+                        wakeVmForUiEvent()
+                    },
+                    onObjectSelectionChange = { id, selected ->
+                        sessionState.value?.virtualMachine?.selectVirtualObjectItem(id, selected)
+                        wakeVmForUiEvent()
+                    },
+                    onObjectClick = { id ->
+                        sessionState.value?.virtualMachine?.activateVirtualObject(id)
+                        wakeVmForUiEvent()
+                    },
+                    onMenuCommand = { id ->
+                        sessionState.value?.virtualMachine?.dispatchVirtualMenuCommand(id)
+                        wakeVmForUiEvent()
+                    },
                     onExit = ::finish
                 )
             }
@@ -136,6 +185,9 @@ class Hsp3PlayerActivity : ComponentActivity() {
                         session.close()
                     } else {
                         sessionState.value?.close()
+                        val initialUi = session.virtualMachine.snapshot(includeState = false)
+                        virtualObjectsState.value = initialUi.virtualObjects
+                        menuState.value = initialUi.menu
                         lastPresentationRevision = session.renderer.presentationRevision()
                         sessionState.value = session
                         mainHandler.removeCallbacks(frameRunner)
@@ -227,6 +279,7 @@ class Hsp3PlayerActivity : ComponentActivity() {
         private const val MAX_DISCOVERED_FILES = 10_000
         private const val VM_FRAME_BUDGET = 10_000
         private const val FRAME_INTERVAL_MS = 16L
+        private const val UI_EVENT_WAKE_DELAY_MS = 12L
         private const val MAX_HOST_DELAY_MS = 60_000L
 
         private fun isLaunchableGame(game: GameRecord): Boolean =
@@ -246,9 +299,63 @@ private fun Hsp3PlayerScreen(
     error: String?,
     frameToken: State<Int>,
     input: Hsp3TouchInputController,
+    virtualObjects: List<Hsp3VmObjectSnapshot>,
+    menu: Hsp3VmMenuSnapshot,
+    onObjectTextChange: (Int, String) -> Unit,
+    onObjectSelectionChange: (Int, Int) -> Unit,
+    onObjectClick: (Int) -> Unit,
+    onMenuCommand: (Int) -> Unit,
     onExit: () -> Unit
 ) {
+    var showMenuDialog by remember { mutableStateOf(false) }
     BackHandler(onBack = onExit)
+    if (showMenuDialog) {
+        AlertDialog(
+            onDismissRequest = { showMenuDialog = false },
+            title = { Text("Меню") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    menu.items.forEach { item ->
+                        when {
+                            item.separator -> Divider()
+                            item.id < 0 -> Text(
+                                text = item.text,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = (item.level * 14).dp, top = 8.dp, bottom = 4.dp),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            else -> TextButton(
+                                enabled = item.enabled,
+                                onClick = {
+                                    showMenuDialog = false
+                                    onMenuCommand(item.id)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = (if (item.checked) "✓ " else "") + item.text,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = (item.level * 14).dp),
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMenuDialog = false }) {
+                    Text("Закрыть")
+                }
+            }
+        )
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF08090C)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -267,6 +374,19 @@ private fun Hsp3PlayerScreen(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
+                if (menu.attached && menu.items.isNotEmpty()) {
+                    Text(
+                        text = "Меню",
+                        color = Color(0xFFF4F1EA),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF363E4A))
+                            .clickable { showMenuDialog = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Text(
                     text = "Закрыть",
                     color = Color(0xFFF2B766),
@@ -280,7 +400,21 @@ private fun Hsp3PlayerScreen(
                 )
             }
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val logicalSize = session?.renderer?.let { renderer ->
+                    runCatching { renderer.surfaceSize(0) }.getOrNull()
+                } ?: (Hsp3CanvasRenderer.DEFAULT_WIDTH to Hsp3CanvasRenderer.DEFAULT_HEIGHT)
+                val logicalWidth = logicalSize.first.coerceAtLeast(1)
+                val logicalHeight = logicalSize.second.coerceAtLeast(1)
+                val canvasWidthPx = constraints.maxWidth.toFloat()
+                val canvasHeightPx = constraints.maxHeight.toFloat()
+                val gameScale = min(
+                    canvasWidthPx / logicalWidth,
+                    canvasHeightPx / logicalHeight
+                )
+                val gameLeftPx = (canvasWidthPx - logicalWidth * gameScale) / 2f
+                val gameTopPx = (canvasHeightPx - logicalHeight * gameScale) / 2f
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -290,14 +424,12 @@ private fun Hsp3PlayerScreen(
                                     val event = awaitPointerEvent()
                                     val point = event.changes.firstOrNull()?.position ?: continue
                                     val scale = min(
-                                        size.width.toFloat() / Hsp3CanvasRenderer.DEFAULT_WIDTH,
-                                        size.height.toFloat() / Hsp3CanvasRenderer.DEFAULT_HEIGHT
+                                        size.width.toFloat() / logicalWidth,
+                                        size.height.toFloat() / logicalHeight
                                     )
                                     if (scale > 0f) {
-                                        val left = (size.width -
-                                            Hsp3CanvasRenderer.DEFAULT_WIDTH * scale) / 2f
-                                        val top = (size.height -
-                                            Hsp3CanvasRenderer.DEFAULT_HEIGHT * scale) / 2f
+                                        val left = (size.width - logicalWidth * scale) / 2f
+                                        val top = (size.height - logicalHeight * scale) / 2f
                                         input.setMousePosition(
                                             ((point.x - left) / scale).toInt(),
                                             ((point.y - top) / scale).toInt()
@@ -314,6 +446,26 @@ private fun Hsp3PlayerScreen(
                         session?.renderer?.draw(canvas.nativeCanvas)
                             ?: canvas.nativeCanvas.drawColor(android.graphics.Color.BLACK)
                     }
+                }
+                virtualObjects.filter { it.visible }.forEach { control ->
+                    val controlModifier = with(density) {
+                        Modifier
+                            .offset(
+                                x = (gameLeftPx + control.x * gameScale).toDp(),
+                                y = (gameTopPx + control.y * gameScale).toDp()
+                            )
+                            .size(
+                                width = (control.width * gameScale).toDp(),
+                                height = (control.height * gameScale).toDp()
+                            )
+                    }
+                    Hsp3ControlOverlay(
+                        control = control,
+                        modifier = controlModifier,
+                        onTextChange = onObjectTextChange,
+                        onSelectionChange = onObjectSelectionChange,
+                        onClick = onObjectClick
+                    )
                 }
                 if (session == null && error == null) {
                     Text(
@@ -347,6 +499,134 @@ private fun Hsp3PlayerScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     input = input
                 )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun Hsp3ControlOverlay(
+    control: Hsp3VmObjectSnapshot,
+    modifier: Modifier,
+    onTextChange: (Int, String) -> Unit,
+    onSelectionChange: (Int, Int) -> Unit,
+    onClick: (Int) -> Unit
+) {
+    when (control.type) {
+        Hsp3VmObjectType.BUTTON -> {
+            Button(
+                onClick = { onClick(control.id) },
+                enabled = control.enabled,
+                modifier = modifier.padding(1.dp)
+            ) {
+                Text(
+                    text = control.text,
+                    maxLines = 1,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Hsp3VmObjectType.INPUT, Hsp3VmObjectType.MESBOX -> {
+            var value by remember(control.id) { mutableStateOf(control.text) }
+            LaunchedEffect(control.text) {
+                if (control.text != value) value = control.text
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = { next ->
+                    val bounded = if (control.maxLength >= 0) {
+                        next.take(control.maxLength)
+                    } else next
+                    value = bounded
+                    if (!control.readOnly) onTextChange(control.id, bounded)
+                },
+                readOnly = control.readOnly || !control.enabled,
+                singleLine = control.type == Hsp3VmObjectType.INPUT,
+                textStyle = TextStyle(
+                    color = Color(0xFF17191D),
+                    fontSize = 12.sp
+                ),
+                modifier = modifier
+                    .padding(1.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFFF9FAFC))
+                    .border(1.dp, Color(0xFF727A87), RoundedCornerShape(3.dp))
+                    .padding(horizontal = 5.dp, vertical = 4.dp)
+            )
+        }
+
+        Hsp3VmObjectType.COMBOBOX -> {
+            var expanded by remember(control.id) { mutableStateOf(false) }
+            Box(
+                modifier = modifier
+                    .padding(1.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFFF9FAFC))
+                    .border(1.dp, Color(0xFF727A87), RoundedCornerShape(3.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(enabled = control.enabled) { expanded = true }
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = control.text,
+                        color = Color(0xFF17191D),
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                    Text("▾", color = Color(0xFF343B46), fontSize = 12.sp)
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    control.items.forEachIndexed { index, item ->
+                        DropdownMenuItem(
+                            text = { Text(item, fontSize = 12.sp) },
+                            enabled = control.enabled,
+                            onClick = {
+                                expanded = false
+                                onSelectionChange(control.id, index)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        Hsp3VmObjectType.LISTBOX -> {
+            Column(
+                modifier = modifier
+                    .padding(1.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFFF9FAFC))
+                    .border(1.dp, Color(0xFF727A87), RoundedCornerShape(3.dp))
+                    .verticalScroll(rememberScrollState())
+            ) {
+                control.items.forEachIndexed { index, item ->
+                    Text(
+                        text = item,
+                        color = Color(0xFF17191D),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (index == control.selectedIndex) Color(0xFFD8E6FA)
+                                else Color.Transparent
+                            )
+                            .clickable(enabled = control.enabled) {
+                                onSelectionChange(control.id, index)
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }

@@ -214,7 +214,8 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         val id = token.value.toInt()
         return when (token.type) {
             TYPE_VAR -> true
-            TYPE_STRUCT, TYPE_INTCMD, TYPE_EXTCMD, TYPE_CMPCMD, TYPE_PROGCMD,
+            TYPE_EXTCMD -> id in 0..0x0FFF || id == Hsp3CommandIds.BUTTON
+            TYPE_STRUCT, TYPE_INTCMD, TYPE_CMPCMD, TYPE_PROGCMD,
             TYPE_MODCMD, TYPE_DLLFUNC -> id in 0..0x0FFF
             // OpenHSP TYPE_DLLCTRL uses 0x1000 + FINFO index for COM methods.
             // Built-in control ids (including winobj=6 and sendmsg=7) are below it.
@@ -1122,6 +1123,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             INTCMD_RANDOMIZE, INTCMD_SETEASE
         )
         private val SUPPORTED_EXT_COMMANDS = setOf(
+            Hsp3CommandIds.BUTTON,
+            Hsp3CommandIds.OBJSIZE,
+            Hsp3CommandIds.LISTBOX,
+            Hsp3CommandIds.COMBOX,
+            Hsp3CommandIds.INPUT,
+            Hsp3CommandIds.OBJPRM,
             0x03, // dialog
             0x0E, // syscolor
             0x28, // mesbox

@@ -4,6 +4,7 @@ import io.github.helterfall.ramen.parser.Hsp3StringEncoding
 import java.io.IOException
 import java.util.ArrayDeque
 import java.util.Calendar
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ThreadLocalRandom
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -270,6 +271,40 @@ data class Hsp3VmFileAccessAttempt(
     val occurrences: Long = 1L
 )
 
+enum class Hsp3VmObjectType { BUTTON, INPUT, MESBOX, COMBOBOX, LISTBOX }
+
+data class Hsp3VmObjectSnapshot(
+ val id: Int,
+ val type: Hsp3VmObjectType,
+ val x: Int,
+ val y: Int,
+ val width: Int,
+ val height: Int,
+ val text: String,
+ val items: List<String> = emptyList(),
+ val selectedIndex: Int = 0,
+ val variableIndex: Int? = null,
+ val readOnly: Boolean = false,
+ val enabled: Boolean = true,
+ val visible: Boolean = true,
+ val maxLength: Int = -1,
+ val passwordChar: Char? = null
+)
+
+data class Hsp3VmMenuItemSnapshot(
+ val id: Int,
+ val text: String,
+ val enabled: Boolean = true,
+ val checked: Boolean = false,
+ val separator: Boolean = false,
+ val level: Int = 0
+)
+
+data class Hsp3VmMenuSnapshot(
+ val attached: Boolean = false,
+ val items: List<Hsp3VmMenuItemSnapshot> = emptyList()
+)
+
 data class Hsp3VmSnapshot(
     val programCounter: Int,
     val executedInstructions: Long,
@@ -284,7 +319,9 @@ data class Hsp3VmSnapshot(
     val instructionTrace: List<Hsp3VmInstructionTrace> = emptyList(),
     val fileAccessAttempts: List<Hsp3VmFileAccessAttempt> = emptyList(),
     val fileAccessAttemptsTotal: Long = 0L,
-    val fileAccessAttemptsDropped: Long = 0L
+    val fileAccessAttemptsDropped: Long = 0L,
+    val virtualObjects: List<Hsp3VmObjectSnapshot> = emptyList(),
+    val menu: Hsp3VmMenuSnapshot = Hsp3VmMenuSnapshot()
 )
 
 /**
@@ -308,6 +345,44 @@ class Hsp3VirtualMachine(
 ) {
     private data class SharedInstructionBudget(var remaining: Int)
 
+    private data class VirtualHspObject(
+        val id: Int,
+        val type: Hsp3VmObjectType,
+        val x: Int,
+        val y: Int,
+        val width: Int,
+        val height: Int,
+        val text: String,
+        val variableReference: Hsp3VariableReference? = null,
+        val callbackCodeOffset: Int? = null,
+        val callbackGosub: Boolean = false,
+        val items: List<String> = emptyList(),
+        val maxLength: Int = -1,
+        val readOnly: Boolean = false,
+        val enabled: Boolean = true,
+        val visible: Boolean = true,
+        val selectedIndex: Int = 0,
+        val passwordChar: Char? = null,
+        val selectionStart: Int = 0,
+        val selectionEnd: Int = 0
+    )
+
+    private data class VirtualMenuEntry(
+        val id: Int,
+        val text: String,
+        val enabled: Boolean,
+        val checked: Boolean,
+        val separator: Boolean,
+        val submenuHandle: Int? = null
+    )
+
+    private sealed interface PendingHostEvent {
+        data class TextChanged(val objectId: Int, val text: String) : PendingHostEvent
+        data class SelectionChanged(val objectId: Int, val selectedIndex: Int) : PendingHostEvent
+        data class ObjectActivated(val objectId: Int) : PendingHostEvent
+        data class MenuCommand(val commandId: Int) : PendingHostEvent
+    }
+
     private data class RepeatFrame(
         val bodyStart: Int,
         val exitInstruction: Int,
@@ -324,6 +399,17 @@ class Hsp3VirtualMachine(
     private var previousNoteReference: Hsp3VariableReference? = null
     private val commandEventTargets = linkedMapOf<Int, Int>()
     private val commandEventGosubModes = linkedMapOf<Int, Boolean>()
+    private val pendingHostEvents = ConcurrentLinkedQueue<PendingHostEvent>()
+    private val virtualObjects = linkedMapOf<Int, VirtualHspObject>()
+    private var nextVirtualObjectId = 0
+    private var objectWidth = 100
+    private var objectHeight = 24
+    private val virtualMenus = linkedMapOf<Int, MutableList<VirtualMenuEntry>>()
+    private var nextVirtualMenuHandle = VIRTUAL_MENU_HANDLE_BASE
+    private var attachedMenuHandle: Int? = null
+    private var iparamValue = 0
+    private var wparamValue = 0
+    private var lparamValue = 0
     private val arrayDimensions = linkedMapOf<Int, List<Int>>()
     private val arrayValues = linkedMapOf<Pair<Int, List<Int>>, Hsp3RuntimeValue>()
     private val stringBuffers = linkedMapOf<Int, ByteArray>()
@@ -390,9 +476,14 @@ class Hsp3VirtualMachine(
             return snapshot(includeState)
         }
 
-        // OpenHSP resumes an await against the original deadline. A late host wake
-        // completes the await at the actual resume tick, which becomes the origin
-        // for the next await in the script's frame loop.
+        activeInstructions = instructions
+        instructionAddressMap = instructions.mapIndexedNotNull { index, instruction ->
+            instruction.sourceCodeOffset.takeIf { it >= 0 }?.let { it to index }
+        }.toMap()
+        drainPendingHostEvents(instructions.size)
+
+        // Drain host events before honoring the old await deadline so button and
+        // WM_COMMAND callbacks can wake a script waiting in its main loop.
         pendingAwaitDeadlineMillis?.let { deadline ->
             val now = monotonicMillis()
             val remaining = if (deadline > now) deadline - now else 0L
@@ -405,10 +496,6 @@ class Hsp3VirtualMachine(
             pendingAwaitDeadlineMillis = null
         }
 
-        activeInstructions = instructions
-        instructionAddressMap = instructions.mapIndexedNotNull { index, instruction ->
-            instruction.sourceCodeOffset.takeIf { it >= 0 }?.let { it to index }
-        }.toMap()
         status = Hsp3VmStatus.READY
         yieldDelayMillis = 0L
         val inheritedBudget = activeInstructionBudget
@@ -1144,7 +1231,9 @@ class Hsp3VirtualMachine(
                 instructionTrace = if (collectRuntimeDiagnostics) instructionTrace.toList() else emptyList(),
                 fileAccessAttempts = if (collectRuntimeDiagnostics) fileAccessAttemptRecords.values.toList() else emptyList(),
                 fileAccessAttemptsTotal = if (collectRuntimeDiagnostics) fileAccessAttemptsTotal else 0L,
-                fileAccessAttemptsDropped = if (collectRuntimeDiagnostics) fileAccessAttemptsDropped else 0L
+                fileAccessAttemptsDropped = if (collectRuntimeDiagnostics) fileAccessAttemptsDropped else 0L,
+                virtualObjects = virtualObjectSnapshots(),
+                menu = virtualMenuSnapshot()
             )
         }
 
@@ -1163,8 +1252,448 @@ class Hsp3VirtualMachine(
             instructionTrace = if (collectRuntimeDiagnostics) instructionTrace.toList() else emptyList(),
             fileAccessAttempts = if (collectRuntimeDiagnostics) fileAccessAttemptRecords.values.toList() else emptyList(),
             fileAccessAttemptsTotal = if (collectRuntimeDiagnostics) fileAccessAttemptsTotal else 0L,
-            fileAccessAttemptsDropped = if (collectRuntimeDiagnostics) fileAccessAttemptsDropped else 0L
+            fileAccessAttemptsDropped = if (collectRuntimeDiagnostics) fileAccessAttemptsDropped else 0L,
+            virtualObjects = virtualObjectSnapshots(),
+            menu = virtualMenuSnapshot()
         )
+    }
+
+
+    private fun createVirtualObject(
+        type: Hsp3VmObjectType,
+        text: String,
+        width: Int,
+        height: Int,
+        variableReference: Hsp3VariableReference? = null,
+        callbackCodeOffset: Int? = null,
+        callbackGosub: Boolean = false,
+        items: List<String> = emptyList(),
+        maxLength: Int = -1,
+        readOnly: Boolean = false,
+        selectedIndex: Int = 0
+    ): Int {
+        val position = graphics.currentPosition()
+        val id = nextVirtualObjectId++
+        val boundedHeight = height.coerceIn(1, 4096)
+        virtualObjects[id] = VirtualHspObject(
+            id = id,
+            type = type,
+            x = position.first,
+            y = position.second,
+            width = width.coerceIn(1, 4096),
+            height = boundedHeight,
+            text = text,
+            variableReference = variableReference,
+            callbackCodeOffset = callbackCodeOffset,
+            callbackGosub = callbackGosub,
+            items = items,
+            maxLength = maxLength,
+            readOnly = readOnly,
+            selectedIndex = selectedIndex
+        )
+        graphics.pos(position.first, position.second + boundedHeight)
+        hspStat = id
+        statValue = id
+        return id
+    }
+
+    private fun virtualObjectSnapshots(): List<Hsp3VmObjectSnapshot> =
+        virtualObjects.values.map { obj ->
+            val boundValue = obj.variableReference?.let { reference ->
+                readVariable(
+                    reference.index,
+                    reference.indices.map { evaluate(it).asInt() }
+                )
+            }
+            val selectedIndex = boundValue?.asInt() ?: obj.selectedIndex
+            val text = when (obj.type) {
+                Hsp3VmObjectType.INPUT, Hsp3VmObjectType.MESBOX ->
+                    boundValue?.asString() ?: obj.text
+                Hsp3VmObjectType.LISTBOX, Hsp3VmObjectType.COMBOBOX ->
+                    obj.items.getOrNull(selectedIndex).orEmpty()
+                Hsp3VmObjectType.BUTTON -> obj.text
+            }
+            Hsp3VmObjectSnapshot(
+                id = obj.id,
+                type = obj.type,
+                x = obj.x,
+                y = obj.y,
+                width = obj.width,
+                height = obj.height,
+                text = text,
+                items = obj.items,
+                selectedIndex = selectedIndex,
+                variableIndex = obj.variableReference?.index,
+                readOnly = obj.readOnly,
+                enabled = obj.enabled,
+                visible = obj.visible,
+                maxLength = obj.maxLength,
+                passwordChar = obj.passwordChar
+            )
+        }
+
+    private fun virtualMenuSnapshot(): Hsp3VmMenuSnapshot {
+        val root = attachedMenuHandle ?: return Hsp3VmMenuSnapshot()
+        val flattened = mutableListOf<Hsp3VmMenuItemSnapshot>()
+        fun append(handle: Int, level: Int, visited: MutableSet<Int>) {
+            if (level > 6 || !visited.add(handle)) return
+            virtualMenus[handle].orEmpty().forEach { entry ->
+                when {
+                    entry.separator -> flattened += Hsp3VmMenuItemSnapshot(
+                        id = -1, text = "", separator = true, level = level
+                    )
+                    entry.submenuHandle != null -> {
+                        flattened += Hsp3VmMenuItemSnapshot(
+                            id = -1,
+                            text = entry.text,
+                            enabled = entry.enabled,
+                            checked = entry.checked,
+                            level = level
+                        )
+                        append(entry.submenuHandle, level + 1, visited)
+                    }
+                    else -> flattened += Hsp3VmMenuItemSnapshot(
+                        id = entry.id,
+                        text = entry.text,
+                        enabled = entry.enabled,
+                        checked = entry.checked,
+                        level = level
+                    )
+                }
+            }
+            visited.remove(handle)
+        }
+        append(root, 0, mutableSetOf())
+        return Hsp3VmMenuSnapshot(attached = true, items = flattened)
+    }
+
+    private fun drainPendingHostEvents(instructionCount: Int) {
+        var processed = 0
+        while (processed < MAX_PENDING_HOST_EVENTS) {
+            val event = pendingHostEvents.poll() ?: break
+            processed += 1
+            when (event) {
+                is PendingHostEvent.TextChanged -> {
+                    virtualObjects[event.objectId]?.let { obj ->
+                        if (!obj.readOnly) setVirtualObjectBoundValue(
+                            obj,
+                            if (obj.maxLength >= 0) event.text.take(obj.maxLength) else event.text
+                        )
+                    }
+                }
+                is PendingHostEvent.SelectionChanged -> {
+                    virtualObjects[event.objectId]?.let { obj ->
+                        if (obj.type == Hsp3VmObjectType.LISTBOX ||
+                            obj.type == Hsp3VmObjectType.COMBOBOX
+                        ) setVirtualObjectSelection(obj, event.selectedIndex)
+                    }
+                }
+                is PendingHostEvent.ObjectActivated -> {
+                    virtualObjects[event.objectId]?.let { obj ->
+                        if (obj.enabled && obj.visible) {
+                            obj.callbackCodeOffset?.let { target ->
+                                jumpToCodeOffset(target, obj.callbackGosub, instructionCount)
+                            }
+                        }
+                    }
+                }
+                is PendingHostEvent.MenuCommand -> dispatchWin32Message(
+                    WM_COMMAND, event.commandId and 0xFFFF, 0, instructionCount
+                )
+            }
+        }
+        if (pendingHostEvents.isNotEmpty()) {
+            vmDiagnostics += "HSP UI event queue reached its per-frame processing limit."
+        }
+    }
+
+    private fun setVirtualObjectBoundValue(obj: VirtualHspObject, text: String) {
+        val reference = obj.variableReference ?: return
+        val indices = reference.indices.map { evaluate(it).asInt() }
+        val current = readVariable(reference.index, indices)
+        val updated = when (current) {
+            is Hsp3RuntimeValue.IntegerValue ->
+                Hsp3RuntimeValue.IntegerValue(text.toIntOrNull() ?: 0)
+            is Hsp3RuntimeValue.DoubleValue ->
+                Hsp3RuntimeValue.DoubleValue(text.toDoubleOrNull() ?: 0.0)
+            else -> Hsp3RuntimeValue.StringValue(text)
+        }
+        writeVariable(reference.index, indices, updated)
+        virtualObjects[obj.id] = obj.copy(text = text)
+    }
+
+    private fun setVirtualObjectSelection(obj: VirtualHspObject, index: Int) {
+        val selected = if (obj.items.isEmpty()) -1 else index.coerceIn(-1, obj.items.lastIndex)
+        obj.variableReference?.let { reference ->
+            val indices = reference.indices.map { evaluate(it).asInt() }
+            writeVariable(
+                reference.index, indices,
+                Hsp3RuntimeValue.IntegerValue(selected)
+            )
+        }
+        virtualObjects[obj.id] = obj.copy(selectedIndex = selected)
+        hspStat = selected
+        statValue = selected
+    }
+
+    private fun jumpToCodeOffset(
+        codeOffset: Int,
+        gosub: Boolean,
+        instructionCount: Int
+    ): Boolean {
+        val target = instructionAddressMap[codeOffset]
+            ?: if (instructionAddressMap.keys.maxOrNull()?.let { codeOffset > it } == true) {
+                instructionCount
+            } else null
+        if (target == null) {
+            vmDiagnostics += "HSP UI callback target CS+0x${codeOffset.toString(16)} is not decoded."
+            return false
+        }
+        if (gosub) {
+            if (callStack.size >= maxCallDepth) {
+                vmDiagnostics += "HSP UI callback was ignored because the gosub stack is full."
+                return false
+            }
+            callStack.addLast(programCounter)
+        }
+        programCounter = checkedTarget(target, instructionCount)
+        pendingAwaitDeadlineMillis = null
+        yieldDelayMillis = 0L
+        status = Hsp3VmStatus.READY
+        return true
+    }
+
+    private fun dispatchWin32Message(
+        message: Int,
+        wParam: Int,
+        lParam: Int,
+        instructionCount: Int
+    ) {
+        iparamValue = message
+        wparamValue = wParam
+        lparamValue = lParam
+        val target = commandEventTargets[message] ?: return
+        jumpToCodeOffset(
+            target,
+            commandEventGosubModes[message] == true,
+            instructionCount
+        )
+    }
+
+    private fun virtualObjectInfo(objectId: Int, field: Int): Int {
+        val obj = virtualObjects[objectId] ?: return 0
+        return when (field) {
+            0 -> 0
+            1 -> Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt()
+            2 -> VIRTUAL_OBJECT_HANDLE_BASE + objectId
+            3 -> if (obj.type == Hsp3VmObjectType.LISTBOX ||
+                obj.type == Hsp3VmObjectType.COMBOBOX
+            ) obj.variableReference?.let { reference ->
+                readVariable(
+                    reference.index,
+                    reference.indices.map { evaluate(it).asInt() }
+                ).asInt()
+            } ?: obj.selectedIndex else 0
+            4 -> obj.maxLength
+            else -> 0
+        }
+    }
+
+    private fun executeVirtualSendMessage(arguments: List<Hsp3RuntimeValue?>) {
+        fun arg(index: Int, default: Int = 0): Int =
+            arguments.getOrNull(index)?.asInt() ?: default
+        fun stringArg(index: Int): String? =
+            (arguments.getOrNull(index) as? Hsp3RuntimeValue.StringValue)?.value
+
+        val handle = arg(0)
+        val message = arg(1)
+        val wParam = arg(2)
+        val lParam = arg(3)
+        var result = 0
+        if (handle == Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt() &&
+            message == WM_COMMAND
+        ) {
+            dispatchWin32Message(WM_COMMAND, wParam and 0xFFFF, lParam, activeInstructions.size)
+        } else {
+            val objectId = handle - VIRTUAL_OBJECT_HANDLE_BASE
+            val obj = virtualObjects[objectId]
+            if (obj != null) {
+                result = when (message) {
+                    WM_SETTEXT -> {
+                        val value = stringArg(3) ?: stringArg(2).orEmpty()
+                        if (!obj.readOnly) setVirtualObjectBoundValue(obj, value)
+                        1
+                    }
+                    WM_GETTEXTLENGTH -> {
+                        val live = virtualObjects[objectId] ?: obj
+                        live.variableReference?.let { reference ->
+                            readVariable(
+                                reference.index,
+                                reference.indices.map { evaluate(it).asInt() }
+                            ).asString().length
+                        } ?: live.text.length
+                    }
+                    WM_GETTEXT -> {
+                        val live = virtualObjects[objectId] ?: obj
+                        val value = live.variableReference?.let { reference ->
+                            readVariable(
+                                reference.index,
+                                reference.indices.map { evaluate(it).asInt() }
+                            ).asString()
+                        } ?: live.text
+                        val maxChars = if (wParam > 0) (wParam - 1).coerceAtLeast(0) else value.length
+                        val copied = value.take(maxChars)
+                        val destination = variablePointerHandles.entries
+                            .firstOrNull { it.value == lParam }?.key
+                        if (destination != null) {
+                            writeVariable(
+                                destination.first,
+                                destination.second,
+                                Hsp3RuntimeValue.StringValue(copied)
+                            )
+                        }
+                        referenceString = copied
+                        copied.length
+                    }
+                    EM_SETPASSWORDCHAR -> {
+                        val char = stringArg(2)?.firstOrNull()
+                            ?: wParam.toChar().takeIf { wParam != 0 }
+                        virtualObjects[objectId] = obj.copy(passwordChar = char)
+                        0
+                    }
+                    EM_SETREADONLY -> {
+                        virtualObjects[objectId] = obj.copy(readOnly = wParam != 0)
+                        1
+                    }
+                    EM_LIMITTEXT -> {
+                        virtualObjects[objectId] = obj.copy(maxLength = wParam.coerceAtLeast(0))
+                        0
+                    }
+                    EM_GETLIMITTEXT -> obj.maxLength
+                    EM_SETSEL -> {
+                        virtualObjects[objectId] = obj.copy(
+                            selectionStart = wParam.coerceAtLeast(0),
+                            selectionEnd = lParam.coerceAtLeast(0)
+                        )
+                        0
+                    }
+                    WM_ENABLE -> {
+                        virtualObjects[objectId] = obj.copy(enabled = wParam != 0)
+                        1
+                    }
+                    WM_SHOWWINDOW -> {
+                        virtualObjects[objectId] = obj.copy(visible = wParam != 0)
+                        0
+                    }
+                    CB_GETCURSEL, LB_GETCURSEL -> virtualObjectInfo(objectId, 3)
+                    CB_SETCURSEL, LB_SETCURSEL -> {
+                        setVirtualObjectSelection(obj, wParam)
+                        wParam
+                    }
+                    CB_ADDSTRING, LB_ADDSTRING -> {
+                        val value = stringArg(3) ?: stringArg(2).orEmpty()
+                        val updated = obj.items + value
+                        virtualObjects[objectId] = obj.copy(items = updated)
+                        updated.lastIndex
+                    }
+                    CB_RESETCONTENT, LB_RESETCONTENT -> {
+                        virtualObjects[objectId] = obj.copy(items = emptyList(), selectedIndex = -1)
+                        0
+                    }
+                    else -> 0
+                }
+            }
+        }
+        hspStat = result
+        statValue = result
+        val key = "sendmsg:$handle:$message"
+        if (handledExternalCallKeys.add(key)) {
+            vmDiagnostics += "Virtual HSP sendmsg(${arguments.size} args) handled HWND=0x${handle.toString(16)} WM=0x${message.toString(16)} result=$result."
+        }
+    }
+
+    private fun invokeVirtualWin32MenuApi(
+        libraryName: String,
+        functionName: String,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Hsp3RuntimeValue? {
+        val library = libraryName.substringAfterLast('/').substringAfterLast('\\').lowercase()
+        val name = functionName.filter { it.isLetterOrDigit() }.lowercase()
+        val supportedNames = setOf(
+            "createmenu", "createpopupmenu", "appendmenua", "appendmenuw",
+            "setmenu", "getmenu", "destroymenu", "drawmenubar",
+            "enablemenuitem", "checkmenuitem"
+        )
+        if ((library != "user32.dll" && library != "user32") || name !in supportedNames) {
+            return null
+        }
+        fun value(index: Int, default: Int = 0): Int =
+            arguments.getOrNull(index)?.asInt() ?: default
+        fun text(index: Int): String =
+            arguments.getOrNull(index)?.asString().orEmpty()
+
+        var result = 0
+        when (name) {
+            "createmenu", "createpopupmenu" -> {
+                val handle = nextVirtualMenuHandle++
+                virtualMenus[handle] = mutableListOf()
+                result = handle
+            }
+            "appendmenua", "appendmenuw" -> {
+                val menuHandle = value(0)
+                val flags = value(1)
+                val itemOrSubmenu = value(2)
+                val entries = virtualMenus[menuHandle]
+                if (entries != null) {
+                    val separator = flags and MF_SEPARATOR != 0
+                    val submenuHandle = itemOrSubmenu.takeIf {
+                        flags and MF_POPUP != 0 && virtualMenus.containsKey(it)
+                    }
+                    entries += VirtualMenuEntry(
+                        id = if (submenuHandle == null) itemOrSubmenu and 0xFFFF else -1,
+                        text = if (separator) "" else text(3),
+                        enabled = flags and (MF_DISABLED or MF_GRAYED) == 0,
+                        checked = flags and MF_CHECKED != 0,
+                        separator = separator,
+                        submenuHandle = submenuHandle
+                    )
+                    result = 1
+                }
+            }
+            "setmenu" -> {
+                val menuHandle = value(1)
+                attachedMenuHandle = menuHandle.takeIf { virtualMenus.containsKey(it) }
+                result = if (attachedMenuHandle != null) 1 else 0
+            }
+            "getmenu" -> result = attachedMenuHandle ?: 0
+            "destroymenu" -> {
+                val handle = value(0)
+                virtualMenus.remove(handle)
+                if (attachedMenuHandle == handle) attachedMenuHandle = null
+                result = 1
+            }
+            "drawmenubar" -> result = 1
+            "enablemenuitem", "checkmenuitem" -> {
+                val menuHandle = value(0)
+                val itemId = value(1) and 0xFFFF
+                val flags = value(2)
+                virtualMenus[menuHandle]?.indices?.forEach { index ->
+                    val entry = virtualMenus[menuHandle]?.get(index) ?: return@forEach
+                    if (entry.id == itemId) {
+                        val updated = if (name == "enablemenuitem") {
+                            entry.copy(enabled = flags and (MF_DISABLED or MF_GRAYED) == 0)
+                        } else {
+                            entry.copy(checked = flags and MF_CHECKED != 0)
+                        }
+                        virtualMenus[menuHandle]?.set(index, updated)
+                    }
+                }
+                result = 1
+            }
+        }
+        hspStat = result
+        statValue = result
+        return Hsp3RuntimeValue.IntegerValue(result)
     }
 
     private fun advanceRepeat(frame: RepeatFrame, instructionCount: Int): Int {
@@ -1377,6 +1906,10 @@ class Hsp3VirtualMachine(
                     val pos = graphics.currentPosition()
                     graphics.pos(intArg(0, pos.first), intArg(1, pos.second))
                 }
+                Hsp3CommandIds.OBJSIZE -> {
+                    objectWidth = intArg(0, objectWidth).coerceIn(1, 4096)
+                    objectHeight = intArg(1, objectHeight).coerceIn(1, 4096)
+                }
                 Hsp3CommandIds.CLS -> graphics.cls(intArg(0))
                 Hsp3CommandIds.FONT -> graphics.font(stringArg(0), intArg(1, 12), intArg(2, 0))
                 Hsp3CommandIds.PICLOAD -> {
@@ -1512,22 +2045,105 @@ class Hsp3VirtualMachine(
                     statValue = result
                 }
                 0x0E -> graphics.syscolor(intArg(0))
-                0x28 -> {
-                    val destination = requiredVariable(args.getOrNull(0), "mesbox destination")
-                    val value = readVariable(
-                        destination.index,
-                        destination.indices.map { evaluate(it).asInt() }
-                    ).asString()
-                    val position = graphics.currentPosition()
-                    graphics.mesbox(
-                        value,
-                        intArg(1, position.first),
-                        intArg(2, position.second),
-                        intArg(3, 1),
-                        intArg(4, -1)
+                Hsp3CommandIds.BUTTON -> {
+                    val caption = args.firstNotNullOfOrNull { expression ->
+                        (expression?.constantValueOrNull() as? Hsp3RuntimeValue.StringValue)?.value
+                    }.orEmpty()
+                    val callback = args.firstNotNullOfOrNull { expression ->
+                        (expression?.constantValueOrNull() as? Hsp3RuntimeValue.LabelValue)?.codeOffsetBytes
+                    }
+                    val callbackGosub = args.any { expression ->
+                        val opaque = expression?.root as? Hsp3ExpressionNode.Opaque
+                        opaque != null &&
+                            opaque.tokenType == Hsp3BytecodeDecoder.TYPE_PROGCMD &&
+                            opaque.tokenValue == Hsp3BytecodeDecoder.PROGCMD_GOSUB
+                    } || (args.firstOrNull()?.constantValueOrNull() as? Hsp3RuntimeValue.IntegerValue)
+                        ?.value == Hsp3BytecodeDecoder.PROGCMD_GOSUB
+                    createVirtualObject(
+                        type = Hsp3VmObjectType.BUTTON,
+                        text = caption,
+                        width = objectWidth,
+                        height = objectHeight,
+                        callbackCodeOffset = callback,
+                        callbackGosub = callbackGosub
                     )
                 }
-                0x30 -> graphics.clrobj(intArg(0), intArg(1, -1))
+                Hsp3CommandIds.INPUT -> {
+                    val reference = requiredVariable(args.getOrNull(0), "input destination")
+                    val current = readVariable(
+                        reference.index,
+                        reference.indices.map { evaluate(it).asInt() }
+                    )
+                    createVirtualObject(
+                        type = Hsp3VmObjectType.INPUT,
+                        text = current.asString(),
+                        width = intArg(1, objectWidth),
+                        height = intArg(2, objectHeight),
+                        variableReference = reference,
+                        maxLength = intArg(3, -1).coerceAtLeast(-1)
+                    )
+                }
+                Hsp3CommandIds.MESBOX -> {
+                    val reference = requiredVariable(args.getOrNull(0), "mesbox destination")
+                    val current = readVariable(
+                        reference.index,
+                        reference.indices.map { evaluate(it).asInt() }
+                    )
+                    val flags = intArg(3, 1)
+                    createVirtualObject(
+                        type = Hsp3VmObjectType.MESBOX,
+                        text = current.asString(),
+                        width = intArg(1, objectWidth),
+                        height = intArg(2, objectHeight),
+                        variableReference = reference,
+                        maxLength = intArg(4, -1).coerceAtLeast(-1),
+                        readOnly = flags and 1 == 0
+                    )
+                }
+                Hsp3CommandIds.LISTBOX, Hsp3CommandIds.COMBOX -> {
+                    val reference = requiredVariable(args.getOrNull(0), "list/combo destination")
+                    val choices = stringArg(2).split('\n').map { it.removeSuffix("\r") }
+                        .filter { it.isNotEmpty() }
+                    val current = readVariable(
+                        reference.index,
+                        reference.indices.map { evaluate(it).asInt() }
+                    )
+                    val itemHeight = intArg(1, 100).coerceAtLeast(1)
+                    createVirtualObject(
+                        type = if (command.commandId == Hsp3CommandIds.COMBOX) {
+                            Hsp3VmObjectType.COMBOBOX
+                        } else Hsp3VmObjectType.LISTBOX,
+                        text = choices.getOrNull(current.asInt()).orEmpty(),
+                        width = objectWidth,
+                        height = objectHeight + itemHeight,
+                        variableReference = reference,
+                        items = choices,
+                        selectedIndex = current.asInt()
+                    )
+                }
+                Hsp3CommandIds.OBJPRM -> {
+                    val objectId = intArg(0, -1)
+                    val obj = virtualObjects[objectId]
+                    if (obj != null) {
+                        val value = resolved(1)
+                        when (obj.type) {
+                            Hsp3VmObjectType.INPUT, Hsp3VmObjectType.MESBOX ->
+                                setVirtualObjectBoundValue(obj, value?.asString().orEmpty())
+                            Hsp3VmObjectType.LISTBOX, Hsp3VmObjectType.COMBOBOX ->
+                                setVirtualObjectSelection(obj, value?.asInt() ?: 0)
+                            Hsp3VmObjectType.BUTTON ->
+                                virtualObjects[objectId] = obj.copy(text = value?.asString().orEmpty())
+                        }
+                    }
+                }
+                0x30 -> {
+                    val start = intArg(0, 0)
+                    val end = intArg(1, -1).let {
+                        if (it < 0) virtualObjects.keys.maxOrNull() ?: -1 else it
+                    }
+                    virtualObjects.keys.filter { it in start..end }.forEach(virtualObjects::remove)
+                    graphics.clrobj(start, end)
+                }
                 0x33 -> graphics.objmode(intArg(0), intArg(1))
                 else -> throw IOException("Unsupported HSP graphics command ID ${command.commandId}.")
             }
@@ -1742,6 +2358,24 @@ class Hsp3VirtualMachine(
     /** True when the registered oncmd handler uses gosub rather than goto. */
     fun commandEventUsesGosub(commandId: Int): Boolean? = commandEventGosubModes[commandId]
 
+    /** UI callbacks are queued and applied by the VM thread at the next runSlice boundary. */
+    fun updateVirtualObjectText(objectId: Int, text: String) {
+        pendingHostEvents.add(PendingHostEvent.TextChanged(objectId, text))
+    }
+
+    fun selectVirtualObjectItem(objectId: Int, selectedIndex: Int) {
+        pendingHostEvents.add(PendingHostEvent.SelectionChanged(objectId, selectedIndex))
+    }
+
+    fun activateVirtualObject(objectId: Int) {
+        pendingHostEvents.add(PendingHostEvent.ObjectActivated(objectId))
+    }
+
+    /** Emulates the WM_COMMAND notification generated by a native menu selection. */
+    fun dispatchVirtualMenuCommand(commandId: Int) {
+        pendingHostEvents.add(PendingHostEvent.MenuCommand(commandId and 0xFFFF))
+    }
+
     private fun linearIndexToIndices(linearIndex: Int, dimensions: List<Int>): List<Int> {
         var remaining = linearIndex
         val result = MutableList(dimensions.size) { 0 }
@@ -1945,9 +2579,12 @@ class Hsp3VirtualMachine(
      * interface methods use the separate TYPE_OFFSET_COMOBJ (0x1000) bias.
      */
     private fun executeDllControlCommand(commandId: Int, arguments: List<Hsp3RuntimeValue?>) {
+        if (commandId == 0x07) {
+            executeVirtualSendMessage(arguments)
+            return
+        }
         val message = when (commandId) {
             0x06 -> "OpenHSP TYPE_DLLCTRL winobj (id=0x06) is a Windows-only window operation; Android virtual host skipped it."
-            0x07 -> "OpenHSP TYPE_DLLCTRL sendmsg (id=0x07, ${arguments.size} args) requires a Win32 HWND; Android virtual host returned 0."
             in TYPE_OFFSET_COMOBJ..Int.MAX_VALUE -> {
                 val functionIndex = commandId - TYPE_OFFSET_COMOBJ
                 val function = externalLibraries.functionAt(functionIndex)
@@ -2047,9 +2684,9 @@ class Hsp3VirtualMachine(
             return when (commandId and 0xFF) {
                 0x00 -> Hsp3RuntimeValue.IntegerValue(graphics.info(parameter(0))) // ginfo
                 0x01 -> {
-                    // Native HSP object controls are not present in the Canvas host.
-                    vmDiagnostics += "HSP objinfo requested, but native HSP objects are unavailable on Android."
-                    Hsp3RuntimeValue.IntegerValue(0)
+                    val objectId = parameter(0)
+                    val field = parameter(1)
+                    Hsp3RuntimeValue.IntegerValue(virtualObjectInfo(objectId, field))
                 }
                 0x02 -> Hsp3RuntimeValue.StringValue(fileStorage.directoryInfo(parameter(0))) // dirinfo
                 0x03 -> {
@@ -2115,6 +2752,7 @@ class Hsp3VirtualMachine(
             else -> ("<unknown external type $commandType>" to "<unknown function>")
         }
         invokeHmmPluginFunction(import.first, import.second, arguments)?.let { return it }
+        invokeVirtualWin32MenuApi(import.first, import.second, arguments)?.let { return it }
         if (import.second.startsWith("dmm", ignoreCase = true)) {
             recordFileAccessAttempt(
                 "dmm_external",
@@ -2678,7 +3316,9 @@ class Hsp3VirtualMachine(
         6 -> Hsp3RuntimeValue.IntegerValue(stringSize) // strsize
         7 -> Hsp3RuntimeValue.IntegerValue(repeatStack.size) // looplev
         8 -> Hsp3RuntimeValue.IntegerValue(callStack.size) // sublev
-        9, 10, 11 -> Hsp3RuntimeValue.IntegerValue(0)
+        9 -> Hsp3RuntimeValue.IntegerValue(iparamValue)
+        10 -> Hsp3RuntimeValue.IntegerValue(wparamValue)
+        11 -> Hsp3RuntimeValue.IntegerValue(lparamValue)
         12 -> Hsp3RuntimeValue.StringValue(referenceString) // refstr
         13 -> Hsp3RuntimeValue.DoubleValue(referenceDouble) // refdval
         else -> {
@@ -2758,6 +3398,33 @@ class Hsp3VirtualMachine(
         private const val MAX_FILE_ACCESS_ATTEMPT_RECORDS = 2_048
         private const val MAX_FILE_ACCESS_PATH_CHARS = 512
         private const val MAX_FILE_ACCESS_RESULT_CHARS = 256
+        private const val MAX_PENDING_HOST_EVENTS = 256
+        private const val VIRTUAL_OBJECT_HANDLE_BASE = 0x52000000
+        private const val VIRTUAL_MENU_HANDLE_BASE = 0x53000000
+        private const val WM_COMMAND = 0x0111
+        private const val WM_SETTEXT = 0x000C
+        private const val WM_GETTEXT = 0x000D
+        private const val WM_GETTEXTLENGTH = 0x000E
+        private const val WM_ENABLE = 0x000A
+        private const val WM_SHOWWINDOW = 0x0018
+        private const val EM_SETSEL = 0x00B1
+        private const val EM_SETREADONLY = 0x00CF
+        private const val EM_LIMITTEXT = 0x00C5
+        private const val EM_GETLIMITTEXT = 0x00D5
+        private const val EM_SETPASSWORDCHAR = 0x00CC
+        private const val CB_GETCURSEL = 0x0147
+        private const val CB_SETCURSEL = 0x014E
+        private const val CB_ADDSTRING = 0x0143
+        private const val CB_RESETCONTENT = 0x014B
+        private const val LB_GETCURSEL = 0x0188
+        private const val LB_SETCURSEL = 0x0186
+        private const val LB_ADDSTRING = 0x0180
+        private const val LB_RESETCONTENT = 0x0184
+        private const val MF_GRAYED = 0x0001
+        private const val MF_DISABLED = 0x0002
+        private const val MF_CHECKED = 0x0008
+        private const val MF_POPUP = 0x0010
+        private const val MF_SEPARATOR = 0x0800
         private const val TYPE_OFFSET_COMOBJ = 0x1000
         private const val STRUCTPRM_SUBID_COMOBJ = -7
         private const val MPTYPE_STRING = 2

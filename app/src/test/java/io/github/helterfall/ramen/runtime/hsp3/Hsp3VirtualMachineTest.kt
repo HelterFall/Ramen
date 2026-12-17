@@ -13,6 +13,229 @@ import org.junit.Test
 import java.io.Closeable
 
 class Hsp3VirtualMachineTest {
+
+    @Test
+    fun nativeHspControlsKeepPosAndObjsizeAndBindInputValues() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.Assign(1, Hsp3BytecodeDecoder.CALCCODE_EQ, string("initial input")),
+                Hsp3Instruction.Assign(2, Hsp3BytecodeDecoder.CALCCODE_EQ, string("initial notes")),
+                Hsp3Instruction.SetInt(3, 1),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.OBJSIZE,
+                    listOf(int(180), int(32))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.POS,
+                    listOf(int(24), int(36))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.INPUT,
+                    listOf(variable(1), int(144), int(28), int(64))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.MESBOX,
+                    listOf(variable(2), int(180), int(72), int(1), int(2048))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.LISTBOX,
+                    listOf(variable(3), int(88), string("First\nSecond"))
+                ),
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                    Hsp3CommandIds.COMBOX,
+                    listOf(variable(3), int(72), string("First\nSecond"))
+                ),
+                Hsp3Instruction.End
+            )
+        )
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(4, snapshot.virtualObjects.size)
+
+        val input = snapshot.virtualObjects[0]
+        assertEquals(Hsp3VmObjectType.INPUT, input.type)
+        assertEquals(24, input.x)
+        assertEquals(36, input.y)
+        assertEquals(144, input.width)
+        assertEquals(28, input.height)
+        assertEquals("initial input", input.text)
+        assertEquals(1, input.variableIndex)
+        assertEquals(64, input.maxLength)
+
+        val mesbox = snapshot.virtualObjects[1]
+        assertEquals(Hsp3VmObjectType.MESBOX, mesbox.type)
+        assertEquals(24, mesbox.x)
+        assertEquals(64, mesbox.y)
+        assertEquals(180, mesbox.width)
+        assertEquals(72, mesbox.height)
+        assertEquals("initial notes", mesbox.text)
+
+        assertEquals(Hsp3VmObjectType.LISTBOX, snapshot.virtualObjects[2].type)
+        assertEquals(120, snapshot.virtualObjects[2].height)
+        assertEquals(listOf("First", "Second"), snapshot.virtualObjects[2].items)
+        assertEquals(Hsp3VmObjectType.COMBOBOX, snapshot.virtualObjects[3].type)
+        assertEquals(104, snapshot.virtualObjects[3].height)
+    }
+
+    @Test
+    fun buttonActivationRunsItsLabelAndObjinfoSendmsgUpdatesBoundInputVariable() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        val instructions = listOf(
+            Hsp3Instruction.Assign(1, Hsp3BytecodeDecoder.CALCCODE_EQ, string("before")),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.POS,
+                listOf(int(18), int(28))
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.INPUT,
+                listOf(variable(1), int(160), int(28), int(80))
+            ),
+            Hsp3Instruction.Assign(
+                3,
+                0,
+                Hsp3Expression(
+                    Hsp3ExpressionNode.ExternalFunction(
+                        Hsp3BytecodeDecoder.TYPE_EXTSYSVAR,
+                        0x101,
+                        listOf(int(0), int(2))
+                    )
+                )
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLCTRL,
+                0x07,
+                listOf(variable(3), int(0x000C), int(0), string("updated from sendmsg"))
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.BUTTON,
+                listOf(
+                    Hsp3Expression(Hsp3ExpressionNode.Opaque(
+                        Hsp3BytecodeDecoder.TYPE_PROGCMD,
+                        Hsp3BytecodeDecoder.PROGCMD_GOSUB
+                    )),
+                    string("Continue"),
+                    Hsp3Expression(Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.LabelValue(64)))
+                )
+            ).also { it.sourceCodeOffset = 40 },
+            Hsp3Instruction.AwaitFor(60_000L).also { it.sourceCodeOffset = 48 },
+            Hsp3Instruction.SetInt(9, 1).also { it.sourceCodeOffset = 52 },
+            Hsp3Instruction.SetInt(8, 77).also { it.sourceCodeOffset = 64 },
+            Hsp3Instruction.Return().also { it.sourceCodeOffset = 68 },
+            Hsp3Instruction.End
+        )
+        val vm = Hsp3VirtualMachine(RecordingGraphics())
+        val initial = vm.runSlice(instructions, instructionBudget = 100)
+        assertEquals(Hsp3VmStatus.YIELDED, initial.status)
+        assertEquals("updated from sendmsg", initial.values[1]?.asString())
+        assertEquals("updated from sendmsg", initial.virtualObjects[0].text)
+        assertTrue(initial.diagnostics.any { it.contains("sendmsg") && it.contains("4 args") })
+
+        vm.updateVirtualObjectText(0, "typed from Compose")
+        vm.activateVirtualObject(1)
+        val afterClick = vm.runSlice(instructions, instructionBudget = 100)
+        assertEquals(Hsp3VmStatus.ENDED, afterClick.status)
+        assertEquals(77, afterClick.variables[8])
+        assertEquals(1, afterClick.variables[9])
+        assertEquals("typed from Compose", afterClick.values[1]?.asString())
+    }
+
+    @Test
+    fun virtualWin32MenuDisplaysEntriesAndDispatchesWmCommandToOncmd() {
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun variable(index: Int) = Hsp3Expression(Hsp3ExpressionNode.Variable(index))
+        val names = listOf("CreateMenu", "AppendMenuA", "SetMenu")
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = listOf(Hsp3LibraryInfo(0, 0, 0, "user32.dll", "")),
+            functions = names.mapIndexed { index, name ->
+                Hsp3ExternalFunctionInfo(
+                    index = index,
+                    libraryIndex = 0,
+                    subId = -3,
+                    parameterIndex = 0,
+                    parameterCount = if (index == 0) 0 else if (index == 1) 4 else 2,
+                    nameIndex = index,
+                    name = name,
+                    libraryName = "user32.dll",
+                    stackBytes = 0,
+                    flags = 0
+                )
+            },
+            plugins = emptyList(),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val instructions = listOf(
+            Hsp3Instruction.Assign(
+                1,
+                Hsp3BytecodeDecoder.CALCCODE_EQ,
+                Hsp3Expression(
+                    Hsp3ExpressionNode.ExternalFunction(
+                        Hsp3BytecodeDecoder.TYPE_DLLFUNC,
+                        0,
+                        emptyList()
+                    )
+                )
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLFUNC,
+                1,
+                listOf(variable(1), int(0), int(42), string("Exit"))
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLFUNC,
+                2,
+                listOf(
+                    int(Hsp3ExternalCallShim.VIRTUAL_MAIN_WINDOW_HANDLE.toInt()),
+                    variable(1)
+                )
+            ),
+            Hsp3Instruction.OnCmdRegister(32, int(0x0111), gosub = false),
+            Hsp3Instruction.AwaitFor(60_000L),
+            Hsp3Instruction.SetInt(5, 99).also { it.sourceCodeOffset = 32 },
+            Hsp3Instruction.End
+        )
+        val vm = Hsp3VirtualMachine(RecordingGraphics(), externalLibraries = manifest)
+        val initial = vm.runSlice(instructions, instructionBudget = 100)
+        assertEquals(Hsp3VmStatus.YIELDED, initial.status)
+        assertTrue(initial.menu.attached)
+        assertEquals(1, initial.menu.items.size)
+        assertEquals(42, initial.menu.items.single().id)
+        assertEquals("Exit", initial.menu.items.single().text)
+
+        vm.dispatchVirtualMenuCommand(42)
+        val afterSelection = vm.runSlice(instructions, instructionBudget = 100)
+        assertEquals(Hsp3VmStatus.ENDED, afterSelection.status)
+        assertEquals(99, afterSelection.variables[5])
+    }
+
     @Test
     fun lightweightFrameSnapshotSkipsCopyingGrowingVmStateButKeepsControlFields() {
         val vm = Hsp3VirtualMachine(RecordingGraphics())
