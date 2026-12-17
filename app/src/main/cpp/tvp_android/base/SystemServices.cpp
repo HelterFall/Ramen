@@ -13,6 +13,8 @@
 #include "SysInitImpl.h"
 #include "EventIntf.h"
 #include "GraphicsLoaderIntf.h"
+#include "WindowIntf.h"
+#include "LayerIntf.h"
 #include "Random.h"
 #include "ScriptMgnIntf.h"
 #include "MsgIntf.h"
@@ -113,6 +115,10 @@ void TVPAndroidRegisterSystem(TJS::tTJS *engine)
     registerClass(TJS_W("System"), TVPCreateNativeClass_System());
     registerClass(TJS_W("Storages"), TVPCreateNativeClass_Storages());
     registerClass(TJS_W("Scripts"), TVPCreateNativeClass_Scripts());
+    // Native Window/Layer are the shared KiriKiriZ classes; only their
+    // platform leaf implementations are Android-owned.
+    registerClass(TJS_W("Window"), TVPCreateNativeClass_Window());
+    registerClass(TJS_W("Layer"), TVPCreateNativeClass_Layer());
     TVPAndroidRegisterPlatformStubs(engine);
 
     std::lock_guard<std::mutex> guard(g_scriptEngineMutex);
@@ -129,6 +135,49 @@ TJS::tTJS *TVPGetScriptEngine()
 {
     std::lock_guard<std::mutex> guard(g_scriptEngineMutex);
     return g_scriptEngine;
+}
+
+namespace {
+thread_local bool gAndroidEventPumpActive = false;
+thread_local bool gAndroidEventPumpPending = false;
+}
+
+void TVPInvokeEvents()
+{
+    if (gAndroidEventPumpActive) {
+        gAndroidEventPumpPending = true;
+        return;
+    }
+    gAndroidEventPumpActive = true;
+    unsigned int passes = 0;
+    do {
+        gAndroidEventPumpPending = false;
+        TVPDeliverAllEvents();
+        ++passes;
+    } while (gAndroidEventPumpPending && passes < 8);
+    gAndroidEventPumpActive = false;
+}
+
+void TVPEventReceived()
+{
+    // The Android host pumps events synchronously at input/script boundaries.
+}
+
+void TVPCallDeliverAllEventsOnIdle()
+{
+    // There is no desktop idle callback; the bounded synchronous pump above
+    // retries events posted while another event was being delivered.
+    gAndroidEventPumpPending = true;
+}
+
+void TVPBreathe()
+{
+    // No nested UI event delivery is allowed while the VM is executing.
+}
+
+bool TVPGetBreathing()
+{
+    return false;
 }
 
 void TVPAddAtExitHandler(tjs_int priority, void (*handler)())
