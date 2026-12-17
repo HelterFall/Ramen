@@ -59,6 +59,10 @@ class KirikiriXp3ContentSource private constructor(
         return decodeScriptText(bytes, scriptCharset)
     }
 
+    /** Stable entry-name snapshot used by the native TVP archive index. */
+    fun listEntryNames(): Array<String> =
+        index.entries.map { it.name }.toTypedArray()
+
     private fun findEntry(entryName: String): Xp3Entry {
         val normalized = normalizeEntryName(entryName)
         return entriesByName[normalized]
