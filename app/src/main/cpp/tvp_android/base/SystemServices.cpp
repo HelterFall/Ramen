@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <cstdlib>
 #include <functional>
+#include <android/log.h>
 
 // Keep the Android System services independent of LayerIntf.h and its Win32-era
 // drawing headers; SystemIntf only needs the standalone color helper signature.
@@ -191,10 +192,51 @@ void TVPMainWindowClosed()
 
 void TVPAddLog(const ttstr &line)
 {
-    (void)line;
+    __android_log_print(ANDROID_LOG_INFO, "KiriKiri", "%ls", line.c_str());
 }
 
-// Continuous and compact-event handling is supplied by upstream EventIntf.cpp.
+// Android keeps the same monotonic clock source for TVP tick consumers.
+void TVPStartTickCount()
+{
+}
+
+void TVPBeginContinuousEvent()
+{
+    // Let the host's event pump process continuous handlers on its next turn.
+    extern bool TVPProcessContinuousHandlerEventFlag;
+    TVPProcessContinuousHandlerEventFlag = true;
+}
+
+void TVPEndContinuousEvent()
+{
+}
+
+void TVPDumpHWException()
+{
+    // Android's Java activity captures and copies the native diagnostic log.
+}
+
+void TVPOnError()
+{
+}
+
+void TVPGetVersion()
+{
+    TVPVersionMajor = 2;
+    TVPVersionMinor = 4;
+    TVPVersionRelease = 28;
+    TVPVersionBuild = 0;
+}
+
+ttstr TVPReadAboutStringFromResource()
+{
+    return ttstr(TJS_W("KiriKiriZ Android runtime"));
+}
+
+ttstr TVPGetImportantLog()
+{
+    return ttstr();
+}
 
 tjs_uint64 TVPGetTickCount()
 {
