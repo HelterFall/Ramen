@@ -1244,13 +1244,13 @@ class NscripterVirtualMachineTest {
             *start
             mov %chapter, 3
             sub %chapter, 2
-            itoa ${'}chapter, %chapter
-            mov ${' ":a/2,0,3;system\chapters\chap0" + ${'".bmp"}chapterPath, ":a/2,0,3;system\chapters\chap0" + $chapter + ".bmp"}chapter + ".bmp"}chapterPath, ":a/2,0,3;system\chapters\chap0" + $chapter + ".bmp"
+            itoa ${'$'}chapter, %chapter
+            mov ${'$'}chapterPath, ":a/2,0,3;system\chapters\chap0" + ${'$'}chapter + ".bmp"
             gosub *mini_title
             returned-from-chapter-menu@
             end
             *mini_title
-            lsp 149, ${' 150, 100}chapterPath, 150, 100
+            lsp 149, ${'$'}chapterPath, 150, 100
             cellcheckspbtn 149, 1
             btnwait %selected
             if %selected == 1 goto *chapter_selected
