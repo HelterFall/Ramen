@@ -559,7 +559,11 @@ class Hsp3RuntimeAdapter(
                 status = snapshot.status.name,
                 stopReason = stopReason,
                 diagnostics = snapshot.runtimeDiagnostics,
-                notes = snapshot.diagnostics
+                notes = snapshot.diagnostics,
+                instructionTrace = snapshot.instructionTrace,
+                fileAccessAttempts = snapshot.fileAccessAttempts,
+                fileAccessAttemptsTotal = snapshot.fileAccessAttemptsTotal,
+                fileAccessAttemptsDropped = snapshot.fileAccessAttemptsDropped
             )
         } catch (error: Exception) {
             return Hsp3AxRuntimeAnalysis(

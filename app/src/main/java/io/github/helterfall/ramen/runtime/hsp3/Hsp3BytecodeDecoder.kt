@@ -116,9 +116,14 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             }
         }
         val map=pending.mapIndexed { i,item -> item.codeOffset to i }.toMap()
+        val sourceTokensByOffset = tokens.associateBy { it.codeOffset }
         return pending.map { item ->
             item.create(map,pending.size).also { instruction ->
                 instruction.sourceCodeOffset = item.codeOffset
+                sourceTokensByOffset[item.codeOffset]?.let { token ->
+                    instruction.sourceTokenType = token.type
+                    instruction.sourceTokenId = token.value
+                }
             }
         }
     }
@@ -210,7 +215,10 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         return when (token.type) {
             TYPE_VAR -> true
             TYPE_STRUCT, TYPE_INTCMD, TYPE_EXTCMD, TYPE_CMPCMD, TYPE_PROGCMD,
-            TYPE_MODCMD, TYPE_DLLFUNC, TYPE_DLLCTRL -> id in 0..0x0FFF
+            TYPE_MODCMD, TYPE_DLLFUNC -> id in 0..0x0FFF
+            // OpenHSP TYPE_DLLCTRL uses 0x1000 + FINFO index for COM methods.
+            // Built-in control ids (including winobj=6 and sendmsg=7) are below it.
+            TYPE_DLLCTRL -> id >= 0
             in TYPE_USERDEF..0x0FFF -> id in 0..0x0FFF
             else -> false
         }

@@ -68,6 +68,8 @@ object Hsp3UnavailableAudioPlayer : Hsp3AudioPlayer {
 
 sealed class Hsp3Instruction {
     internal var sourceCodeOffset: Int = -1
+    internal var sourceTokenType: Int = -1
+    internal var sourceTokenId: Long? = null
     data class Screen(val id: Int, val width: Int, val height: Int) : Hsp3Instruction()
     data class Buffer(val id: Int, val width: Int, val height: Int) : Hsp3Instruction()
     data class SelectSurface(val id: Int) : Hsp3Instruction()
@@ -248,6 +250,26 @@ data class Hsp3VmRuntimeDiagnostic(
     val occurrences: Int = 1
 )
 
+data class Hsp3VmInstructionTrace(
+    val programCounter: Int,
+    val codeOffset: Int,
+    val tokenType: Int?,
+    val id: Long?,
+    val instruction: String,
+    val arguments: List<String>
+)
+
+data class Hsp3VmFileAccessAttempt(
+    val programCounter: Int,
+    val codeOffset: Int,
+    val tokenType: Int?,
+    val id: Long?,
+    val operation: String,
+    val path: String,
+    val result: String,
+    val occurrences: Long = 1L
+)
+
 data class Hsp3VmSnapshot(
     val programCounter: Int,
     val executedInstructions: Long,
@@ -258,7 +280,11 @@ data class Hsp3VmSnapshot(
     val yieldDelayMillis: Long = 0L,
     val arrayValues: Map<Pair<Int, List<Int>>, Hsp3RuntimeValue> = emptyMap(),
     val diagnostics: List<String> = emptyList(),
-    val runtimeDiagnostics: List<Hsp3VmRuntimeDiagnostic> = emptyList()
+    val runtimeDiagnostics: List<Hsp3VmRuntimeDiagnostic> = emptyList(),
+    val instructionTrace: List<Hsp3VmInstructionTrace> = emptyList(),
+    val fileAccessAttempts: List<Hsp3VmFileAccessAttempt> = emptyList(),
+    val fileAccessAttemptsTotal: Long = 0L,
+    val fileAccessAttemptsDropped: Long = 0L
 )
 
 /**
@@ -332,6 +358,10 @@ class Hsp3VirtualMachine(
     private val ease4096 = 1.0 / 4096.0
     private val vmDiagnostics = mutableListOf<String>()
     private val runtimeDiagnosticRecords = linkedMapOf<String, Hsp3VmRuntimeDiagnostic>()
+    private val instructionTrace = ArrayDeque<Hsp3VmInstructionTrace>()
+    private val fileAccessAttemptRecords = linkedMapOf<String, Hsp3VmFileAccessAttempt>()
+    private var fileAccessAttemptsTotal = 0L
+    private var fileAccessAttemptsDropped = 0L
     private val handledExternalCallKeys = mutableSetOf<String>()
     private data class ModuleFrame(
         val functionIndex: Int,
@@ -401,6 +431,7 @@ class Hsp3VirtualMachine(
                 remainingBudget -= 1
                 sharedBudget.remaining -= 1
                 executedInstructions += 1
+                recordInstructionTrace(programCounter, instruction)
 
                 try {
                     when (instruction) {
@@ -417,7 +448,9 @@ class Hsp3VirtualMachine(
                         programCounter += 1
                     }
                     is Hsp3Instruction.Picload -> {
-                        graphics.picload(instruction.name)
+                        withFileAccessAttempt("picload", instruction.name) {
+                            graphics.picload(instruction.name)
+                        }
                         programCounter += 1
                     }
                     is Hsp3Instruction.Cls -> {
@@ -648,7 +681,9 @@ class Hsp3VirtualMachine(
                     }
                     is Hsp3Instruction.FileExists -> {
                         val fileName = evaluate(instruction.fileName).asString()
-                        val length = fileStorage.size(fileName)
+                        val length = withFileAccessAttempt("exist", fileName) {
+                            fileStorage.size(fileName)
+                        }
                         stringSize = length?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: -1
                         statValue = stringSize
                         programCounter += 1
@@ -980,6 +1015,114 @@ class Hsp3VirtualMachine(
         }
     }
 
+    private fun recordInstructionTrace(pc: Int, instruction: Hsp3Instruction) {
+        if (!collectRuntimeDiagnostics) return
+        val native = instruction as? Hsp3Instruction.NativeCommand
+        val unsupported = instruction as? Hsp3Instruction.Unsupported
+        val tokenType = instruction.sourceTokenType.takeIf { it >= 0 }
+            ?: native?.commandType ?: unsupported?.tokenType
+        val tokenId = instruction.sourceTokenId ?: native?.commandId?.toLong() ?: unsupported?.tokenValue
+        val arguments = when (instruction) {
+            is Hsp3Instruction.NativeCommand -> instruction.arguments.map(::traceExpression)
+            is Hsp3Instruction.FileExists -> listOf(traceExpression(instruction.fileName))
+            is Hsp3Instruction.FileTransfer -> listOf(
+                "file=" + traceExpression(instruction.fileName),
+                "destinationVariable=" + instruction.destinationVariable,
+                "size=" + traceExpression(instruction.size),
+                "offset=" + traceExpression(instruction.fileOffset)
+            )
+            is Hsp3Instruction.Picload -> listOf(instruction.name)
+            is Hsp3Instruction.Stick -> listOf(
+                "destinationVariable=" + instruction.destinationVariable,
+                "nonTriggerMask=" + instruction.nonTriggerMask
+            ) + instruction.destinationIndices.map(::traceExpression)
+            is Hsp3Instruction.AwaitFor -> listOf(
+                "delayMillis=" + instruction.delayMillis,
+                "delayExpression=" + traceExpression(instruction.delayExpression)
+            )
+            is Hsp3Instruction.WaitFor -> listOf(
+                "delayMillis=" + instruction.delayMillis,
+                "delayExpression=" + traceExpression(instruction.delayExpression),
+                "delayMultiplier=" + instruction.delayMultiplier
+            )
+            is Hsp3Instruction.Repeat -> listOf(
+                "count=" + instruction.count,
+                "initialValue=" + instruction.initialValue,
+                "countExpression=" + traceExpression(instruction.countExpression),
+                "initialValueExpression=" + traceExpression(instruction.initialValueExpression),
+                "exitInstruction=" + instruction.exitInstruction
+            )
+            is Hsp3Instruction.JumpIfFalse -> listOf(
+                "condition=" + traceExpression(instruction.condition),
+                "target=" + instruction.targetInstruction
+            )
+            is Hsp3Instruction.Jump -> listOf("target=" + instruction.targetInstruction)
+            is Hsp3Instruction.Gosub -> listOf("target=" + instruction.targetInstruction)
+            is Hsp3Instruction.Continue -> listOf(
+                "target=" + instruction.targetInstruction,
+                "countExpression=" + traceExpression(instruction.countExpression)
+            )
+            Hsp3Instruction.End, Hsp3Instruction.Wait, Hsp3Instruction.Loop -> emptyList()
+            else -> listOf(instruction.toString().take(MAX_TRACE_ARGUMENT_CHARS))
+        }
+        instructionTrace.addLast(
+            Hsp3VmInstructionTrace(
+                pc, instruction.sourceCodeOffset, tokenType, tokenId,
+                instruction.javaClass.simpleName,
+                arguments.map { it.take(MAX_TRACE_ARGUMENT_CHARS) }
+            )
+        )
+        while (instructionTrace.size > MAX_INSTRUCTION_TRACE_ENTRIES) instructionTrace.removeFirst()
+    }
+
+    private fun traceExpression(expression: Hsp3Expression?): String =
+        expression?.root?.toString()?.take(MAX_TRACE_ARGUMENT_CHARS) ?: "<omitted>"
+
+    private fun recordFileAccessAttempt(operation: String, path: String, result: String) {
+        if (!collectRuntimeDiagnostics) return
+        fileAccessAttemptsTotal += 1L
+        val instruction = activeInstructions.getOrNull(programCounter)
+        val tokenType = instruction?.sourceTokenType?.takeIf { it >= 0 }
+            ?: (instruction as? Hsp3Instruction.NativeCommand)?.commandType
+        val id = instruction?.sourceTokenId ?: when (instruction) {
+            is Hsp3Instruction.NativeCommand -> instruction.commandId.toLong()
+            is Hsp3Instruction.Unsupported -> instruction.tokenValue
+            else -> null
+        }
+        val boundedPath = path.take(MAX_FILE_ACCESS_PATH_CHARS)
+        val boundedResult = result.take(MAX_FILE_ACCESS_RESULT_CHARS)
+        val codeOffset = instruction?.sourceCodeOffset ?: -1
+        val key = listOf(
+            programCounter.toString(), codeOffset.toString(), tokenType.toString(),
+            id.toString(), operation, boundedPath, boundedResult
+        ).joinToString("|")
+        val previous = fileAccessAttemptRecords[key]
+        if (previous != null) {
+            fileAccessAttemptRecords[key] = previous.copy(occurrences = previous.occurrences + 1L)
+        } else if (fileAccessAttemptRecords.size < MAX_FILE_ACCESS_ATTEMPT_RECORDS) {
+            fileAccessAttemptRecords[key] = Hsp3VmFileAccessAttempt(
+                programCounter, codeOffset, tokenType, id, operation, boundedPath, boundedResult
+            )
+        } else {
+            fileAccessAttemptsDropped += 1L
+        }
+    }
+
+    private inline fun <T> withFileAccessAttempt(operation: String, path: String, block: () -> T): T {
+        if (!collectRuntimeDiagnostics) return block()
+        return try {
+            val value = block()
+            recordFileAccessAttempt(operation, path, if (value == null) "not_found" else "opened")
+            value
+        } catch (error: Exception) {
+            recordFileAccessAttempt(
+                operation, path,
+                "error:${error.javaClass.simpleName}:${error.message ?: "no message"}"
+            )
+            throw error
+        }
+    }
+
     /**
      * Creates a public diagnostic snapshot. The frame runner requests only the
      * scalar control fields; copying the VM's growing variable/array maps every
@@ -997,7 +1140,11 @@ class Hsp3VirtualMachine(
                 yieldDelayMillis = yieldDelayMillis,
                 arrayValues = emptyMap(),
                 diagnostics = if (collectRuntimeDiagnostics) vmDiagnostics.toList() else emptyList(),
-                runtimeDiagnostics = runtimeDiagnosticRecords.values.toList()
+                runtimeDiagnostics = runtimeDiagnosticRecords.values.toList(),
+                instructionTrace = if (collectRuntimeDiagnostics) instructionTrace.toList() else emptyList(),
+                fileAccessAttempts = if (collectRuntimeDiagnostics) fileAccessAttemptRecords.values.toList() else emptyList(),
+                fileAccessAttemptsTotal = if (collectRuntimeDiagnostics) fileAccessAttemptsTotal else 0L,
+                fileAccessAttemptsDropped = if (collectRuntimeDiagnostics) fileAccessAttemptsDropped else 0L
             )
         }
 
@@ -1012,7 +1159,11 @@ class Hsp3VirtualMachine(
             yieldDelayMillis = yieldDelayMillis,
             arrayValues = arrayValues.toMap(),
             diagnostics = vmDiagnostics.toList(),
-            runtimeDiagnostics = runtimeDiagnosticRecords.values.toList()
+            runtimeDiagnostics = runtimeDiagnosticRecords.values.toList(),
+            instructionTrace = if (collectRuntimeDiagnostics) instructionTrace.toList() else emptyList(),
+            fileAccessAttempts = if (collectRuntimeDiagnostics) fileAccessAttemptRecords.values.toList() else emptyList(),
+            fileAccessAttemptsTotal = if (collectRuntimeDiagnostics) fileAccessAttemptsTotal else 0L,
+            fileAccessAttemptsDropped = if (collectRuntimeDiagnostics) fileAccessAttemptsDropped else 0L
         )
     }
 
@@ -1182,13 +1333,17 @@ class Hsp3VirtualMachine(
             return
         }
 
+        if (command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL) {
+            executeDllControlCommand(command.commandId, resolvedArguments())
+            return
+        }
+
         if (command.commandType == Hsp3BytecodeDecoder.TYPE_MODCMD) {
             invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
             return
         }
 
         if (command.commandType == Hsp3BytecodeDecoder.TYPE_DLLFUNC ||
-            command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL ||
             command.commandType in Hsp3BytecodeDecoder.TYPE_USERDEF..0x0FFF
         ) {
             invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
@@ -1202,8 +1357,9 @@ class Hsp3VirtualMachine(
                     val bank = intArg(1, 0)
                     val mode = intArg(2, 0)
                     optionalHostOperation("mmload") {
-                        val encodedAudio = fileStorage.read(fileName)
-                            ?: throw IOException("HSP mmload audio resource '$fileName' was not found.")
+                        val encodedAudio = withFileAccessAttempt("mmload", fileName) {
+                            fileStorage.read(fileName)
+                        } ?: throw IOException("HSP mmload audio resource '$fileName' was not found.")
                         audio.load(bank, encodedAudio, mode)
                         hspStat = bank
                         statValue = bank
@@ -1223,7 +1379,14 @@ class Hsp3VirtualMachine(
                 }
                 Hsp3CommandIds.CLS -> graphics.cls(intArg(0))
                 Hsp3CommandIds.FONT -> graphics.font(stringArg(0), intArg(1, 12), intArg(2, 0))
-                Hsp3CommandIds.PICLOAD -> optionalHostOperation("picload") { graphics.picload(stringArg(0), intArg(1)) }
+                Hsp3CommandIds.PICLOAD -> {
+                    val fileName = stringArg(0)
+                    optionalHostOperation("picload") {
+                        withFileAccessAttempt("picload", fileName) {
+                            graphics.picload(fileName, intArg(1))
+                        }
+                    }
+                }
                 Hsp3CommandIds.COLOR -> graphics.color(intArg(0), intArg(1), intArg(2))
                 Hsp3CommandIds.PALCOLOR, Hsp3CommandIds.PALETTE ->
                     graphics.palette(resolvedArguments())
@@ -1328,9 +1491,14 @@ class Hsp3VirtualMachine(
                         intArg(4, size.first), intArg(5, size.second)
                     )
                 }
-                Hsp3CommandIds.CELLLOAD -> optionalHostOperation("celload") {
-                    hspStat = graphics.celload(stringArg(0), intArg(1, -2), intArg(2))
-                    statValue = hspStat
+                Hsp3CommandIds.CELLLOAD -> {
+                    val fileName = stringArg(0)
+                    optionalHostOperation("celload") {
+                        hspStat = withFileAccessAttempt("celload", fileName) {
+                            graphics.celload(fileName, intArg(1, -2), intArg(2))
+                        }
+                        statValue = hspStat
+                    }
                 }
                 Hsp3CommandIds.CELDIV -> graphics.celdiv(
                     intArg(0, 1), intArg(1), intArg(2), intArg(3), intArg(4)
@@ -1394,8 +1562,9 @@ class Hsp3VirtualMachine(
         val requested = instruction.size?.let { evaluate(it).asInt() } ?: -1
         val transferSize = if (requested < 0) capacity.size else minOf(requested, capacity.size)
         if (instruction.commandId == Hsp3BytecodeDecoder.INTCMD_BLOAD) {
-            val fileBytes = fileStorage.read(fileName)
-                ?: throw IOException("HSP bload file was not found: " + fileName)
+            val fileBytes = withFileAccessAttempt("bload", fileName) {
+                fileStorage.read(fileName)
+            } ?: throw IOException("HSP bload file was not found: " + fileName)
             val start = sourceOffset.coerceAtMost(fileBytes.size)
             val count = minOf(transferSize, fileBytes.size - start)
             val loaded = fileBytes.copyOfRange(start, start + count)
@@ -1770,11 +1939,67 @@ class Hsp3VirtualMachine(
         return result ?: throw IOException("HSP defcfunc FINFO[$functionIndex] returned no value.")
     }
 
+    /**
+     * OpenHSP assigns TYPE_DLLCTRL to its built-in DLL/COM control dispatcher.
+     * Values 0x06 and 0x07 are winobj/sendmsg, not FINFO row indexes. COM
+     * interface methods use the separate TYPE_OFFSET_COMOBJ (0x1000) bias.
+     */
+    private fun executeDllControlCommand(commandId: Int, arguments: List<Hsp3RuntimeValue?>) {
+        val message = when (commandId) {
+            0x06 -> "OpenHSP TYPE_DLLCTRL winobj (id=0x06) is a Windows-only window operation; Android virtual host skipped it."
+            0x07 -> "OpenHSP TYPE_DLLCTRL sendmsg (id=0x07, ${arguments.size} args) requires a Win32 HWND; Android virtual host returned 0."
+            in TYPE_OFFSET_COMOBJ..Int.MAX_VALUE -> {
+                val functionIndex = commandId - TYPE_OFFSET_COMOBJ
+                val function = externalLibraries.functionAt(functionIndex)
+                when {
+                    function == null ->
+                        "OpenHSP TYPE_DLLCTRL COM method maps to FINFO[$functionIndex], but that row is not present; returned 0."
+                    function.subId != STRUCTPRM_SUBID_COMOBJ ->
+                        "OpenHSP TYPE_DLLCTRL COM method points to FINFO[$functionIndex], but subId=${function.subId} is not COMOBJ; returned 0."
+                    else ->
+                        "OpenHSP TYPE_DLLCTRL COM method maps to FINFO[$functionIndex] " +
+                            "(${function.libraryName}!${function.name}); COM invocation is unavailable on Android and returned 0."
+                }
+            }
+            else -> "Unsupported OpenHSP TYPE_DLLCTRL command id=0x${commandId.toString(16)}; Android virtual host returned 0."
+        }
+        val key = "DLLCTRL:$commandId"
+        if (handledExternalCallKeys.add(key)) vmDiagnostics += message
+        hspStat = 0
+        statValue = 0
+    }
+
+    private fun invokeDllControlFunction(commandId: Int): Hsp3RuntimeValue {
+        val message = if (commandId >= TYPE_OFFSET_COMOBJ) {
+            val functionIndex = commandId - TYPE_OFFSET_COMOBJ
+            val function = externalLibraries.functionAt(functionIndex)
+            when {
+                function == null ->
+                    "OpenHSP TYPE_DLLCTRL COM function maps to missing FINFO[$functionIndex]; returned 0."
+                function.subId != STRUCTPRM_SUBID_COMOBJ ->
+                    "OpenHSP TYPE_DLLCTRL COM function FINFO[$functionIndex] has non-COM subId=${function.subId}; returned 0."
+                else ->
+                    "OpenHSP TYPE_DLLCTRL COM function maps to FINFO[$functionIndex] " +
+                        "(${function.libraryName}!${function.name}); COM invocation is unavailable on Android and returned 0."
+            }
+        } else {
+            "OpenHSP TYPE_DLLCTRL expression function id=0x${commandId.toString(16)} is not implemented by the Android host; returned 0."
+        }
+        val key = "DLLCTRL:function:$commandId"
+        if (handledExternalCallKeys.add(key)) vmDiagnostics += message
+        hspStat = 0
+        statValue = 0
+        return Hsp3RuntimeValue.IntegerValue(0)
+    }
+
     private fun invokeExternalFunction(
         commandType: Int,
         commandId: Int,
         arguments: List<Hsp3RuntimeValue?>
     ): Hsp3RuntimeValue {
+        if (commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL) {
+            return invokeDllControlFunction(commandId)
+        }
         if (commandType == Hsp3BytecodeDecoder.TYPE_EXTSYSVAR) {
             fun parameter(index: Int, default: Int = 0): Int =
                 arguments.getOrNull(index)?.asInt() ?: default
@@ -1830,6 +2055,16 @@ class Hsp3VirtualMachine(
                         "decoded HPIDAT records=${externalLibraries.plugins.size}." + hpiMetadata
                 )
             }
+            if (plugin != null &&
+                (plugin.libraryName.startsWith("dmm", ignoreCase = true) ||
+                    plugin.functionName.startsWith("dmm", ignoreCase = true))
+            ) {
+                recordFileAccessAttempt(
+                    "dmm_external",
+                    arguments.firstOrNull()?.asString() ?: "<no path argument>",
+                    "native_plugin_unavailable"
+                )
+            }
             val key = "HPI:$pluginIndex:$commandId"
             if (handledExternalCallKeys.add(key)) vmDiagnostics += result.diagnostic
             hspStat = result.returnValue.toInt()
@@ -1845,6 +2080,13 @@ class Hsp3VirtualMachine(
                 ?.let { "<HSP module>" to it.name }
                 ?: ("<module #$commandId>" to "<unknown module function>")
             else -> ("<unknown external type $commandType>" to "<unknown function>")
+        }
+        if (import.second.startsWith("dmm", ignoreCase = true)) {
+            recordFileAccessAttempt(
+                "dmm_external",
+                arguments.firstOrNull()?.asString() ?: "<no path argument>",
+                "native_handler_unavailable:${import.first}!${import.second}"
+            )
         }
         val result = externalCallShim.invoke(import.first, import.second, arguments)
         val key = "$commandType:${import.first}!${import.second}"
@@ -2477,6 +2719,13 @@ class Hsp3VirtualMachine(
         private const val DEFAULT_STRING_BUFFER_SIZE = 64
         private const val MAX_STRING_BUFFER_BYTES = 16 * 1024 * 1024
         private const val MAX_INLINE_FUNCTION_BUDGET = 100_000
+        private const val MAX_INSTRUCTION_TRACE_ENTRIES = 25
+        private const val MAX_TRACE_ARGUMENT_CHARS = 512
+        private const val MAX_FILE_ACCESS_ATTEMPT_RECORDS = 2_048
+        private const val MAX_FILE_ACCESS_PATH_CHARS = 512
+        private const val MAX_FILE_ACCESS_RESULT_CHARS = 256
+        private const val TYPE_OFFSET_COMOBJ = 0x1000
+        private const val STRUCTPRM_SUBID_COMOBJ = -7
         private const val MPTYPE_STRING = 2
         private const val MPTYPE_DNUM = 3
         private const val MPTYPE_INUM = 4

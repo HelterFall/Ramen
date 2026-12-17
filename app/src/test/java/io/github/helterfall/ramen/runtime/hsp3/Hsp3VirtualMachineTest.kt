@@ -39,6 +39,168 @@ class Hsp3VirtualMachineTest {
     }
 
     @Test
+    fun diagnosticInstructionTraceKeepsOnlyLastTwentyFiveWithOriginalTokenMetadata() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        val instructions = (0 until 30).map { index ->
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLCTRL,
+                0x06,
+                listOf(integer(index), integer(1), integer(2), integer(3))
+            ).also {
+                it.sourceCodeOffset = index * 8
+                it.sourceTokenType = Hsp3BytecodeDecoder.TYPE_DLLCTRL
+                it.sourceTokenId = 0x06L
+            }
+        } + Hsp3Instruction.End
+
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            collectRuntimeDiagnostics = true
+        ).runSlice(instructions, instructionBudget = 100, includeState = false)
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(25, snapshot.instructionTrace.size)
+        assertEquals(6, snapshot.instructionTrace.first().programCounter)
+        assertEquals(29, snapshot.instructionTrace[23].programCounter)
+        assertEquals(30, snapshot.instructionTrace.last().programCounter)
+        assertEquals(17, snapshot.instructionTrace.first().tokenType)
+        assertEquals(6L, snapshot.instructionTrace.first().id)
+        assertEquals(4, snapshot.instructionTrace.first().arguments.size)
+    }
+
+    @Test
+    fun diagnosticFileAccessLogCapturesExistPicloadBloadMmloadAndDmmCalls() {
+        fun string(value: String) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.StringValue(value))
+        )
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        val storage = object : Hsp3FileStorage {
+            override fun read(name: String): ByteArray? =
+                if (name.contains("missing", ignoreCase = true)) null else byteArrayOf(1, 2, 3, 4)
+            override fun size(name: String): Long? =
+                if (name.contains("missing", ignoreCase = true)) null else 4L
+            override fun write(name: String, offset: Int, bytes: ByteArray) = Unit
+        }
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = listOf(Hsp3LibraryInfo(0, 0, 0, "dmm.dll", "")),
+            functions = listOf(
+                Hsp3ExternalFunctionInfo(
+                    index = 0, libraryIndex = 0, subId = -3, parameterIndex = 0,
+                    parameterCount = 1, nameIndex = 0, name = "dmm_open",
+                    libraryName = "dmm.dll", stackBytes = 0, flags = 0
+                )
+            ),
+            plugins = emptyList(),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val instructions = listOf(
+            Hsp3Instruction.FileExists(string("graphic\\missing-title.png")),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.PICLOAD,
+                listOf(string("Graphic\\Background.PNG"), integer(0))
+            ),
+            Hsp3Instruction.FileTransfer(
+                Hsp3BytecodeDecoder.INTCMD_BLOAD,
+                string("user\\profile.dat"),
+                destinationVariable = 4,
+                size = integer(4),
+                fileOffset = integer(0)
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_EXTCMD,
+                Hsp3CommandIds.MMLOAD,
+                listOf(string("Sound\\BGM\\theme.ogg"), integer(0), integer(0))
+            ),
+            Hsp3Instruction.NativeCommand(
+                Hsp3BytecodeDecoder.TYPE_DLLFUNC,
+                0,
+                listOf(string("graphic\\dmm-cache.bin"))
+            ),
+            Hsp3Instruction.End
+        )
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            fileStorage = storage,
+            externalLibraries = manifest,
+            collectRuntimeDiagnostics = true
+        ).runSlice(instructions, instructionBudget = 100, includeState = false)
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertEquals(5L, snapshot.fileAccessAttemptsTotal)
+        assertTrue(snapshot.fileAccessAttempts.any {
+            it.operation == "exist" && it.path == "graphic\\missing-title.png" && it.result == "not_found"
+        })
+        assertTrue(snapshot.fileAccessAttempts.any {
+            it.operation == "picload" && it.path == "Graphic\\Background.PNG" && it.result == "opened"
+        })
+        assertTrue(snapshot.fileAccessAttempts.any {
+            it.operation == "bload" && it.path == "user\\profile.dat"
+        })
+        assertTrue(snapshot.fileAccessAttempts.any {
+            it.operation == "mmload" && it.path == "Sound\\BGM\\theme.ogg"
+        })
+        assertTrue(snapshot.fileAccessAttempts.any {
+            it.operation == "dmm_external" && it.path == "graphic\\dmm-cache.bin"
+        })
+    }
+
+    @Test
+    fun typeDllCtrlSixAndSevenAreBuiltInControlCommandsNotFinfoRows() {
+        val functions = List(24) { index ->
+            Hsp3ExternalFunctionInfo(
+                index = index,
+                libraryIndex = if (index < 6) -1 else 0,
+                subId = if (index == 7) -7 else -3,
+                parameterIndex = 0,
+                parameterCount = 4,
+                nameIndex = index,
+                name = "function_$index",
+                libraryName = if (index < 6) "<HSP module>" else "external.dll",
+                stackBytes = 0,
+                flags = 0
+            )
+        }
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = listOf(Hsp3LibraryInfo(0, 0, 0, "external.dll", "")),
+            functions = functions,
+            plugins = emptyList(),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        fun int(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        val snapshot = Hsp3VirtualMachine(
+            RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.NativeCommand(17, 6, emptyList()),
+                Hsp3Instruction.NativeCommand(17, 7, listOf(int(1), int(2), int(3), int(4))),
+                Hsp3Instruction.NativeCommand(17, 0x1007, emptyList()),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(snapshot.diagnostics.any { it.contains("winobj") && it.contains("id=0x06") })
+        assertTrue(snapshot.diagnostics.any { it.contains("sendmsg") && it.contains("4 args") })
+        assertTrue(snapshot.diagnostics.any { it.contains("FINFO[7]") })
+        assertTrue(snapshot.diagnostics.none { it.contains("<unknown external type 17>") })
+        assertTrue(snapshot.diagnostics.none { it.contains("FINFO[6]") })
+    }
+
+    @Test
     fun runsScreenBufferBlitTextAndRedrawCommands() {
         val graphics = RecordingGraphics()
         val vm = Hsp3VirtualMachine(graphics)

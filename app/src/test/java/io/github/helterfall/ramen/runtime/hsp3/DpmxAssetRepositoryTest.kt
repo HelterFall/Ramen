@@ -42,6 +42,37 @@ class DpmxAssetRepositoryTest {
     }
 
     @Test
+    fun resolvesWindowsSeparatorsAndCaseInsensitiveNestedGraphicSoundAndUserPaths() {
+        val root = Files.createTempDirectory("ramen-hsp-common-asset-folders").toFile()
+        try {
+            val executable = File(root, "game.exe")
+            executable.writeBytes(byteArrayOf(0x4D, 0x5A))
+            val graphic = File(root, "Graphic/Portraits/Hero.PNG")
+            val sound = File(root, "Sound/BGM/Theme.OGG")
+            val user = File(root, "User/Profiles/Slot.DAT")
+            listOf(graphic, sound, user).forEach { file ->
+                assertTrue(file.parentFile!!.mkdirs())
+                file.writeBytes(byteArrayOf(7, 8, 9, 10))
+            }
+
+            DpmxAssetRepository(
+                executable = executable,
+                container = emptyContainer(),
+                keyResolver = DpmxKeyResolver(),
+                assetRoot = root
+            ).use { assets ->
+                val expected = byteArrayOf(7, 8, 9, 10)
+                assertArrayEquals(expected, assets.read("graphic\\portraits\\hero.png"))
+                assertArrayEquals(expected, assets.read("SOUND\\bgm\\theme.ogg"))
+                assertArrayEquals(expected, assets.read("user\\PROFILES\\slot.dat"))
+                assertEquals(4L, assets.size("GrApHiC\\PORTRAITS\\HERO.PNG"))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsTraversalBeforeLookingUpLocalOrArchivedAssets() {
         val root = Files.createTempDirectory("ramen-hsp-asset-traversal").toFile()
         try {
