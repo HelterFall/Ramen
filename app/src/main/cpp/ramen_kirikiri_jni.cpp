@@ -210,6 +210,9 @@ struct AudioState {
     std::vector<int16_t> pcm;
 };
 
+struct NativeRuntime;
+NativeRuntime *gActiveNativeRuntime = nullptr;
+
 struct NativeRuntime {
     TJS::tTJS *vm = nullptr;
     AAudioStream *audioStream = nullptr;
@@ -219,6 +222,7 @@ struct NativeRuntime {
     NativeRuntime() : vm(new TJS::tTJS()) {
         try {
             TVPAndroidRegisterSystem(vm);
+            gActiveNativeRuntime = this;
         } catch (...) {
             vm->Release();
             vm = nullptr;
@@ -227,6 +231,7 @@ struct NativeRuntime {
     }
 
     ~NativeRuntime() {
+        if (gActiveNativeRuntime == this) gActiveNativeRuntime = nullptr;
         StopAudio();
         TVPAndroidUnmountXp3Provider();
         TVPAndroidUnmountGameDirectory();
@@ -444,6 +449,28 @@ void ExecuteScript(JNIEnv *env, NativeRuntime *runtime, jstring source, jstring 
 }
 
 }  // namespace
+
+bool TVPAndroidPlayOggBytes(const tjs_uint8 *bytes, size_t length) {
+    if (gActiveNativeRuntime == nullptr || bytes == nullptr || length == 0 ||
+        length > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return false;
+    }
+    try {
+        int channels = 0;
+        int sampleRate = 0;
+        std::vector<int16_t> pcm = DecodeOggVorbis(
+            bytes, static_cast<int>(length), &channels, &sampleRate
+        );
+        gActiveNativeRuntime->StartPcm(std::move(pcm), channels, sampleRate);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+void TVPAndroidStopWave() {
+    if (gActiveNativeRuntime != nullptr) gActiveNativeRuntime->StopAudio();
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeCreate(
