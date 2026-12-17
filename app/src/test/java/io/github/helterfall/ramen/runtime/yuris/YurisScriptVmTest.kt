@@ -57,6 +57,36 @@ class YurisScriptVmTest {
     }
 
     @Test
+    fun appliesNumericAndStringLetAssignments() {
+        val variables = YurisVariableStore()
+        variables.set(YurisVariableStore.NUMBER_TAG, 2, YurisValue.NumberValue(10.0))
+        variables.set(YurisVariableStore.STRING_TAG, 3, YurisValue.StringValue("old"))
+        val numeric = operand(
+            "VALUE",
+            expression = listOf(
+                YurisExpressionInstruction(0x48, "PUSH_VARIABLE", byteArrayOf(0x40, 2, 0)),
+                YurisExpressionInstruction(0x42, "PUSH_INT8", byteArrayOf(5))
+            ),
+            assignment = YurisAssignmentOperator.ADD
+        )
+        val string = operand(
+            "VALUE",
+            expression = listOf(
+                YurisExpressionInstruction(0x48, "PUSH_VARIABLE", byteArrayOf(0x24, 3, 0)),
+                YurisExpressionInstruction(0x4D, "PUSH_STRING", "\"next\"".toByteArray(Charsets.US_ASCII))
+            )
+        )
+        val program = program(
+            command(0, "LET", listOf(numeric)),
+            command(1, "LET", listOf(string)),
+            command(2, "END")
+        )
+        assertEquals(YurisRuntimeEvent.Finished, YurisScriptVm(program, variables).runUntilEvent())
+        assertEquals(15.0, variables.get(YurisVariableStore.NUMBER_TAG, 2).asNumber(), 0.0)
+        assertEquals("next", variables.get(YurisVariableStore.STRING_TAG, 3).asString())
+    }
+
+    @Test
     fun snapshotRestoresProgramCounterAndVariables() {
         val program = program(command(0, "WORD", listOf(text("one"))), command(1, "END"))
         val variables = YurisVariableStore()
@@ -83,13 +113,14 @@ class YurisScriptVmTest {
     private fun operand(
         name: String,
         text: String? = null,
-        expression: List<YurisExpressionInstruction> = emptyList()
+        expression: List<YurisExpressionInstruction> = emptyList(),
+        assignment: YurisAssignmentOperator = YurisAssignmentOperator.SET
     ) = YurisYstbOperand(
         index = 0,
         parameterId = 0,
         parameterName = name,
         type = if (text == null) YurisOperandType.INTEGER else YurisOperandType.STRING,
-        assignment = YurisAssignmentOperator.SET,
+        assignment = assignment,
         rawBytes = ByteArray(0),
         textValue = text,
         expression = expression

@@ -19,6 +19,10 @@ class YurisSaveStore(private val dataDirectory: File) {
             setProperty("finished", snapshot.finished.toString())
             setProperty("callStack", snapshot.callStack.joinToString(","))
             setProperty("loopCount", snapshot.loopFrames.size.toString())
+            setProperty("ifCount", snapshot.ifFrames.size.toString())
+            snapshot.ifFrames.forEachIndexed { index, frame ->
+                setProperty("if." + index, listOf(frame.startIndex, frame.endIndex).joinToString(","))
+            }
             snapshot.loopFrames.forEachIndexed { index, frame ->
                 setProperty("loop." + index, listOf(frame.startIndex, frame.endIndex, frame.remaining).joinToString(","))
             }
@@ -70,6 +74,15 @@ class YurisSaveStore(private val dataDirectory: File) {
                 fields[2].toLongOrNull() ?: throw IOException("Invalid YU-RIS loop counter.")
             )
         }
+        val ifCount = boundedCount(properties.getProperty("ifCount") ?: "0", 64)
+        val ifFrames = List(ifCount) { index ->
+            val fields = properties.getProperty("if." + index).orEmpty().split(',')
+            if (fields.size != 2) throw IOException("Invalid YU-RIS IF state in save.")
+            YurisScriptVm.YurisIfSnapshot(
+                fields[0].toIntOrNull() ?: throw IOException("Invalid YU-RIS IF start."),
+                fields[1].toIntOrNull() ?: throw IOException("Invalid YU-RIS IF end.")
+            )
+        }
         val variableCount = boundedCount(properties.getProperty("variableCount"), MAX_SAVE_VARIABLES)
         val variables = LinkedHashMap<String, String>()
         repeat(variableCount) { index ->
@@ -82,7 +95,7 @@ class YurisSaveStore(private val dataDirectory: File) {
             }
             variables[key] = value
         }
-        return YurisVmSnapshot(pc, variables, callStack, loops, finished)
+        return YurisVmSnapshot(pc, variables, callStack, loops, finished, ifFrames)
     }
 
     private fun slotFile(slot: String): File {

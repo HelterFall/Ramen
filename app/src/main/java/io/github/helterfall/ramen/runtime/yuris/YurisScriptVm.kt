@@ -157,6 +157,24 @@ class YurisCommandDispatcher(
             }
             "SAVE" -> return YurisRuntimeEvent.SaveRequested(string("SLOT", "NAME", "NO").ifBlank { "quick" })
             "LOAD" -> return YurisRuntimeEvent.LoadRequested(string("SLOT", "NAME", "NO").ifBlank { "quick" })
+            "LET", "INT", "FLT", "STR", "G_INT", "G_FLT", "G_STR", "S_INT", "S_FLT", "S_STR",
+            "F_INT", "F_FLT", "F_STR" -> {
+                val applied = instruction.operands.count { argument ->
+                    val target = argument.expression.firstOrNull()
+                    if (target?.opcode != 0x48 || target.operandBytes.size != 3) {
+                        false
+                    } else {
+                        val bytes = target.operandBytes
+                        val tag = bytes[0].toInt() and 0xFF
+                        val id = (bytes[1].toInt() and 0xFF) or ((bytes[2].toInt() and 0xFF) shl 8)
+                        val rightHandSide = argument.expression.drop(1)
+                        val assigned = if (rightHandSide.isEmpty()) YurisValue.ZERO else expressionVm.evaluate(rightHandSide)
+                        variables.applyAssignment(tag, id, argument.assignment.code, assigned)
+                        true
+                    }
+                }
+                if (applied == 0) return YurisRuntimeEvent.Unsupported(name, instruction.lineNumber)
+            }
             "END" -> return YurisRuntimeEvent.Finished
             "LABEL", "RETURNCODE", "SOUNDINFO", "SOUNDEND", "CGINFO", "CGEND" -> return null
         }
@@ -191,16 +209,16 @@ class YurisScriptVm(
     private val ifBlocks: Map<Int, IfBlock>
     private val loopEnds: Map<Int, Int>
     private val loopStarts: Map<Int, Int>
-    private val ifStack = ArrayList<Int>()
+    private val activeIfStack = ArrayList<IfFrame>()
     private val loopStack = ArrayList<LoopFrame>()
     private val callStack = ArrayList<Int>()
-    private val pendingIfBreak = ArrayList<Int>()
     var programCounter: Int = 0
         private set
     var isFinished: Boolean = false
         private set
 
     private data class IfBlock(val elseIndex: Int?, val endIndex: Int)
+    private data class IfFrame(val startIndex: Int, val endIndex: Int)
     private data class LoopFrame(val startIndex: Int, val endIndex: Int, var remaining: Long)
 
     init {
@@ -269,17 +287,36 @@ class YurisScriptVm(
             "IF" -> {
                 val block = ifBlocks[currentIndex] ?: throw IOException("IF block metadata is missing.")
                 val condition = eval(instruction.operands.firstOrNull()).isTruthy()
-                programCounter = if (condition) currentIndex + 1
-                else (block.elseIndex?.plus(1) ?: block.endIndex + 1)
+                val existing = activeIfStack.indexOfLast { it.startIndex == currentIndex }
+                if (condition) {
+                    if (existing < 0) {
+                        if (activeIfStack.size >= maxIfDepth) throw IOException("The YU-RIS IF stack limit was exceeded.")
+                        activeIfStack += IfFrame(currentIndex, block.endIndex)
+                    }
+                    programCounter = currentIndex + 1
+                } else {
+                    if (existing >= 0) {
+                        while (activeIfStack.size > existing) activeIfStack.removeAt(activeIfStack.lastIndex)
+                    }
+                    programCounter = block.elseIndex?.plus(1) ?: block.endIndex + 1
+                }
                 return null
             }
             "ELSE" -> {
                 val block = ifBlocks.entries.firstOrNull { it.value.elseIndex == currentIndex }?.value
                     ?: throw IOException("ELSE block metadata is missing.")
-                programCounter = block.endIndex + 1
+                val active = activeIfStack.indexOfLast { it.endIndex == block.endIndex }
+                if (active >= 0) {
+                    while (activeIfStack.size > active) activeIfStack.removeAt(activeIfStack.lastIndex)
+                    programCounter = block.endIndex + 1
+                } else {
+                    programCounter = currentIndex + 1
+                }
                 return null
             }
             "IFEND" -> {
+                val active = activeIfStack.indexOfLast { it.endIndex == currentIndex }
+                if (active >= 0) activeIfStack.removeAt(active)
                 programCounter++
                 return null
             }
@@ -331,8 +368,22 @@ class YurisScriptVm(
             }
             "IFBREAK" -> {
                 val level = evalNamed(instruction, "LV").asNumber().toInt().coerceAtLeast(1)
-                val open = ifStack.getOrNull(ifStack.size - level)
-                programCounter = if (open != null) (ifBlocks[open]?.endIndex?.plus(1) ?: currentIndex + 1) else currentIndex + 1
+                val frameIndex = activeIfStack.size - level
+                val frame = activeIfStack.getOrNull(frameIndex)
+                if (frame != null) {
+                    while (activeIfStack.size > frameIndex) activeIfStack.removeAt(activeIfStack.lastIndex)
+                    programCounter = frame.endIndex + 1
+                } else programCounter = currentIndex + 1
+                return null
+            }
+            "IFCONTINUE" -> {
+                val level = evalNamed(instruction, "LV").asNumber().toInt().coerceAtLeast(1)
+                val frameIndex = activeIfStack.size - level
+                val frame = activeIfStack.getOrNull(frameIndex)
+                if (frame != null) {
+                    while (activeIfStack.size > frameIndex + 1) activeIfStack.removeAt(activeIfStack.lastIndex)
+                    programCounter = frame.startIndex
+                } else programCounter = currentIndex + 1
                 return null
             }
             "GO", "GOSUB" -> {
@@ -381,13 +432,15 @@ class YurisScriptVm(
         variables = variables.snapshot(),
         callStack = callStack.toList(),
         loopFrames = loopStack.map { YurisLoopSnapshot(it.startIndex, it.endIndex, it.remaining) },
-        finished = isFinished
+        finished = isFinished,
+        ifFrames = activeIfStack.map { YurisIfSnapshot(it.startIndex, it.endIndex) }
     )
 
     fun restore(snapshot: YurisVmSnapshot) {
         require(snapshot.programCounter in 0..program.instructions.size)
         require(snapshot.callStack.size <= maxCallDepth)
         require(snapshot.loopFrames.size <= maxLoopDepth)
+        require(snapshot.ifFrames.size <= maxIfDepth)
         programCounter = snapshot.programCounter
         isFinished = snapshot.finished
         variables.restore(snapshot.variables)
@@ -398,6 +451,12 @@ class YurisScriptVm(
             require(frame.startIndex in program.instructions.indices)
             require(loopEnds[frame.startIndex] == frame.endIndex)
             loopStack += LoopFrame(frame.startIndex, frame.endIndex, frame.remaining.coerceAtLeast(0L))
+        }
+        activeIfStack.clear()
+        snapshot.ifFrames.forEach { frame ->
+            require(frame.startIndex in program.instructions.indices)
+            require(ifBlocks[frame.startIndex]?.endIndex == frame.endIndex)
+            activeIfStack += IfFrame(frame.startIndex, frame.endIndex)
         }
     }
 
@@ -424,6 +483,7 @@ class YurisScriptVm(
         raw.trim().removePrefix("#=").removeSurrounding("\"").removeSurrounding("'").lowercase()
 
     data class YurisLoopSnapshot(val startIndex: Int, val endIndex: Int, val remaining: Long)
+    data class YurisIfSnapshot(val startIndex: Int, val endIndex: Int)
 }
 
 data class YurisVmSnapshot(
@@ -431,5 +491,6 @@ data class YurisVmSnapshot(
     val variables: Map<String, String>,
     val callStack: List<Int>,
     val loopFrames: List<YurisScriptVm.YurisLoopSnapshot>,
-    val finished: Boolean
+    val finished: Boolean,
+    val ifFrames: List<YurisScriptVm.YurisIfSnapshot> = emptyList()
 )
