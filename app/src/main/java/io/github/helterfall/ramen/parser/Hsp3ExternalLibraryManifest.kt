@@ -41,7 +41,8 @@ data class Hsp3ExternalLibraryManifest(
 
     fun diagnosticLabel(maxLibraries: Int = 12, maxFunctionsPerLibrary: Int = 20, maxPlugins: Int = 12): String {
         if (libraries.isEmpty() && functions.isEmpty() && plugins.isEmpty() &&
-            moduleParameterCount == 0 && functionInfo2SizeBytes == 0 && variablePluginTypeCount == 0
+            moduleParameterCount == 0 && functionInfo2SizeBytes == 0 &&
+            variablePluginTypeCount == 0 && diagnostics.isEmpty()
         ) return "External imports: none."
 
         val libraryDetails = libraries.take(maxLibraries).map { library ->

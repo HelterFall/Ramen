@@ -187,7 +187,7 @@ class Hsp3CanvasRenderer(
 
     init {
         validateDimensions(logicalWidth, logicalHeight)
-        createSurface(0, logicalWidth, logicalHeight)
+        createSurface(PRESENTATION_SURFACE_ID, logicalWidth, logicalHeight)
     }
 
     @Synchronized
@@ -881,7 +881,9 @@ class Hsp3CanvasRenderer(
     @Synchronized
     fun draw(target: Canvas) {
         if (closed) return
-        val screen = surfaces[0] ?: return
+        // gsel()/buffer()/screen() change the active drawing Bmscr, never
+        // the Android output target. Compose always presents HSP screen 0.
+        val screen = surfaces[PRESENTATION_SURFACE_ID] ?: return
         val bitmap = if (screen.shouldPresent) screen.bitmap
             else screen.suspendedFrame ?: screen.bitmap
         // Canvas.width/height can describe the backing surface rather than the
@@ -1324,7 +1326,7 @@ class Hsp3CanvasRenderer(
         val bitmap = MutableArgbBitmapDecoder.create(width, height)
         val old = surfaces.put(id, HspWindow(bitmap, Canvas(bitmap)))
         old?.let(::recycleSurface)
-        if (id == 0) presentationRevision++
+        if (id == PRESENTATION_SURFACE_ID) presentationRevision++
     }
 
     private fun cachedBlackKeyBitmap(source: HspWindow): Bitmap {
@@ -1395,7 +1397,9 @@ class Hsp3CanvasRenderer(
         surface.colorKeyBlackBitmapValid = false
         surface.colorKeyCurrentBitmapValid = false
         surface.arithmeticSourcePixelsValid = false
-        if (surfaces[0] === surface && surface.shouldPresent) presentationRevision++
+        if (surfaces[PRESENTATION_SURFACE_ID] === surface && surface.shouldPresent) {
+            presentationRevision++
+        }
     }
 
     private fun recycleSurface(surface: HspWindow) {
@@ -1441,6 +1445,7 @@ class Hsp3CanvasRenderer(
     }
 
     companion object {
+        private const val PRESENTATION_SURFACE_ID = 0
         const val DEFAULT_WIDTH = 800
         const val DEFAULT_HEIGHT = 600
         private const val DEFAULT_FONT_SIZE = 16

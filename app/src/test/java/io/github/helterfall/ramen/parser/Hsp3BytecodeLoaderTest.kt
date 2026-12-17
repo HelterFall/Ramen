@@ -24,6 +24,9 @@ class Hsp3BytecodeLoaderTest {
             assertEquals("llo", program.stringAt(2)) // TYPE_STRING values are raw byte offsets from DS start.
             assertEquals(0L, program.labelCodeOffset(0))
             assertEquals(2, program.tokens().count())
+            assertTrue(program.externalLibraries.diagnosticLabel().contains(
+                "HSPHED HPIDAT metadata: pt_hpidat=0x0, max_hpi=0 bytes (0 records at 12 bytes each), max_varhpi=0, HSP64=false."
+            ))
         }
     }
 
@@ -47,7 +50,11 @@ class Hsp3BytecodeLoaderTest {
             assertEquals(0, manifest.plugins.single().libraryNameOffset)
             assertEquals(13, manifest.plugins.single().functionNameOffset)
             assertEquals(12, program.hpiDataSegment.sizeBytes)
+            assertEquals(0, manifest.variablePluginTypeCount)
             assertTrue(manifest.diagnosticLabel().contains("#0 kernel32.dll!GetTickCount"))
+            assertTrue(manifest.diagnosticLabel().contains(
+                "max_hpi=12 bytes (1 records at 12 bytes each), max_varhpi=0, HSP64=false."
+            ))
             assertTrue(manifest.diagnosticLabel().contains("kernel32.dll"))
             assertTrue(manifest.diagnosticLabel().contains("GetTickCount"))
         }

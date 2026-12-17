@@ -210,13 +210,15 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
         return when (token.type) {
             TYPE_VAR -> true
             TYPE_STRUCT, TYPE_INTCMD, TYPE_EXTCMD, TYPE_CMPCMD, TYPE_PROGCMD,
-            TYPE_MODCMD, TYPE_DLLFUNC, TYPE_DLLCTRL, TYPE_USERDEF -> id in 0..0x0FFF
+            TYPE_MODCMD, TYPE_DLLFUNC, TYPE_DLLCTRL -> id in 0..0x0FFF
+            in TYPE_USERDEF..0x0FFF -> id in 0..0x0FFF
             else -> false
         }
     }
 
     private fun isUnsupportedCommand(t:Hsp3Token):Boolean = when(t.type) {
         TYPE_DLLFUNC, TYPE_DLLCTRL, TYPE_MODCMD, TYPE_STRUCT -> false
+        in TYPE_USERDEF..0x0FFF -> false
         TYPE_EXTCMD -> t.value.toInt() !in SUPPORTED_EXT_COMMANDS
         TYPE_INTCMD -> t.value.toInt() !in SUPPORTED_INTCMD_COMMANDS
         TYPE_PROGCMD -> t.value.toInt() !in setOf(
@@ -389,7 +391,7 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         )
                         i = nextIndex - 1
                     }
-                    TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_PROGCMD,TYPE_USERDEF -> {
+                    TYPE_INTCMD,TYPE_EXTCMD,TYPE_CMPCMD,TYPE_PROGCMD -> {
                         val next=tokens.getOrNull(i+1)
                         if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
                             // OpenHSP dispatches these through HSP3TYPEINFO.reffunc.
@@ -400,6 +402,17 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
                         diagnosticBuffer+=Hsp3DecodeDiagnostic(
                             t.codeOffset,t.type,t.value,t.extensionFlags,
                             "Token type ${t.type} has no runtime resolver; retained as one opaque value."
+                        )
+                        stack.addLast(Hsp3ExpressionNode.Opaque(t.type,t.value.toInt()))
+                    }
+                    in TYPE_USERDEF..0x0FFF -> {
+                        val next=tokens.getOrNull(i+1)
+                        if(next?.type==TYPE_MARK && next.value=='('.code.toLong()) {
+                            i=skipParenthesized(tokens,i+1)-1
+                        }
+                        diagnosticBuffer+=Hsp3DecodeDiagnostic(
+                            t.codeOffset,t.type,t.value,t.extensionFlags,
+                            "Registered HPI type ${t.type} used as an expression callback; retained as one opaque value."
                         )
                         stack.addLast(Hsp3ExpressionNode.Opaque(t.type,t.value.toInt()))
                     }
@@ -585,6 +598,12 @@ class Hsp3BytecodeDecoder : Hsp3InstructionDecoder {
             }
             TYPE_MODCMD -> decodeModuleCommand(program, command, args)
             TYPE_DLLFUNC, TYPE_DLLCTRL -> PendingInstruction(pc) { _, _ ->
+                Hsp3Instruction.NativeCommand(command.type, commandId, args)
+            }
+            in TYPE_USERDEF..0x0FFF -> PendingInstruction(pc) { _, _ ->
+                // OpenHSP assigns one HSP3TYPEINFO slot per #regcmd entry.
+                // Token type selects the HPIDAT row; token value is the
+                // command's private ID within that plugin.
                 Hsp3Instruction.NativeCommand(command.type, commandId, args)
             }
             TYPE_PROGCMD -> decodeProgramCommand(program, command, args)

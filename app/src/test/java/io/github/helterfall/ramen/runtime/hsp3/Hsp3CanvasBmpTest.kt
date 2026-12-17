@@ -163,6 +163,95 @@ class Hsp3CanvasBmpTest {
     }
 
     @Test
+    fun screenZeroPresentationIsInvalidatedByVisibleDrawingAndAssetCommands() {
+        val splash = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val splashBytes = try {
+            splash.eraseColor(Color.BLUE)
+            java.io.ByteArrayOutputStream().use { output ->
+                splash.compress(Bitmap.CompressFormat.PNG, 100, output)
+                output.toByteArray()
+            }
+        } finally {
+            splash.recycle()
+        }
+        val renderer = Hsp3CanvasRenderer(
+            openAsset = { name ->
+                if (name == "splash.png") ByteArrayInputStream(splashBytes) else null
+            },
+            logicalWidth = 16,
+            logicalHeight = 12
+        )
+        val target = Bitmap.createBitmap(16, 12, Bitmap.Config.ARGB_8888)
+        try {
+            renderer.screen(0, 16, 12)
+            renderer.color(0, 0, 255)
+            renderer.boxf(0, 0, 15, 11)
+
+            // Hidden screen/buffer creation changes gsel but never retargets
+            // the Compose presentation surface away from screen 0.
+            renderer.screen(1, 1, 1)
+            renderer.buffer(2, 1, 1)
+            renderer.gsel(2)
+            val screenZeroRevision = renderer.presentationRevision()
+            renderer.color(255, 0, 0)
+            renderer.boxf(0, 0, 0, 0)
+            assertEquals(screenZeroRevision, renderer.presentationRevision())
+            renderer.draw(Canvas(target))
+            assertEquals(Color.BLUE, target.getPixel(8, 6))
+
+            renderer.gsel(0)
+            renderer.color(0, 255, 0)
+            val beforeBox = renderer.presentationRevision()
+            renderer.boxf(0, 0, 3, 3)
+            assertTrue(renderer.presentationRevision() > beforeBox)
+            renderer.draw(Canvas(target))
+            assertEquals(Color.GREEN, target.getPixel(1, 1))
+
+            renderer.pos(5, 5)
+            val beforeMes = renderer.presentationRevision()
+            renderer.mes("A")
+            assertTrue(renderer.presentationRevision() > beforeMes)
+
+            renderer.buffer(3, 2, 2)
+            renderer.gsel(3)
+            renderer.color(255, 0, 0)
+            renderer.boxf(0, 0, 1, 1)
+            renderer.gsel(0)
+            val beforeCopy = renderer.presentationRevision()
+            renderer.gcopy(3, 0, 0, 2, 2, 6, 6)
+            assertTrue(renderer.presentationRevision() > beforeCopy)
+            renderer.draw(Canvas(target))
+            assertEquals(Color.RED, target.getPixel(6, 6))
+
+            val beforePicload = renderer.presentationRevision()
+            renderer.picload("splash.png", 0)
+            assertTrue(renderer.presentationRevision() > beforePicload)
+            renderer.draw(Canvas(target))
+            assertEquals(Color.BLUE, target.getPixel(0, 0))
+
+            // redraw 0 suspends visible publication; drawing commands still
+            // update the backing bitmap and redraw 1 publishes that new frame.
+            renderer.redraw(false)
+            val frozenRevision = renderer.presentationRevision()
+            renderer.color(255, 0, 0)
+            renderer.boxf(1, 1, 1, 1)
+            assertEquals(frozenRevision, renderer.presentationRevision())
+            target.eraseColor(Color.BLACK)
+            renderer.draw(Canvas(target))
+            assertEquals(Color.BLUE, target.getPixel(1, 1))
+
+            renderer.redraw(true)
+            assertTrue(renderer.presentationRevision() > frozenRevision)
+            target.eraseColor(Color.BLACK)
+            renderer.draw(Canvas(target))
+            assertEquals(Color.RED, target.getPixel(1, 1))
+        } finally {
+            target.recycle()
+            renderer.close()
+        }
+    }
+
+    @Test
     fun mesAdvancesCursorBetweenCallsAndHonorsNoCrAcrossMultilineText() {
         val renderer = Hsp3CanvasRenderer({ null }, logicalWidth = 160, logicalHeight = 100)
         try {

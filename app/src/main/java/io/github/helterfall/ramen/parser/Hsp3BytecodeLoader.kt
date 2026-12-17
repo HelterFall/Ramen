@@ -313,10 +313,20 @@ class Hsp3BytecodeLoader(
         }
         val isHsp64 = (header.bootOptions and HSPHED_BOOTOPT_HSP64) != 0L
         val hpiRecordSizeBytes = if (isHsp64) HPIDAT_RECORD_BYTES_64 else HPIDAT_RECORD_BYTES_32
-        val externalLibraries = Hsp3ExternalLibraryManifest.parse(
+        val parsedExternalLibraries = Hsp3ExternalLibraryManifest.parse(
             data.bytes, libraryInfo.bytes, moduleInfo.bytes, functionInfo.bytes,
             functionInfo2.bytes, hpiData.bytes, header.maxVariableHpi,
             hpiRecordSizeBytes = hpiRecordSizeBytes
+        )
+        // max_hpi is a byte size for HPIDAT; max_varhpi is a separate
+        // count of HSP variable-type extensions. Keep both visible in logs.
+        val hpiRecordCount = hpiData.sizeBytes / hpiRecordSizeBytes
+        val hpiMetadataNote = "HSPHED HPIDAT metadata: pt_hpidat=0x" +
+            header.hpiDataOffset.toString(16) + ", max_hpi=" + header.maxHpiBytes +
+            " bytes ($hpiRecordCount records at $hpiRecordSizeBytes bytes each), " +
+            "max_varhpi=" + header.maxVariableHpi + ", HSP64=$isHsp64."
+        val externalLibraries = parsedExternalLibraries.copy(
+            diagnostics = parsedExternalLibraries.diagnostics + hpiMetadataNote
         )
         return Hsp3Program(
             header, code, data, objectTemp, debug,

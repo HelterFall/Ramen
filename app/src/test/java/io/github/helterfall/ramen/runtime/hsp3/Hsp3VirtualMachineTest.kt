@@ -429,9 +429,78 @@ class Hsp3VirtualMachineTest {
         )
 
         assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
-        assertTrue(snapshot.diagnostics.any { it.contains("<hpidat #7>") })
-        assertTrue(snapshot.diagnostics.any { it.contains("wininet.dll!InternetOpenA") })
-        assertTrue(snapshot.diagnostics.any { it.contains("HPIDAT DLL entries") })
+        assertTrue(snapshot.diagnostics.any {
+            it.contains("HPI virtual command: HPIDAT[0] wininet.dll!InternetOpenA")
+        })
+        assertTrue(snapshot.diagnostics.any {
+            it.contains("HSP type=18, command ID=7, 0 args")
+        })
+        assertTrue(snapshot.diagnostics.none { it.contains("<hpidat #7>") })
+    }
+
+    @Test
+    fun hpiCommandUsesRegisteredTypeIndexAndPreservesFourPluginArguments() {
+        fun integer(value: Int) = Hsp3Expression(
+            Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value))
+        )
+        val manifest = Hsp3ExternalLibraryManifest(
+            libraries = emptyList(),
+            functions = emptyList(),
+            plugins = listOf(
+                Hsp3HpiPluginInfo(0, 0, 0, "first.dll", "first_init", 0, 11),
+                Hsp3HpiPluginInfo(1, 0, 0, "elona-plugin.dll", "elona_plugin_init", 12, 28)
+            ),
+            moduleParameterCount = 0,
+            functionInfo2SizeBytes = 0,
+            variablePluginTypeCount = 0,
+            diagnostics = emptyList()
+        )
+        val snapshot = Hsp3VirtualMachine(
+            graphics = RecordingGraphics(),
+            externalLibraries = manifest
+        ).runSlice(
+            listOf(
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_USERDEF + 1,
+                    7,
+                    listOf(10, 20, 30, 40).map(::integer)
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(snapshot.diagnostics.any {
+            it.contains("HPIDAT[1] elona-plugin.dll!elona_plugin_init")
+        })
+        assertTrue(snapshot.diagnostics.any {
+            it.contains("HSP type=19, command ID=7, 4 args")
+        })
+        assertTrue(snapshot.diagnostics.none { it.contains("HPIDAT[7]") })
+    }
+
+    @Test
+    fun hpiCommandWithoutHeaderRecordsReportsTypeDerivedIndexNotCommandId() {
+        val arguments = (1..4).map { value ->
+            Hsp3Expression(Hsp3ExpressionNode.Literal(Hsp3RuntimeValue.IntegerValue(value)))
+        }
+        val snapshot = Hsp3VirtualMachine(RecordingGraphics()).runSlice(
+            listOf(
+                Hsp3Instruction.NativeCommand(
+                    Hsp3BytecodeDecoder.TYPE_USERDEF,
+                    7,
+                    arguments
+                ),
+                Hsp3Instruction.End
+            )
+        )
+
+        assertEquals(Hsp3VmStatus.ENDED, snapshot.status)
+        assertTrue(snapshot.diagnostics.any {
+            it.contains("token type=18 maps to HPIDAT[0], command ID=7 (4 args)")
+        })
+        assertTrue(snapshot.diagnostics.none { it.contains("HPIDAT[7]") })
+        assertTrue(snapshot.diagnostics.none { it.contains("<hpidat #7>") })
     }
 
     @Test

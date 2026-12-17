@@ -1189,7 +1189,7 @@ class Hsp3VirtualMachine(
 
         if (command.commandType == Hsp3BytecodeDecoder.TYPE_DLLFUNC ||
             command.commandType == Hsp3BytecodeDecoder.TYPE_DLLCTRL ||
-            command.commandType == Hsp3BytecodeDecoder.TYPE_USERDEF
+            command.commandType in Hsp3BytecodeDecoder.TYPE_USERDEF..0x0FFF
         ) {
             invokeExternalFunction(command.commandType, command.commandId, resolvedArguments())
             return
@@ -1804,6 +1804,39 @@ class Hsp3VirtualMachine(
                 }
             }
         }
+        if (commandType in Hsp3BytecodeDecoder.TYPE_USERDEF..0x0FFF) {
+            // OpenHSP indexes HPIDAT by registered type, not by the plugin-local
+            // command ID stored in the token value.
+            val pluginIndex = commandType - Hsp3BytecodeDecoder.TYPE_USERDEF
+            val plugin = externalLibraries.plugins.getOrNull(pluginIndex)
+            val result = if (plugin != null) {
+                externalCallShim.invokeHpiPluginCommand(
+                    pluginIndex = pluginIndex,
+                    pluginType = commandType,
+                    libraryName = plugin.libraryName,
+                    initializerFunction = plugin.functionName,
+                    commandId = commandId,
+                    arguments = arguments
+                )
+            } else {
+                val hpiMetadata = externalLibraries.diagnostics
+                    .firstOrNull { it.contains("HSPHED HPIDAT metadata") }
+                    ?.let { " " + it } ?: ""
+                Hsp3ExternalCallShim.Result(
+                    returnValue = 0L,
+                    recognized = false,
+                    diagnostic = "Unresolved HSP HPI command: token type=$commandType maps to " +
+                        "HPIDAT[$pluginIndex], command ID=$commandId (${arguments.size} args); " +
+                        "decoded HPIDAT records=${externalLibraries.plugins.size}." + hpiMetadata
+                )
+            }
+            val key = "HPI:$pluginIndex:$commandId"
+            if (handledExternalCallKeys.add(key)) vmDiagnostics += result.diagnostic
+            hspStat = result.returnValue.toInt()
+            statValue = result.returnValue.toInt()
+            return Hsp3RuntimeValue.IntegerValue(result.returnValue.toInt())
+        }
+
         val import = when (commandType) {
             Hsp3BytecodeDecoder.TYPE_DLLFUNC -> externalLibraries.functionAt(commandId)
                 ?.let { it.libraryName to it.name }
@@ -1811,25 +1844,7 @@ class Hsp3VirtualMachine(
             Hsp3BytecodeDecoder.TYPE_MODCMD -> externalLibraries.functionAt(commandId)
                 ?.let { "<HSP module>" to it.name }
                 ?: ("<module #$commandId>" to "<unknown module function>")
-            else -> {
-                val plugin = externalLibraries.plugins.getOrNull(commandId)
-                if (plugin != null) {
-                    // HPIDAT libraryName and functionName are DS string offsets.
-                    // The loader resolves those offsets and retains both the decoded
-                    // DLL filename and raw offsets in the manifest.
-                    plugin.libraryName to plugin.functionName
-                } else {
-                    val candidates = externalLibraries.plugins.take(12).joinToString("; ") {
-                        "#${it.index} ${it.libraryName}!${it.functionName}"
-                    }
-                    val detail = if (candidates.isBlank()) {
-                        "<unknown plugin function>; HPIDAT table contains no decoded entries"
-                    } else {
-                        "<unknown plugin function>; HPIDAT DLL entries: $candidates"
-                    }
-                    "<hpidat #$commandId>" to detail
-                }
-            }
+            else -> ("<unknown external type $commandType>" to "<unknown function>")
         }
         val result = externalCallShim.invoke(import.first, import.second, arguments)
         val key = "$commandType:${import.first}!${import.second}"

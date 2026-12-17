@@ -383,6 +383,31 @@ class Hsp3BytecodeDecoderTest {
         }
     }
 
+    @Test
+    fun decodesRegisteredHpiTypeSeparatelyFromItsPluginLocalCommandId() {
+        withProgram(createAx(
+            listOf(
+                0x2013, 7, // HPI type 19 = TYPE_USERDEF + 1; command ID 7 is plugin-local.
+                0x4004, 11,
+                0x4004, 22,
+                0x4004, 33,
+                0x4004, 44,
+                0x200F, Hsp3BytecodeDecoder.PROGCMD_END
+            )
+        )) { program ->
+            val decoder = Hsp3BytecodeDecoder()
+            val command = decoder.decode(program).first() as Hsp3Instruction.NativeCommand
+
+            assertEquals(Hsp3BytecodeDecoder.TYPE_USERDEF + 1, command.commandType)
+            assertEquals(7, command.commandId)
+            assertEquals(4, command.arguments.size)
+            assertTrue(decoder.diagnostics.none {
+                it.message.contains("Command is unsupported") ||
+                    it.message.contains("no runtime resolver")
+            })
+        }
+    }
+
     private fun withProgram(bytes: ByteArray, block: (io.github.helterfall.ramen.parser.Hsp3Program) -> Unit) {
         val directory = Files.createTempDirectory("ramen-hsp3-decoder").toFile()
         try {

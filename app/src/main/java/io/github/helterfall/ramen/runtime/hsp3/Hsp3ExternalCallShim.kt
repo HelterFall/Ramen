@@ -189,6 +189,28 @@ class Hsp3ExternalCallShim(
         }
     }
 
+    /**
+     * Routes a TYPE_USERDEF call through its HPIDAT registration.
+     * The HPIDAT function name is a plugin initializer, not the command
+     * export: commandId is the plugin-local ID carried by the CS token.
+     * Native plugin code is never loaded by the Android host.
+     */
+    fun invokeHpiPluginCommand(
+        pluginIndex: Int,
+        pluginType: Int,
+        libraryName: String,
+        initializerFunction: String,
+        commandId: Int,
+        arguments: List<Hsp3RuntimeValue?>
+    ): Result {
+        val library = normalizeLibrary(libraryName)
+        val message = "HPI virtual command: HPIDAT[$pluginIndex] $library!$initializerFunction; " +
+            "HSP type=$pluginType, command ID=$commandId, ${arguments.size} args. " +
+            "No Android handler is registered for this plugin command; returned 0."
+        logger(message)
+        return Result(returnValue = 0L, recognized = false, diagnostic = message)
+    }
+
     private fun normalizeLibrary(name: String): String {
         val normalized = name.trim().substringAfterLast('/').substringAfterLast('\\').lowercase()
         return if (normalized.startsWith("<") || normalized.endsWith(".dll") || normalized.endsWith(".hpi")) {
