@@ -495,6 +495,8 @@ class NscripterVirtualMachineTest {
             btndef "～"
             erasetextwindow 1
             mov 0, 99
+            sub %1, 1
+            itoa ${'$'}1, %1
             jumpb
             jumpf
             mp3loop "music.mp3"
@@ -1281,7 +1283,7 @@ class NscripterVirtualMachineTest {
         val returned = vm.resume()
         assertTrue(returned is NscripterVmYield.Dialogue)
         assertEquals(
-            "returned-from-chapter-menu",
+            "returned-from-chapter-menu\n",
             (returned as NscripterVmYield.Dialogue).scene.dialogue
         )
 
