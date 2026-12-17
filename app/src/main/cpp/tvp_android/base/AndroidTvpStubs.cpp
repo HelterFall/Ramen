@@ -114,6 +114,8 @@ tjs_error TJS_INTF_METHOD PluginLink(
     return TJS_S_OK;
 }
 
+class AndroidAuxiliaryTvpInstance final : public tTJSNativeInstance {};
+
 class AndroidAuxiliaryTvpClass final : public tTJSNativeClass {
 public:
     enum class Kind { Wave, Plugin };
@@ -152,7 +154,7 @@ public:
 protected:
     iTJSNativeInstance *CreateNativeInstance() override
     {
-        return new tTJSNativeInstance();
+        return new AndroidAuxiliaryTvpInstance();
     }
 
 private:
