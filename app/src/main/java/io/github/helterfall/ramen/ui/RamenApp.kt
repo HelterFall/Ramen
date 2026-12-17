@@ -64,6 +64,7 @@ import io.github.helterfall.ramen.importer.ZipGameImporter
 import io.github.helterfall.ramen.inspection.DirectoryInventoryScanner
 import io.github.helterfall.ramen.inspection.DirectoryInventoryTextWriter
 import io.github.helterfall.ramen.runtime.html5.Html5PlayerActivity
+import io.github.helterfall.ramen.runtime.kirikiri.KirikiriPlayerActivity
 import io.github.helterfall.ramen.runtime.resources.ResourceInspectorActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnPlayerActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditService
@@ -289,6 +290,9 @@ fun RamenApp() {
             "html5" ->
                 Intent(context, Html5PlayerActivity::class.java)
                     .putExtra(Html5PlayerActivity.EXTRA_GAME_ID, game.id)
+            "kirikiri" ->
+                Intent(context, KirikiriPlayerActivity::class.java)
+                    .putExtra(KirikiriPlayerActivity.EXTRA_GAME_ID, game.id)
             else -> {
                 statusMessage = "Для этого формата запуск пока не подключён."
                 return
@@ -1327,7 +1331,8 @@ private fun GameCard(
                 }
             }
             if (game.compatibilityStatus == "SUPPORTED_LIMITED" ||
-                (game.engineId == "system-nnn-spt" && game.compatibilityStatus == "PARSER_AVAILABLE")
+                (game.engineId == "system-nnn-spt" && game.compatibilityStatus == "PARSER_AVAILABLE") ||
+                (game.engineId == "kirikiri" && game.compatibilityStatus in setOf("PARSER_AVAILABLE", "DETECTED_UNSUPPORTED"))
             ) {
                 Button(
                     onClick = onLaunch,
@@ -1340,7 +1345,7 @@ private fun GameCard(
                     )
                 ) {
                     Text(
-                        if (game.engineId == "system-nnn-spt") "Пробный запуск" else "Запустить",
+                        when (game.engineId) { "system-nnn-spt" -> "Пробный запуск"; "kirikiri" -> "Пробный запуск KiriKiri"; else -> "Запустить" },
                         fontWeight = FontWeight.Bold
                     )
                 }
