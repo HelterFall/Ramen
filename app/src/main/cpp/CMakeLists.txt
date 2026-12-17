@@ -567,6 +567,104 @@ using aligned_allocator = std::allocator<T>;
     "provide a standard allocator for non-x86 portable resampling"
 )
 
+# Supply useful default strings for the Android host's common TVP errors.
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPInternalError)"
+    "TVP_MSG_DECL(TVPInternalError, TJS_W(\"KiriKiri internal error\"))"
+    "provide the Android fallback text for TVPInternalError"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPCannotCreateInstance)"
+    "TVP_MSG_DECL(TVPCannotCreateInstance, TJS_W(\"This TVP class cannot be instantiated\"))"
+    "provide the Android fallback text for TVPCannotCreateInstance"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPErrorInRetrievingSystemOnActivateOnDeactivate)"
+    "TVP_MSG_DECL(TVPErrorInRetrievingSystemOnActivateOnDeactivate, TJS_W(\"Could not retrieve System activation handler\"))"
+    "provide the Android fallback text for TVPErrorInRetrievingSystemOnActivateOnDeactivate"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPCannotFindStorage)"
+    "TVP_MSG_DECL(TVPCannotFindStorage, TJS_W(\"Storage was not found\"))"
+    "provide the Android fallback text for TVPCannotFindStorage"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPCannotGetLocalName)"
+    "TVP_MSG_DECL(TVPCannotGetLocalName, TJS_W(\"Storage has no local filesystem path\"))"
+    "provide the Android fallback text for TVPCannotGetLocalName"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPCannotOpenStorage)"
+    "TVP_MSG_DECL(TVPCannotOpenStorage, TJS_W(\"Storage could not be opened\"))"
+    "provide the Android fallback text for TVPCannotOpenStorage"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPCannotWriteToArchive)"
+    "TVP_MSG_DECL(TVPCannotWriteToArchive, TJS_W(\"Cannot write into a read-only archive\"))"
+    "provide the Android fallback text for TVPCannotWriteToArchive"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPFilenameContainsSharpWarn)"
+    "TVP_MSG_DECL(TVPFilenameContainsSharpWarn, TJS_W(\"Storage name contains a legacy archive delimiter\"))"
+    "provide the Android fallback text for TVPFilenameContainsSharpWarn"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPInfoRebuildingAutoPath)"
+    "TVP_MSG_DECL(TVPInfoRebuildingAutoPath, TJS_W(\"Rebuilding storage search paths\"))"
+    "provide the Android fallback text for TVPInfoRebuildingAutoPath"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPInvalidPathName)"
+    "TVP_MSG_DECL(TVPInvalidPathName, TJS_W(\"Invalid storage path\"))"
+    "provide the Android fallback text for TVPInvalidPathName"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPMediaNameHadAlreadyBeenRegistered)"
+    "TVP_MSG_DECL(TVPMediaNameHadAlreadyBeenRegistered, TJS_W(\"Storage media name is already registered\"))"
+    "provide the Android fallback text for TVPMediaNameHadAlreadyBeenRegistered"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPMediaNameIsNotRegistered)"
+    "TVP_MSG_DECL(TVPMediaNameIsNotRegistered, TJS_W(\"Storage media name is not registered\"))"
+    "provide the Android fallback text for TVPMediaNameIsNotRegistered"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPMissingPathDelimiterAtLast)"
+    "TVP_MSG_DECL(TVPMissingPathDelimiterAtLast, TJS_W(\"Storage directory path must end with a delimiter\"))"
+    "provide the Android fallback text for TVPMissingPathDelimiterAtLast"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPStorageInArchiveNotFound)"
+    "TVP_MSG_DECL(TVPStorageInArchiveNotFound, TJS_W(\"Storage entry was not found in the archive\"))"
+    "provide the Android fallback text for TVPStorageInArchiveNotFound"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTjsCharMustBeTwoOrFour)"
+    "TVP_MSG_DECL(TVPTjsCharMustBeTwoOrFour, TJS_W(\"Unsupported TJS character width\"))"
+    "provide the Android fallback text for TVPTjsCharMustBeTwoOrFour"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPUnsupportedMediaName)"
+    "TVP_MSG_DECL(TVPUnsupportedMediaName, TJS_W(\"Unsupported storage media\"))"
+    "provide the Android fallback text for TVPUnsupportedMediaName"
+)
+
 FetchContent_Declare(
     kirikiri_oniguruma
     GIT_REPOSITORY https://github.com/krkrz/oniguruma.git
