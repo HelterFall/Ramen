@@ -1,4 +1,4 @@
-#include <jni.h>
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) {\n    TVPAndroidSetJavaVm(vm);\n    return JNI_VERSION_1_6;\n}\n\n#include <jni.h>
 
 #include <aaudio/AAudio.h>
 #include <android/native_window_jni.h>
@@ -23,6 +23,7 @@
 #include "GraphicsLoaderIntf.h"
 #include "SystemImpl.h"
 #include "SystemIntf.h"
+#include "StorageImpl.h"
 
 using namespace TJS;
 
@@ -222,6 +223,7 @@ struct NativeRuntime {
 
     ~NativeRuntime() {
         StopAudio();
+        TVPAndroidUnmountXp3Provider();
         if (vm != nullptr) {
             TVPAndroidUnregisterSystem(vm);
             vm->Release();
@@ -468,6 +470,38 @@ Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeExe
     JNIEnv *env, jobject /* thiz */, jlong handle, jstring source, jstring name
 ) {
     ExecuteScript(env, GetRuntime(env, handle), source, name);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeMountXp3Provider(
+    JNIEnv *env, jobject /* thiz */, jlong handle, jobject provider, jstring archiveStorageName
+) {
+    NativeRuntime *runtime = GetRuntime(env, handle);
+    if (runtime == nullptr || runtime->vm == nullptr) return;
+    if (provider == nullptr || archiveStorageName == nullptr) {
+        ThrowIllegalArgument(env, "XP3 provider and archive storage name are required");
+        return;
+    }
+    try {
+        const std::wstring wideName = ToWide(env, archiveStorageName);
+        if (env->ExceptionCheck()) return;
+        TVPAndroidMountXp3Provider(env, provider, ttstr(wideName.c_str()));
+    } catch (...) {
+        ThrowIllegalState(env, "Unable to mount the Kotlin XP3 storage provider");
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeUnmountXp3Provider(
+    JNIEnv *env, jobject /* thiz */, jlong handle
+) {
+    NativeRuntime *runtime = GetRuntime(env, handle);
+    if (runtime == nullptr) return;
+    try {
+        TVPAndroidUnmountXp3Provider();
+    } catch (...) {
+        ThrowIllegalState(env, "Unable to unmount the XP3 storage provider");
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
