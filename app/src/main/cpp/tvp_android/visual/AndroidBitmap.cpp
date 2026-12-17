@@ -203,7 +203,7 @@ bool tTVPNativeBaseBitmap::Assign(const tTVPNativeBaseBitmap &other)
     Bitmap = other.Bitmap;
     Font = other.Font;
     FontChanged = true;
-    CachedText.Clear();
+    CachedText = ttstr();
     return true;
 }
 
@@ -231,7 +231,7 @@ void *tTVPNativeBaseBitmap::GetScanLineForWrite(tjs_uint line)
 
 tjs_int tTVPNativeBaseBitmap::GetPitchBytes() const
 {
-    return Bitmap->GetBitmapInfomation()->GetPitchBytes();
+    return Bitmap->GetPitch();
 }
 
 void tTVPNativeBaseBitmap::Independ()
