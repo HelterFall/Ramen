@@ -65,6 +65,38 @@ class KirikiriNativeRuntimeTest {
         archiveFile.delete()
     }
 
+    @Test
+    fun scriptsExecStorageReadsAnExistingGameDirectoryThroughJni() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val gameRoot = File(context.cacheDir, "ramen-direct-game-${System.nanoTime()}")
+        val scenarioDirectory = File(gameRoot, "scenario")
+        check(scenarioDirectory.mkdirs())
+        File(scenarioDirectory, "startup.tjs").writeText(
+            "var ramen_direct_game_value = 20 + 22;\\n",
+            StandardCharsets.UTF_8
+        )
+
+        try {
+            KirikiriNativeRuntime().use { runtime ->
+                runtime.mountGameDirectory(gameRoot)
+                runtime.execute(
+                    source = """
+                        var ramen_direct_game_path = "game://active/scenario/startup.tjs";
+                        if (!Storages.isExistentStorage(ramen_direct_game_path))
+                            throw new Error("Storages did not find the direct game file");
+                        Scripts.execStorage(ramen_direct_game_path);
+                        if (ramen_direct_game_value != 42)
+                            throw new Error("TJS2 did not execute the direct game script");
+                    """.trimIndent(),
+                    sourceName = "ramen://android-direct-game-vfs-smoke.tjs"
+                )
+                runtime.unmountGameDirectory()
+            }
+        } finally {
+            gameRoot.deleteRecursively()
+        }
+    }
+
     private fun buildSingleEntryXp3(entryName: String, script: String): ByteArray {
         val archive = ByteArrayOutputStream()
         archive.write(XP3_MAGIC)
