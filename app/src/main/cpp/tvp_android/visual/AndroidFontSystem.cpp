@@ -2,7 +2,7 @@
 // Small Android system-font adapter for the common KiriKiriZ LayerIntf.
 
 #include "tjsCommHead.h"
-#include "LayerBitmapImpl.h"
+#include "LayerBitmapIntf.h"
 #include "CharacterData.h"
 #include "FontRasterizer.h"
 #include "TVPSysFont.h"

@@ -2,7 +2,6 @@
 // Android-owned bitmap storage backing the portable KiriKiriZ LayerBitmapIntf.
 
 #include "tjsCommHead.h"
-#include "LayerBitmapImpl.h"
 #include "LayerBitmapIntf.h"
 #include "BitmapInfomation.h"
 
