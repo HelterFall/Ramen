@@ -43,11 +43,11 @@ jobs:
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1"
 
-      - name: Run local unit tests
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
-
       - name: Build Android APK and link native libraries
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Run local unit tests
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
 
       - name: Enable KVM group permissions
         run: |
