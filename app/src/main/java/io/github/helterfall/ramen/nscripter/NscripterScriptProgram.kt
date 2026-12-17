@@ -23,7 +23,7 @@ data class NscripterScriptProgram(
             "quake", "quakey", "quakex", "print", "windowback", "windoweffect",
             "setwindow", "btn", "spbtn", "cellcheckspbtn", "exbtn", "exbtn_d", "btnwait", "btnwait2",
             "textbtnwait", "csel", "rmenu", "dwave", "dwaveloop", "dwavestop",
-            "stop", "numalias", "intlimit", "add", "if", "for", "next", "goto",
+            "stop", "numalias", "intlimit", "add", "sub", "itoa", "if", "for", "next", "goto",
             "gosub", "return", "wait", "caption", "game", "end", "nsa",
             "savefileexist", "savenumber", "saveon", "savetime",
             "mov", "jumpb", "jumpf", "btndef", "erasetextwindow",
