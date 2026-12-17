@@ -216,6 +216,10 @@ class YurisYpfArchiveParserTest {
                 assertEquals(0xEC, bytes[0x24].toInt() and 0xFF) // 13 -> 0x13 -> complement
                 assertEquals(0xE8, bytes[0x24 + 5 + 13 + 18].toInt() and 0xFF) // 23 unchanged
                 assertEquals(0xDF, bytes[0x24 + 5 + 13 + 18 + 5 + 23 + 18].toInt() and 0xFF) // 32 unchanged
+                assertEquals(
+                    0xD4,
+                    bytes[0x24 + 5 + 13 + 18 + 5 + 23 + 18 + 5 + 32 + 18].toInt() and 0xFF
+                ) // 43 (0x2B) unchanged
             }
         } finally {
             file.delete()
