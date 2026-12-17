@@ -111,9 +111,10 @@ object NscripterImageTagParser {
         if (value.isBlank()) throw IOException("NScripter image tag has no image filename.")
 
         return NscripterImageTag(
-            fileName = value,
+            // Normalize Windows separators before the resolver/cache sees the path.
+            fileName = value.replace('\\', '/'),
             transparency = mode,
-            maskFile = mask,
+            maskFile = mask?.replace('\\', '/'),
             colorKey = colorKey,
             cellCount = cells,
             frameDurationsMillis = durations,

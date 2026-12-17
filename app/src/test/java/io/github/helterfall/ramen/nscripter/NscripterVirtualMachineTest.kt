@@ -462,6 +462,7 @@ class NscripterVirtualMachineTest {
             selectcolor "#ffff00", "#ffffff"
             btn 1, "OK", 10, 10, 100, 40
             spbtn 2, 3
+            cellcheckspbtn 2, 4
             exbtn 2, 3, "P2"
             btnwait2 %0
             exbtn_d "C2"
@@ -1234,6 +1235,41 @@ class NscripterVirtualMachineTest {
         assertTrue((wait as NscripterVmYield.ButtonWait).scene.sprites.single { it.number == 2 }.visible)
         assertEquals(7, (wait as NscripterVmYield.ButtonWait).scene.buttons.single().buttonNumber)
         assertEquals(2, (wait as NscripterVmYield.ButtonWait).scene.buttons.single().spriteNumber)
+    }
+
+    @Test
+    fun cellcheckspbtnUsesNormalizedAnimatedSpritePathAndOnlyRegistersMultiCellSprites() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsp 149, ":a/2,0,3;system\chapters\chap01.bmp", 150, 100
+            cellcheckspbtn 149, 1
+            lsp 150, ":cchapters\single.bmp", 200, 100
+            cellcheckspbtn 150, 2
+            btnwait %selected
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        val animated = scene.sprites.single { it.number == 149 }
+        assertEquals("system/chapters/chap01.bmp", animated.image)
+        assertEquals(150, animated.x)
+        assertEquals(100, animated.y)
+        assertEquals(2, animated.cellCount)
+        assertEquals(listOf(0, 0), animated.frameDurationsMillis)
+        assertEquals(3, animated.loopMode)
+        assertEquals(listOf(1), scene.buttons.map { it.buttonNumber })
+        assertEquals(149, scene.buttons.single().spriteNumber)
+        assertEquals(150, scene.buttons.single().x)
+        assertEquals(100, scene.buttons.single().y)
+
+        vm.acceptButton(1)
+        assertTrue(vm.snapshot().buttons.isEmpty())
+        assertTrue(vm.resume() is NscripterVmYield.Finished)
     }
 
     @Test

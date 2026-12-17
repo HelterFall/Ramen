@@ -26,6 +26,16 @@ class NscripterImageTagParserTest {
         assertEquals(1, parsed.loopMode)
     }
 
+    @Test fun parsesWindowsPathForAnimatedSpriteButtons() {
+        val parsed = NscripterImageTagParser.parse(
+            ":a/2,0,3;system\\chapters\\chap01.bmp"
+        )
+        assertEquals("system/chapters/chap01.bmp", parsed.fileName)
+        assertEquals(2, parsed.cellCount)
+        assertEquals(listOf(0, 0), parsed.frameDurationsMillis)
+        assertEquals(3, parsed.loopMode)
+    }
+
     @Test fun rejectsInvalidCellCountAndLoopMode() {
         listOf(":a/0,100,0;hero.png", ":a/257,100,0;hero.png", ":a/2,100,4;hero.png")
             .forEach { input ->

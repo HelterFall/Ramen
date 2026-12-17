@@ -21,7 +21,7 @@ data class NscripterScriptProgram(
         val supportedCommands = setOf(
             "bg", "lsp", "lsph", "lsp2", "msp", "msp2", "csp", "csp2",
             "quake", "quakey", "quakex", "print", "windowback", "windoweffect",
-            "setwindow", "btn", "spbtn", "exbtn", "exbtn_d", "btnwait", "btnwait2",
+            "setwindow", "btn", "spbtn", "cellcheckspbtn", "exbtn", "exbtn_d", "btnwait", "btnwait2",
             "textbtnwait", "csel", "rmenu", "dwave", "dwaveloop", "dwavestop",
             "stop", "numalias", "intlimit", "add", "if", "for", "next", "goto",
             "gosub", "return", "wait", "caption", "game", "end", "nsa",

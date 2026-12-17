@@ -24,6 +24,61 @@ class NscripterGameDetectorTest {
     }
 
     @Test
+    fun detectsNarcissuLayoutWithNscriptDatAndArcNsa() {
+        val root = Files.createTempDirectory("narcissu-detection").toFile()
+        try {
+            File(root, "nscript.dat").writeBytes(byteArrayOf(1, 2, 3))
+            File(root, "arc.nsa").writeBytes(byteArrayOf(1, 2, 3))
+
+            val result = VisualNovelDetector().detect(root)
+
+            assertEquals("nscripter", result.engineId)
+            assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
+            assertEquals(true, result.evidence.contains("arc.nsa"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun detectsPlainTextEntryWithSarAndNumberedNsaArchives() {
+        val root = Files.createTempDirectory("nscripter-sar-layout").toFile()
+        try {
+            File(root, "0.txt").writeText("*start\\nend\\n")
+            File(root, "arc.sar").writeBytes(byteArrayOf(1, 2, 3))
+            File(root, "arc2.nsa").writeBytes(byteArrayOf(1, 2, 3))
+
+            val result = VisualNovelDetector().detect(root)
+
+            assertEquals("nscripter", result.engineId)
+            assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
+            assertEquals(true, result.evidence.contains("arc.sar"))
+            assertEquals(true, result.evidence.contains("arc2.nsa"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun recognizesExeKeyedNscriptAlongsideResourceArchivesAsUnsupported() {
+        val root = Files.createTempDirectory("nscripter-exe-keyed-detection").toFile()
+        try {
+            File(root, "nscript.___").writeBytes(byteArrayOf(1, 2, 3))
+            File(root, "arc.nsa").writeBytes(byteArrayOf(1, 2, 3))
+            File(root, "arc.sar").writeBytes(byteArrayOf(1, 2, 3))
+
+            val result = VisualNovelDetector().detect(root)
+
+            assertEquals("nscripter", result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+            assertEquals(true, result.evidence.contains("arc.nsa"))
+            assertEquals(true, result.evidence.contains("arc.sar"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun doesNotTreatNumberedSegmentsAsRootEntryScripts() {
         assertNotNscripterMarker("17.txt")
         assertNotNscripterMarker("01.txt")

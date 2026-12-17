@@ -605,6 +605,21 @@ class NscripterVirtualMachine internal constructor(
                     scene = scene.copy(buttons = scene.buttons.filterNot { it.buttonNumber == id } +
                         NscripterHotspot(id, sprite.x, sprite.y, -1, -1, spriteNo))
                 }
+                "cellcheckspbtn" -> {
+                    requireArgs(instruction, args, 2)
+                    val spriteNo = value(args[0])
+                    val id = value(args[1])
+                    val sprite = scene.sprites.firstOrNull { it.number == spriteNo }
+                        ?: throw IOException("cellcheckspbtn references missing sprite " + spriteNo)
+                    val remainingButtons = scene.buttons.filterNot { it.buttonNumber == id }
+                    scene = scene.copy(
+                        buttons = if (sprite.cellCount >= 2) {
+                            remainingButtons + NscripterHotspot(id, sprite.x, sprite.y, -1, -1, spriteNo)
+                        } else {
+                            remainingButtons
+                        }
+                    )
+                }
                 "exbtn" -> {
                     requireArgs(instruction, args, 3)
                     val spriteNo = value(args[0])

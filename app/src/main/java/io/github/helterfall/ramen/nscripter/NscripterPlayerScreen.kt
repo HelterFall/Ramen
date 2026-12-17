@@ -359,6 +359,9 @@ fun NscripterPlayerScreen(
 
             if (displayScene.buttonWaitActive || displayScene.textButtonWaitActive) {
                 displayScene.buttons.forEach { button ->
+                    val buttonInteraction = remember(button.buttonNumber) { MutableInteractionSource() }
+                    val buttonHovered = buttonInteraction.collectIsHoveredAsState().value
+                    val buttonPressed = buttonInteraction.collectIsPressedAsState().value
                     val sourceBitmap = remember(button.buttonImage, resources) {
                         if (button.spriteNumber == null) {
                             button.buttonImage?.let { resources?.loadBitmap(it) }
@@ -390,8 +393,16 @@ fun NscripterPlayerScreen(
                     if (spriteBitmap != null) {
                         DisposableEffect(spriteBitmap) { onDispose { spriteBitmap.recycleIfNeeded() } }
                     }
+                    // A sprite button's hit target covers one visible cell, not the
+                    // complete horizontal spritesheet used by the renderer.
+                    val spriteCellCount = if (spriteBitmap != null && sprite != null) {
+                        sprite.cellCount.coerceIn(1, spriteBitmap.width.coerceAtLeast(1))
+                    } else 1
+                    val spriteCellWidth = spriteBitmap?.let {
+                        (it.width / spriteCellCount).coerceAtLeast(1)
+                    }
                     val width = if (button.width > 0) button.width
-                        else spriteBitmap?.width ?: buttonBitmap?.width ?: 1
+                        else spriteCellWidth ?: buttonBitmap?.width ?: 1
                     val height = if (button.height > 0) button.height
                         else spriteBitmap?.height ?: buttonBitmap?.height ?: 1
                     Box(
@@ -404,10 +415,18 @@ fun NscripterPlayerScreen(
                                 width = maxWidth * (width.toFloat() / screenWidth.coerceAtLeast(1)),
                                 height = maxHeight * (height.toFloat() / screenHeight.coerceAtLeast(1))
                             )
-                            .clickable { onButton(button.buttonNumber) },
+                            .hoverable(interactionSource = buttonInteraction)
+                            .clickable(
+                                interactionSource = buttonInteraction,
+                                indication = null,
+                                onClick = { onButton(button.buttonNumber) }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (buttonBitmap != null) {
+                        // btndef supplies the hover/pressed artwork. Drawing it
+                        // continuously overlays the off-state background (often
+                        // menu_off.bmp), duplicating and shifting the menu image.
+                        if (buttonBitmap != null && (buttonHovered || buttonPressed)) {
                             Image(
                                 bitmap = buttonBitmap.asImageBitmap(),
                                 contentDescription = "NScripter button " + button.buttonNumber,
@@ -419,7 +438,7 @@ fun NscripterPlayerScreen(
                             Text(button.label, color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
-    
+                }
             }
 
             }

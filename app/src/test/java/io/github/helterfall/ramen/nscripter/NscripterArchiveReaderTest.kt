@@ -154,6 +154,40 @@ class NscripterArchiveReaderTest {
         }
     }
 
+    @Test
+    fun resolvesLooseAssetWithWindowsStyleSeparators() {
+        val directory = Files.createTempDirectory("nscripter-loose-path").toFile()
+        try {
+            val payload = byteArrayOf(7, 8, 9)
+            val asset = File(directory, "system/chapters/chap01.bmp")
+            asset.parentFile?.mkdirs()
+            asset.writeBytes(payload)
+
+            NscripterResourceRepository(directory, File(directory, "cache")).use { resources ->
+                assertArrayEquals(payload, resources.readAsset("system\\chapters\\chap01.bmp"))
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolvesSarEntryWithWindowsStyleSeparators() {
+        val directory = Files.createTempDirectory("nscripter-sar-windows-path").toFile()
+        try {
+            val payload = byteArrayOf(11, 12, 13)
+            File(directory, "arc.sar").writeBytes(
+                createSar("system/chapters/chap01.bmp", payload)
+            )
+
+            NscripterResourceRepository(directory, File(directory, "cache")).use { resources ->
+                assertArrayEquals(payload, resources.readAsset("system\\chapters\\chap01.bmp"))
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun createSar(name: String, payload: ByteArray): ByteArray {
         val encodedName = name.toByteArray(Charset.forName("Shift_JIS"))
         val baseOffset = 6 + encodedName.size + 1 + 8

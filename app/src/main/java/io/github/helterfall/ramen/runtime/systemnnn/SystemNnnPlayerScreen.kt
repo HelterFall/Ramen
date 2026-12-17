@@ -215,7 +215,7 @@ fun SystemNnnPlayerScreen(
         .coerceIn(0, gradationLogicalHeight)
     val gradationSpanY = (state.screenEffectParameters.getOrNull(16) ?: gradationLogicalHeight)
         .coerceIn(0, gradationLogicalHeight - gradationStartY)
-    if (gradationRuntimeShader != null) {
+    if (Build.VERSION.SDK_INT >= 33 && gradationRuntimeShader != null) {
         val duration = (state.screenEffectParameters.firstOrNull() ?: 20).coerceIn(1, 9_999)
         val (startColor, endColor) = SystemNnnNativeEffectRenderer.gradationEndpointColors(
             screenEffectFrame, duration, state.screenEffectParameters
@@ -236,8 +236,12 @@ fun SystemNnnPlayerScreen(
         )
     }
     val gradationRenderEffect = remember(gradationRuntimeShader) {
-        gradationRuntimeShader?.let {
-            runCatching { AndroidRenderEffect.createRuntimeShaderEffect(it, "content") }.getOrNull()
+        if (Build.VERSION.SDK_INT >= 33) {
+            gradationRuntimeShader?.let {
+                runCatching { AndroidRenderEffect.createRuntimeShaderEffect(it, "content") }.getOrNull()
+            }
+        } else {
+            null
         }
     }
     val gradationComposeRenderEffect = remember(gradationRenderEffect) {

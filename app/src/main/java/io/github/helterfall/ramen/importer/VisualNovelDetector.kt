@@ -58,6 +58,14 @@ class VisualNovelDetector {
                 "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
             )
         }
+        // Archive names are corroborating evidence for a recognized root script,
+        // not standalone engine signatures (many unrelated games use .nsa/.sar).
+        val rootResourceArchives = files.filter { path ->
+            !path.contains('/') && (
+                path == "arc.sar" || path == "arc.nsa" || STANDARD_NSA_PATTERN.matches(path)
+            )
+        }.distinct().sorted()
+        val archiveEvidence = rootResourceArchives.joinToString()
         val protectedNscripterMarker = files.firstOrNull { path ->
             path == "nscript.___" || path == "onscript.nt3" ||
                 path == "arc.___" || ENCRYPTED_NSA_PATTERN.matches(path)
@@ -68,7 +76,8 @@ class VisualNovelDetector {
                 engineLabel = "NScripter / ONScripter (обнаружен защищённый формат)",
                 compatibilityStatus = "DETECTED_UNSUPPORTED",
                 evidence = "Found '$protectedNscripterMarker'; this executable-keyed or NT3/archive variant " +
-                    "is recognized but not decoded by the current runtime."
+                    "is recognized but not decoded by the current runtime." +
+                    if (archiveEvidence.isNotBlank()) " Resource archives: $archiveEvidence." else ""
             )
         }
 
@@ -77,9 +86,10 @@ class VisualNovelDetector {
                 engineId = "nscripter",
                 engineLabel = "NScripter / ONScripter (встроенный плеер доступен)",
                 compatibilityStatus = "PARSER_AVAILABLE",
-                evidence = "Found NScripter marker '$rootEntryScript'. UTF-8 script decoding, " +
-                    "NSA/SPB resource loading and the native player entry point are available; " +
-                    "per-command compatibility depends on the game script."
+                evidence = "Found NScripter marker '$rootEntryScript'. " +
+                    (if (archiveEvidence.isNotBlank()) "Found resource archives: $archiveEvidence. " else "") +
+                    "UTF-8 script decoding, SAR/NSA/SPB resource loading and the native player entry point " +
+                    "are available; per-command compatibility depends on the game script."
             )
         }
 
@@ -159,5 +169,6 @@ class VisualNovelDetector {
         private const val MAX_SCAN_DEPTH = 4
         private const val MAX_SCANNED_FILES = 10_000
         private val ENCRYPTED_NSA_PATTERN = Regex("^arc[1-9]\\.___$")
+        private val STANDARD_NSA_PATTERN = Regex("^arc[1-9]\\.nsa$")
     }
 }
