@@ -26,7 +26,7 @@
 #include "SystemIntf.h"
 #include "StorageImpl.h"
 #include "AndroidTvpStubs.h"
-#include "tvp_android/visual/WindowImpl.h"
+#include "tvp_android/visual/AndroidTouch.h"
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) {
     TVPAndroidSetJavaVm(vm);

@@ -149,6 +149,6 @@ private:
 };
 
 tTJSNativeClass *TVPCreateNativeClass_Window();
-void TVPAndroidDispatchTouch(tjs_int action, tjs_real x, tjs_real y, tjs_uint32 pointerId);
+#include "AndroidTouch.h"
 
 #endif
