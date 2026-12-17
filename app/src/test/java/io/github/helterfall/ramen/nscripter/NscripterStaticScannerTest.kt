@@ -166,6 +166,25 @@ class NscripterStaticScannerTest {
     }
 
     @Test
+    fun scansZeroUtfAsTheRootEntryScript() {
+        val root = Files.createTempDirectory("nscripter-utf-static-scan").toFile()
+        try {
+            File(root, "0.utf").writeText(
+                "*start\\nbg \\\"scene.bmp\\\",1\\nend\\n",
+                Charsets.UTF_8
+            )
+
+            val report = NscripterStaticScanner().scan(root)
+
+            assertEquals(listOf("0.utf"), report.scriptFiles)
+            assertEquals(1, report.commandCounts["bg"])
+            assertTrue(report.parseErrors.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun archiveScriptLikeFilesAreNotMistakenForRootEntryScripts() {
         val root = Files.createTempDirectory("nscripter-archive-script-is-resource-only").toFile()
         try {
