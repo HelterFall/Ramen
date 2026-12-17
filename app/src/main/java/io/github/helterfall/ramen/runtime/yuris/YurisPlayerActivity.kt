@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.media.MediaPlayer
+import android.widget.Toast
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -609,9 +610,12 @@ class YurisPlayerActivity : ComponentActivity() {
     }
 
     private fun copyDiagnostics() {
-        val logText = uiState.value.diagnosticLog.ifBlank { diagnostics.render() }
+        val logText = diagnostics.render().ifBlank {
+            uiState.value.diagnosticLog.ifBlank { "Диагностический отчёт пока пуст." }
+        }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("YU-RIS diagnostics", logText))
+        Toast.makeText(this, "Диагностический лог скопирован", Toast.LENGTH_SHORT).show()
     }
 
     private fun findAsset(rawName: String): File {
@@ -785,17 +789,14 @@ private fun YurisPlayerScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Ошибка запуска / выполнения", color = Color(0xFFF2B766), fontWeight = FontWeight.Bold)
-                        Text(state.error, color = Color(0xFFF4F1EA), fontSize = 16.sp)
-                        Text("Диагностический лог", color = Color(0xFFF2B766), fontWeight = FontWeight.SemiBold)
+                        Text(state.status, color = Color(0xFFF2B766), fontWeight = FontWeight.Bold)
                         Text(
-                            state.diagnosticLog.ifBlank { "Диагностика пока пуста." },
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
-                            color = Color(0xFFD3D7DF),
-                            fontSize = 10.sp
+                            "Возникла ошибка. Скопируйте диагностический лог, чтобы посмотреть подробности.",
+                            color = Color(0xFFF4F1EA),
+                            fontSize = 14.sp
                         )
                         Button(onClick = onCopyDiagnostics, modifier = Modifier.fillMaxWidth()) {
-                            Text("Скопировать диагностику")
+                            Text("Скопировать диагностический лог")
                         }
                     }
                 } else if (state.message.isNotEmpty()) {
