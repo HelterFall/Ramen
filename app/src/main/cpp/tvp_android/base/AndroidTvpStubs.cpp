@@ -10,6 +10,8 @@
 #include "MsgIntf.h"
 
 #include <algorithm>
+#include <cwctype>
+#include <stdexcept>
 #include <memory>
 #include <string>
 #include <vector>
