@@ -39,7 +39,7 @@ class YurisYsvrParserTest {
         assertEquals(listOf(2L, 3L), table.variables[0].dimensions)
         assertEquals(42L, table.variables[0].initialInteger)
         val store = YurisVariableStore(table)
-        assertEquals(42.0, store.get(YurisVariableStore.NUMBER_TAG, 12).asNumber(), 0.0)
+        assertEquals(42.0, store.get(YurisVariableStore.NUMBER_TAG, 12, listOf(0, 0)).asNumber(), 0.0)
         assertEquals("hello", store.get(YurisVariableStore.STRING_TAG, 14).asString())
     }
 

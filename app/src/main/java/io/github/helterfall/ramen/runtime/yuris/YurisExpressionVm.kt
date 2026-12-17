@@ -163,8 +163,26 @@ class YurisVariableStore(
             val tag = parts[0].toIntOrNull(16) ?: return@forEach
             val id = parts[1].toIntOrNull() ?: return@forEach
             val index = parts[2].toIntOrNull() ?: return@forEach
-            val array = arrays[YurisVariableKey(normalizeTag(tag), id)] ?: return@forEach
-            if (index !in array.values.indices || encoded.isEmpty()) return@forEach
+            if (index < 0 || index.toLong() >= MAX_RUNTIME_ARRAY_ELEMENTS || encoded.isEmpty()) return@forEach
+            val key = YurisVariableKey(normalizeTag(tag), id)
+            var array = arrays[key]
+            if (array == null) {
+                val type = if (key.tag == STRING_TAG) YurisVariableType.STRING else YurisVariableType.FLOAT
+                val dimensions = if (index == 0) emptyList() else listOf(index.toLong() + 1L)
+                val defaultValue = if (type == YurisVariableType.STRING) YurisValue.EMPTY else YurisValue.ZERO
+                val valuesForSlot = MutableList(index + 1) { defaultValue }
+                val definition = YurisVariableDefinition(
+                    scope = SCOPE_LOCAL,
+                    scopeExtension = null,
+                    scriptId = 0,
+                    variableId = id,
+                    type = type,
+                    dimensions = dimensions
+                )
+                array = YurisVariableArray(definition, valuesForSlot)
+                arrays[key] = array
+            }
+            if (index !in array.values.indices) return@forEach
             array.values[index] = if (encoded[0] == 'S') {
                 YurisValue.StringValue(encoded.substring(1))
             } else {
