@@ -96,6 +96,7 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
 
             localRuntime = KirikiriNativeRuntime()
             runtime = localRuntime
+            localRuntime.attachSurface(surface)
             localRuntime.mountGameDirectory(gameRoot)
 
             val archive = findCandidateXp3(gameRoot)
