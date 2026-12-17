@@ -188,7 +188,7 @@ ramen_patch_upstream_file(
 # uses TVPToActualColor/TVPFromActualColor supplied by its platform adapter.
 ramen_patch_upstream_file(
     "visual/LayerIntf.cpp"
-    "#include "TVPColor.h""
+    "#include \"TVPColor.h\""
     ""
     "remove the Win32 GDI colour helper from the shared layer interface"
 )
@@ -198,7 +198,7 @@ ramen_patch_upstream_file(
 # and disconnect callback that depends on its Win32-only leaf class.
 ramen_patch_upstream_file(
     "visual/WindowIntf.cpp"
-    "#include "VideoOvlIntf.h""
+    "#include \"VideoOvlIntf.h\""
     ""
     "do not include the desktop VideoOverlay platform implementation"
 )
