@@ -854,7 +854,6 @@ add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/EventIntf.cpp"
-    "${kirikiri_upstream_SOURCE_DIR}/msg/MsgIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/ComplexRect.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/ResampleImage.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/WeightFunctor.cpp"
@@ -866,6 +865,7 @@ add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/visual/FontSystem.cpp"
     tvp_android/base/SystemImpl.cpp
     tvp_android/base/SystemServices.cpp
+    tvp_android/msg/AndroidMessageCatalog.cpp
     tvp_android/base/StorageImpl.cpp
     tvp_android/base/ScriptMgnImpl.cpp
     tvp_android/base/AndroidTvpStubs.cpp
