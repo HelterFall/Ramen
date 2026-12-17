@@ -9,7 +9,7 @@ import java.io.IOException
 
 data class YurisVirtualFileSystemMount(
     /**
-     * Search precedence: loose game files, standalone YPF archives (for example pac/*.ypf),
+     * Search precedence: loose game files, standalone YPF archives in the pac directory,
      * then YPF overlays embedded in executable files. Earlier roots win on duplicate paths.
      */
     val roots: List<File>,
