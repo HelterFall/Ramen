@@ -741,7 +741,6 @@ target_compile_options(kirikiri_tjs2 PRIVATE
 add_library(kirikiri_tlg STATIC
     "${kirikiri_upstream_SOURCE_DIR}/visual/LoadTLG.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/tvpgl.c"
-    tlg_portable_compat/tlg_message_stubs.cpp
 )
 target_include_directories(kirikiri_tlg
     BEFORE PRIVATE
