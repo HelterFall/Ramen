@@ -176,7 +176,7 @@ class YurisYstbHeaderParser(
     companion object {
         private const val HEADER_SIZE_BYTES = 0x20L
         private const val BYTES_PER_COMMAND = 4L
-        private const val BYTES_PER_ARGUMENT = 12L
+        private const val BYTES_PER_ARGUMENT = 3L * 4L // Three little-endian DWORDs per argument record.
         private const val VERSION_300 = 300L
         private const val DEFAULT_MAX_COMMAND_COUNT = 2_000_000L
         private val MAGIC = byteArrayOf('Y'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte(), 'B'.code.toByte())

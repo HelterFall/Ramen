@@ -48,12 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import io.github.helterfall.ramen.inspection.FileRandomAccessSource
 import io.github.helterfall.ramen.inspection.ImageEncoding
 import io.github.helterfall.ramen.inspection.YurisAssetDecoder
 import io.github.helterfall.ramen.inspection.YurisDecodedAsset
 import io.github.helterfall.ramen.inspection.YurisYcgDecoder
-import io.github.helterfall.ramen.inspection.YurisYpfArchiveParser
 import io.github.helterfall.ramen.library.GameRecord
 import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
@@ -69,6 +67,7 @@ import io.github.helterfall.ramen.runtime.resources.AndroidYurisAudioDataSource
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisImageDecoder
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -115,7 +114,7 @@ class YurisPlayerActivity : ComponentActivity() {
     private var runtime: YurisProjectVm? = null
     private var saveStore: YurisSaveStore? = null
     private var gameTitle: String = "YU-RIS"
-    private var assetRoots: List<File> = emptyList()
+    private var assetResources: Map<String, YurisMountedResource> = emptyMap()
     private var bgmPlayer: MediaPlayer? = null
     private val effectPlayers = mutableListOf<MediaPlayer>()
     private val audioSources = mutableListOf<AndroidYurisAudioDataSource>()
@@ -168,9 +167,9 @@ class YurisPlayerActivity : ComponentActivity() {
 
         worker.execute {
             runCatching { prepareRuntime(gameDirectory, game.id) }
-                .onSuccess { (vm, roots) ->
+                .onSuccess { (vm, resources) ->
                     runtime = vm
-                    assetRoots = roots
+                    assetResources = resources
                     mainHandler.post {
                         uiState.value = uiState.value.copy(status = "Экспериментальный YU-RIS runtime", waitingForInput = false)
                         continueExecution()
@@ -189,32 +188,33 @@ class YurisPlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun prepareRuntime(gameDirectory: File, gameId: String): Pair<YurisProjectVm, List<File>> {
+    private fun prepareRuntime(gameDirectory: File, gameId: String): Pair<YurisProjectVm, Map<String, YurisMountedResource>> {
         val mounted = YurisVirtualFileSystem(maxArchives = MAX_ARCHIVES)
             .mount(gameDirectory, cacheDir, gameId)
         diagnostics.setArchiveLog(mounted.archiveLog)
-        val roots = mounted.roots
-
-        // Merge loose files, standalone pac/*.ypf archives and executable overlays by
-        // relative path. Root order defines precedence: loose > standalone YPF > EXE overlay.
-        val filesByRelativePath = LinkedHashMap<String, File>()
-        roots.forEach { root ->
-            root.walkTopDown().maxDepth(MAX_RESOURCE_DEPTH)
-                .filter { it.isFile }
-                .forEach { file ->
-                    val relativePath = runCatching {
-                        file.relativeTo(root).invariantSeparatorsPath.lowercase()
-                    }.getOrDefault(file.name.lowercase())
-                    if (!filesByRelativePath.containsKey(relativePath)) {
-                        filesByRelativePath[relativePath] = file
-                    }
-                }
+        // Mounting returns an in-memory path index. Archive-backed records keep only
+        // offsets and packed sizes; content is decoded only when a consumer reads it.
+        val resourcesByRelativePath = LinkedHashMap<String, YurisMountedResource>()
+        mounted.resources.take(MAX_RESOURCE_FILES).forEach { resource ->
+            resourcesByRelativePath.putIfAbsent(
+                resource.relativePath.lowercase(Locale.ROOT),
+                resource
+            )
         }
-        val files = filesByRelativePath.values.take(MAX_RESOURCE_FILES)
-        fun readWithMagic(magic: String, limit: Long): List<Pair<File, ByteArray>> =
-            files.asSequence()
-                .filter { it.length() in 4..limit && hasMagic(it, magic) }
-                .mapNotNull { file -> readBounded(file, limit)?.let { file to it } }
+        val resources = resourcesByRelativePath.values.toList()
+        fun readWithMagic(magic: String, limit: Long): List<Pair<YurisMountedResource, ByteArray>> =
+            resources.asSequence()
+                .filter { resource ->
+                    resource.sizeBytes in 4..limit &&
+                        runCatching {
+                            resource.readPrefix(4).contentEquals(magic.toByteArray(Charsets.US_ASCII))
+                        }.getOrDefault(false)
+                }
+                .mapNotNull { resource ->
+                    runCatching { resource.readBytes(limit) }
+                        .getOrNull()
+                        ?.let { resource to it }
+                }
                 .toList()
 
         val yscfg = readWithMagic("YSCF", MAX_METADATA_BYTES).firstOrNull()
@@ -224,13 +224,13 @@ class YurisPlayerActivity : ComponentActivity() {
             runCatching { YurisYscfgParser().parse(yscfg.second) }
                 .onSuccess { config ->
                     diagnostics.recordMetadata(
-                        yscfg.first.name,
+                        yscfg.first.fileName,
                         "YSCF v${config.version}, ${config.screenWidth}x${config.screenHeight}, caption='${config.caption}'"
                     )
                 }
                 .onFailure { failure ->
                     diagnostics.recordMetadata(
-                        yscfg.first.name,
+                        yscfg.first.fileName,
                         "WARN: extracted but could not parse YSCF: ${failure.message ?: failure.javaClass.simpleName}"
                     )
                 }
@@ -269,17 +269,17 @@ class YurisPlayerActivity : ComponentActivity() {
         val scriptFiles = readWithMagic("YSTB", MAX_SCRIPT_BYTES).take(MAX_PROJECT_SCRIPTS)
         if (scriptFiles.isEmpty()) throw IOException("Не найден ни один YSTB-файл сценария.")
 
-        fun numericScriptId(file: File): Int? =
-            Regex("(\\d+)$").find(file.nameWithoutExtension)?.value?.toIntOrNull()
+        fun numericScriptId(resource: YurisMountedResource): Int? =
+            Regex("(\\d+)$").find(resource.fileName.substringBeforeLast('.'))?.value?.toIntOrNull()
 
         fun normalizedPath(value: String): String =
             value.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').lowercase()
 
         val modules = LinkedHashMap<Int, YurisProjectScript>()
-        scriptFiles.forEachIndexed { ordinal, (file, bytes) ->
-            val suffixId = numericScriptId(file)
+        scriptFiles.forEachIndexed { ordinal, (resource, bytes) ->
+            val suffixId = numericScriptId(resource)
             val ystlEntry = suffixId?.let { ystlTable?.script(it) }
-                ?: ystlTable?.scripts?.firstOrNull { normalizedPath(it.sourcePath) == file.nameWithoutExtension.lowercase() }
+                ?: ystlTable?.scripts?.firstOrNull { normalizedPath(it.sourcePath) == resource.fileName.substringBeforeLast('.').lowercase(Locale.ROOT) }
                 ?: ystlTable?.scripts?.getOrNull(ordinal)
             val scriptId = ystlEntry?.index ?: suffixId ?: ordinal
             if (modules.containsKey(scriptId)) {
@@ -287,16 +287,16 @@ class YurisPlayerActivity : ComponentActivity() {
             }
             val program = YurisYstbBytecodeParser().parse(bytes, commandTable)
             diagnostics.recordScriptLoaded(
-                fileName = file.name,
+                fileName = resource.fileName,
                 version = program.version,
                 instructionCount = program.instructions.size,
                 xorKey = program.encryptionKey
             )
             modules[scriptId] = YurisProjectScript(
                 scriptId = scriptId,
-                sourcePath = ystlEntry?.sourcePath ?: file.name,
+                sourcePath = ystlEntry?.sourcePath ?: resource.fileName,
                 program = program,
-                compiledFileName = file.name
+                compiledFileName = resource.fileName
             )
         }
 
@@ -329,7 +329,7 @@ class YurisPlayerActivity : ComponentActivity() {
             globalCounts = globalCounts
         )
         if (systemStart != null) vm.startAtLabel(systemStart.name)
-        return vm to roots
+        return vm to resourcesByRelativePath
     }
 
     private fun continueExecution() {
@@ -509,18 +509,18 @@ class YurisPlayerActivity : ComponentActivity() {
     }
 
     private fun loadImage(name: String): Bitmap {
-        val file = findAsset(name)
-        val bytes = readAsset(file, MAX_IMAGE_BYTES)
+        val resource = findAsset(name)
+        val bytes = readAsset(resource, MAX_IMAGE_BYTES)
         return try {
             val asset = YurisAssetDecoder(
                 ycgDecoder = YurisYcgDecoder(maxDecodedPixels = MAX_IMAGE_PIXELS, maxDecodedBytes = MAX_IMAGE_PIXELS * 4L),
                 maxStandardImagePixels = MAX_IMAGE_PIXELS
-            ).decode(file.name, bytes) as? YurisDecodedAsset.Image
+            ).decode(resource.fileName, bytes) as? YurisDecodedAsset.Image
                 ?: throw IOException("Ресурс не является изображением: " + name)
             AndroidYurisImageDecoder().decode(asset)
         } catch (failure: Exception) {
-            if (file.extension.equals("ycg", ignoreCase = true)) {
-                diagnostics.recordYcgDecodeFailure(file.name, bytes, failure)
+            if (resource.fileName.substringAfterLast('.', "").equals("ycg", ignoreCase = true)) {
+                diagnostics.recordYcgDecodeFailure(resource.fileName, bytes, failure)
             }
             throw failure
         }
@@ -529,9 +529,9 @@ class YurisPlayerActivity : ComponentActivity() {
     private fun playAudio(name: String, isBgm: Boolean) {
         worker.execute {
             runCatching {
-                val file = findAsset(name)
-                val bytes = readAsset(file, MAX_AUDIO_BYTES)
-                YurisAssetDecoder().decode(file.name, bytes) as? YurisDecodedAsset.Audio
+                val resource = findAsset(name)
+                val bytes = readAsset(resource, MAX_AUDIO_BYTES)
+                YurisAssetDecoder().decode(resource.fileName, bytes) as? YurisDecodedAsset.Audio
                     ?: throw IOException("Ресурс не является OGG/OGA: " + name)
             }.onSuccess { asset ->
                 mainHandler.post {
@@ -625,43 +625,22 @@ class YurisPlayerActivity : ComponentActivity() {
         Toast.makeText(this, "Диагностический лог скопирован", Toast.LENGTH_SHORT).show()
     }
 
-    private fun findAsset(rawName: String): File {
+    private fun findAsset(rawName: String): YurisMountedResource {
         val name = rawName.replace('\\', '/').trimStart('/')
-        if (name.isBlank() || name.split('/').any { it == ".." }) {
+        val segments = name.split('/').filter { it.isNotEmpty() && it != "." }
+        if (name.isBlank() || segments.isEmpty() || segments.any { it == ".." }) {
             throw IOException("Недопустимый путь ресурса YU-RIS.")
         }
-        assetRoots.forEach { root ->
-            val canonicalRoot = root.canonicalFile
-            val candidate = File(canonicalRoot, name).canonicalFile
-            if (candidate.toPath().startsWith(canonicalRoot.toPath()) && candidate.isFile) return candidate
-        }
-        throw IOException("Файл ресурса не найден: " + rawName)
+        val key = segments.joinToString("/").lowercase(Locale.ROOT)
+        return assetResources[key] ?: throw IOException("Файл ресурса не найден: " + rawName)
     }
 
-    private fun readAsset(file: File, limit: Long): ByteArray {
-        if (file.length() < 4L || file.length() > limit) throw IOException("Размер ресурса выходит за пределы бюджета.")
-        return file.inputStream().use { input ->
-            val bytes = input.readBytes()
-            if (bytes.size.toLong() > limit) throw IOException("Ресурс превысил лимит чтения.")
-            bytes
+    private fun readAsset(resource: YurisMountedResource, limit: Long): ByteArray {
+        if (resource.sizeBytes < 4L || resource.sizeBytes > limit) {
+            throw IOException("Размер ресурса выходит за пределы бюджета.")
         }
+        return resource.readBytes(limit)
     }
-
-    private fun hasMagic(file: File, magic: String): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val bytes = ByteArray(4)
-            var cursor = 0
-            while (cursor < 4) {
-                val read = input.read(bytes, cursor, 4 - cursor)
-                if (read < 0) return false
-                if (read > 0) cursor += read
-            }
-            bytes.contentEquals(magic.toByteArray(Charsets.US_ASCII))
-        }
-    }.getOrDefault(false)
-
-    private fun readBounded(file: File, limit: Long): ByteArray? =
-        if (file.length() !in 4..limit) null else runCatching { file.inputStream().use { it.readBytes() } }.getOrNull()
 
     override fun onPause() {
         bgmPlayer?.let { runCatching { it.pause() } }

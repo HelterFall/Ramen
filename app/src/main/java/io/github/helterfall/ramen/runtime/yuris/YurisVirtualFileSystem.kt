@@ -9,29 +9,80 @@ import java.io.IOException
 import java.util.Locale
 
 data class YurisVirtualFileSystemMount(
-    /**
-     * Search precedence: loose game files, update*.ypf patches, other standalone YPF archives,
-     * then YPF overlays embedded in executables. Earlier roots win on duplicate paths.
-     */
+    /** Original loose game directory; archive entries are exposed through [resources]. */
     val roots: List<File>,
+    /** Ordered catalog: loose files, update patches, standalone archives, executable overlays. */
+    val resources: List<YurisMountedResource>,
     val archiveLog: List<String>
 )
 
 /**
+ * File-like resource backed either by a loose file or by a range inside a YPF archive.
+ * Archive-backed payloads remain on disk until readPrefix/readBytes is called.
+ */
+class YurisMountedResource internal constructor(
+    val relativePath: String,
+    val sizeBytes: Long,
+    private val prefixReader: (Int) -> ByteArray,
+    private val contentReader: (Long) -> ByteArray
+) {
+    private var cachedSignaturePrefix: ByteArray? = null
+
+    val fileName: String
+        get() = relativePath.substringAfterLast('/')
+
+    @Throws(IOException::class)
+    fun readPrefix(maxBytes: Int): ByteArray {
+        if (maxBytes !in 0..MAX_MOUNTED_RESOURCE_PREFIX_BYTES) {
+            throw IOException("A resource prefix length is outside the supported range.")
+        }
+        if (maxBytes == 0) return ByteArray(0)
+        if (maxBytes <= 4) {
+            val cached = synchronized(this) {
+                cachedSignaturePrefix ?: prefixReader(4).also { cachedSignaturePrefix = it.copyOf() }
+            }
+            if (cached.size > 4) throw IOException("A resource reader returned an oversized signature.")
+            return cached.copyOf(minOf(maxBytes, cached.size))
+        }
+        val bytes = prefixReader(maxBytes)
+        if (bytes.size > maxBytes) throw IOException("A resource reader returned an oversized prefix.")
+        return bytes
+    }
+
+    @Throws(IOException::class)
+    fun readBytes(maxBytes: Long): ByteArray {
+        if (maxBytes < 0L || sizeBytes < 0L || sizeBytes > maxBytes ||
+            sizeBytes > Int.MAX_VALUE.toLong()
+        ) {
+            throw IOException("The resource exceeds the requested read budget.")
+        }
+        val bytes = contentReader(maxBytes)
+        if (bytes.size.toLong() != sizeBytes || bytes.size.toLong() > maxBytes) {
+            throw IOException("The resource size changed or does not match its catalog entry.")
+        }
+        return bytes
+    }
+}
+
+private const val MAX_MOUNTED_RESOURCE_PREFIX_BYTES = 64 * 1024
+
+/**
  * Mounts loose game files, standalone YPF archives and YPF archives appended to PE executables.
  *
- * Executables are never copied or modified. Embedded archives are read positionally from the
- * executable and extracted into the app cache in the same way as ordinary YPF containers.
+ * Executables are never copied or modified. Embedded and standalone archives are indexed in
+ * memory and their payloads are read positionally only when a game resource is requested.
  */
 class YurisVirtualFileSystem(
     private val maxArchives: Int = DEFAULT_MAX_ARCHIVES,
     private val maxDepth: Int = DEFAULT_MAX_DEPTH,
-    private val maxExecutables: Int = DEFAULT_MAX_EXECUTABLES
+    private val maxExecutables: Int = DEFAULT_MAX_EXECUTABLES,
+    private val maxIndexedResources: Int = DEFAULT_MAX_INDEXED_RESOURCES
 ) {
     init {
         require(maxArchives > 0) { "maxArchives must be positive." }
         require(maxDepth >= 0) { "maxDepth must not be negative." }
         require(maxExecutables > 0) { "maxExecutables must be positive." }
+        require(maxIndexedResources > 0) { "maxIndexedResources must be positive." }
     }
 
     @Throws(IOException::class)
@@ -39,14 +90,16 @@ class YurisVirtualFileSystem(
         if (!gameDirectory.isDirectory) {
             throw IOException("The YU-RIS game directory is unavailable.")
         }
-        if (!cacheDirectory.exists() && !cacheDirectory.mkdirs() && !cacheDirectory.isDirectory) {
-            throw IOException("Could not create the YU-RIS archive cache directory.")
-        }
 
-        val allArchives = gameDirectory.walkTopDown()
+        val log = mutableListOf<String>()
+        cleanupLegacyArchiveCache(cacheDirectory, gameId, log)
+
+        // Index loose files once. Archive payloads themselves are never copied to cache.
+        val allFiles = gameDirectory.walkTopDown()
             .maxDepth(maxDepth)
-            .filter { it.isFile && it.extension.equals("ypf", ignoreCase = true) }
+            .filter { it.isFile }
             .toList()
+        val allArchives = allFiles.filter { it.extension.equals("ypf", ignoreCase = true) }
         val archives = allArchives
             .sortedWith(
                 compareBy<File> { if (patchArchiveNumber(it) != null) 0 else 1 }
@@ -54,22 +107,27 @@ class YurisVirtualFileSystem(
                     .thenBy { relativeName(it, gameDirectory).lowercase(Locale.ROOT) }
             )
             .take(maxArchives)
-        val archiveRoots = mutableListOf<File>()
-        val embeddedRoots = mutableListOf<File>()
-        val log = mutableListOf<String>()
-        val parser = YurisYpfArchiveParser()
 
+        val resources = ArrayList<YurisMountedResource>(minOf(maxIndexedResources, allFiles.size + 64))
+        allFiles.take(maxIndexedResources).forEach { file ->
+            resources += createLooseResource(gameDirectory, file)
+        }
+        if (allFiles.size > maxIndexedResources) {
+            log += "WARN: resource catalog limit is $maxIndexedResources; ${allFiles.size - maxIndexedResources} loose file(s) were not indexed."
+        }
+
+        val parser = YurisYpfArchiveParser()
         log += "INFO: VFS priority is loose files > update*.ypf patches (newest first) > standalone YPF > executable overlays."
         if (allArchives.isEmpty()) {
             log += "INFO: no .ypf files found; scanning loose game files."
         } else {
-            log += "INFO: found ${allArchives.size} .ypf file(s); checking YPF\\0 signatures."
+            log += "INFO: found ${allArchives.size} .ypf file(s); indexing catalogs without extracting payloads."
         }
         if (allArchives.size > maxArchives) {
             log += "WARN: archive scan limit is $maxArchives; ${allArchives.size - maxArchives} file(s) were not scanned."
         }
 
-        archives.forEachIndexed { index, archiveFile ->
+        archives.forEach { archiveFile ->
             val relativePath = relativeName(archiveFile, gameDirectory)
             try {
                 FileRandomAccessSource(archiveFile).use { source ->
@@ -80,14 +138,13 @@ class YurisVirtualFileSystem(
                         }
                         magic.contentEquals(YPF_MAGIC) -> {
                             val archive = parser.parse(source)
-                            val destination = File(cacheDirectory, "yuris-$gameId-standalone-$index")
-                            val summary = parser.extractAll(source, archive, destination)
-                            archiveRoots += destination
+                            val availableSlots = (maxIndexedResources - resources.size).coerceAtLeast(0)
+                            val indexed = createArchiveResources(archiveFile, archive, parser, availableSlots)
+                            resources += indexed
                             log += describeArchive(
                                 name = relativePath,
                                 archive = archive,
-                                fileCount = summary.fileCount,
-                                bytes = summary.totalBytes,
+                                indexedCount = indexed.size,
                                 sourceLabel = "YPF"
                             )
                         }
@@ -104,44 +161,112 @@ class YurisVirtualFileSystem(
             }
         }
 
-        val allExecutables = gameDirectory.walkTopDown()
-            .maxDepth(maxDepth)
-            .filter { it.isFile && it.extension.equals("exe", ignoreCase = true) }
-            .toList()
-        val executables = allExecutables.take(maxExecutables)
+        val allExecutables = allFiles.filter { it.extension.equals("exe", ignoreCase = true) }
         if (allExecutables.size > maxExecutables) {
             log += "WARN: executable scan limit is $maxExecutables; ${allExecutables.size - maxExecutables} file(s) were not scanned."
         }
-
-        executables.forEachIndexed { index, executable ->
+        allExecutables.take(maxExecutables).forEach { executable ->
             val relativePath = relativeName(executable, gameDirectory)
             try {
-                FileRandomAccessSource(executable).use { source ->
-                    val embedded = findEmbeddedYpfArchive(source)
-                    if (embedded == null) {
-                        log += "INFO: $relativePath scanned; no structurally valid embedded YPF overlay found."
-                    } else {
-                        val destination = File(cacheDirectory, "yuris-$gameId-exe-$index")
-                        val summary = parser.extractAll(source, embedded.archive, destination)
-                        embeddedRoots += destination
-                        log += describeArchive(
-                            name = relativePath,
-                            archive = embedded.archive,
-                            fileCount = summary.fileCount,
-                            bytes = summary.totalBytes,
-                            sourceLabel = "embedded YPF overlay at 0x${embedded.offset.toString(16)} (${embedded.offset})"
-                        )
-                    }
+                val embedded = FileRandomAccessSource(executable).use { source ->
+                    findEmbeddedYpfArchive(source)
+                }
+                if (embedded == null) {
+                    log += "INFO: $relativePath scanned; no structurally valid embedded YPF overlay found."
+                } else {
+                    val availableSlots = (maxIndexedResources - resources.size).coerceAtLeast(0)
+                    val indexed = createArchiveResources(executable, embedded.archive, parser, availableSlots)
+                    resources += indexed
+                    log += describeArchive(
+                        name = relativePath,
+                        archive = embedded.archive,
+                        indexedCount = indexed.size,
+                        sourceLabel = "embedded YPF overlay at 0x${embedded.offset.toString(16)} (${embedded.offset})"
+                    )
                 }
             } catch (failure: Exception) {
                 log += "WARN: $relativePath executable scan failed: ${failure.message ?: failure.javaClass.simpleName}."
             }
         }
 
+        if (resources.size >= maxIndexedResources) {
+            log += "WARN: resource catalog reached its $maxIndexedResources-entry limit; remaining archive entries were not indexed."
+        }
         return YurisVirtualFileSystemMount(
-            roots = listOf(gameDirectory) + archiveRoots + embeddedRoots,
+            roots = listOf(gameDirectory),
+            resources = resources,
             archiveLog = log
         )
+    }
+
+    private fun createLooseResource(root: File, file: File): YurisMountedResource {
+        val path = relativeName(file, root)
+        return YurisMountedResource(
+            relativePath = path,
+            sizeBytes = file.length(),
+            prefixReader = { maxBytes ->
+                val length = minOf(maxBytes.toLong(), file.length()).toInt()
+                val prefix = ByteArray(length)
+                if (length > 0) {
+                    FileRandomAccessSource(file).use { source -> source.readFullyAt(0L, prefix) }
+                }
+                prefix
+            },
+            contentReader = { maxBytes ->
+                val currentSize = file.length()
+                if (currentSize > maxBytes || currentSize > Int.MAX_VALUE.toLong()) {
+                    throw IOException("The loose resource exceeds the requested read budget.")
+                }
+                file.readBytes()
+            }
+        )
+    }
+
+    private fun createArchiveResources(
+        archiveFile: File,
+        archive: YurisYpfArchive,
+        parser: YurisYpfArchiveParser,
+        availableSlots: Int
+    ): List<YurisMountedResource> {
+        val resources = ArrayList<YurisMountedResource>(minOf(availableSlots, archive.entries.size))
+        val seen = HashSet<String>()
+        archive.entries.forEach { entry ->
+            val relativePath = parser.normalizeEntryName(entry.name)
+            if (!seen.add(relativePath.lowercase(Locale.ROOT))) {
+                throw IOException("The YPF archive contains duplicate file paths.")
+            }
+            if (resources.size < availableSlots) {
+                resources += YurisMountedResource(
+                    relativePath = relativePath,
+                    sizeBytes = entry.uncompressedSizeBytes,
+                    prefixReader = { prefixBytes ->
+                        FileRandomAccessSource(archiveFile).use { source ->
+                            parser.readEntryPrefix(source, entry, prefixBytes)
+                        }
+                    },
+                    contentReader = { maxBytes ->
+                        FileRandomAccessSource(archiveFile).use { source ->
+                            parser.readEntryBytes(source, entry, maxBytes)
+                        }
+                    }
+                )
+            }
+        }
+        return resources
+    }
+
+    private fun cleanupLegacyArchiveCache(cacheDirectory: File, gameId: String, log: MutableList<String>) {
+        if (!cacheDirectory.isDirectory) return
+        val prefixes = listOf("yuris-$gameId-standalone-", "yuris-$gameId-exe-")
+        cacheDirectory.listFiles().orEmpty()
+            .filter { child -> prefixes.any { child.name.startsWith(it) } }
+            .forEach { child ->
+                if (child.deleteRecursively()) {
+                    log += "INFO: removed legacy expanded archive cache '${child.name}'."
+                } else {
+                    log += "WARN: could not remove legacy expanded archive cache '${child.name}'."
+                }
+            }
     }
 
     private data class EmbeddedYpfArchive(
@@ -293,12 +418,11 @@ class YurisVirtualFileSystem(
     private fun describeArchive(
         name: String,
         archive: YurisYpfArchive,
-        fileCount: Int,
-        bytes: Long,
+        indexedCount: Int,
         sourceLabel: String
     ): String =
         "OK: $name — $sourceLabel, YPF v${archive.version}, ${archive.entries.size} entries; " +
-            "extracted $fileCount file(s), $bytes bytes; name XOR 0x${archive.nameXorKey.toString(16).padStart(2, '0')}."
+            "indexed $indexedCount path(s), payloads read lazily; name XOR 0x${archive.nameXorKey.toString(16).padStart(2, '0')}."
 
     private fun patchArchiveNumber(file: File): Long? {
         val match = UPDATE_ARCHIVE_PATTERN.matchEntire(file.nameWithoutExtension) ?: return null
@@ -353,6 +477,7 @@ class YurisVirtualFileSystem(
         private const val DEFAULT_MAX_ARCHIVES = 24
         private const val DEFAULT_MAX_DEPTH = 3
         private const val DEFAULT_MAX_EXECUTABLES = 12
+        private const val DEFAULT_MAX_INDEXED_RESOURCES = 30_000
         private const val MAX_EXECUTABLE_SCAN_BYTES = 256L * 1024L * 1024L
         private const val MAX_YPF_CANDIDATES = 128
         private const val SEARCH_CHUNK_BYTES = 64L * 1024L

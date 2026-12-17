@@ -611,7 +611,7 @@ class YurisYstbBytecodeParser(
         private const val MAX_OPERANDS_PER_COMMAND = 255
         private const val MAX_EXPRESSION_INSTRUCTIONS = 1_000_000
         private const val COMMAND_RECORD_BYTES = 4
-        private const val ARGUMENT_DESCRIPTOR_BYTES = 12
+        private const val ARGUMENT_DESCRIPTOR_BYTES = 3 * 4 // Three DWORDs: packed tags, expression size, expression offset.
         private const val LEGACY_COMMAND_HEADER_BYTES = 6
         private const val EXPRESSION_INSTRUCTION_HEADER_BYTES = 3
         private const val VERSION_290 = 290L

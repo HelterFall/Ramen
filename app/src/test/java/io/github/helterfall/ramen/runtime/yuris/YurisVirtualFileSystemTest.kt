@@ -15,7 +15,7 @@ import org.junit.Test
 
 class YurisVirtualFileSystemTest {
     @Test
-    fun skipsEmptyAndNonYpfFilesButMountsAndExtractsVersion490Archive() {
+    fun skipsInvalidYpfFilesAndLazilyReadsVersion490Archive() {
         val game = Files.createTempDirectory("ramen-yuris-v490-game").toFile()
         val cache = Files.createTempDirectory("ramen-yuris-v490-cache").toFile()
         val customNameKey = 0xA7
@@ -28,6 +28,8 @@ class YurisVirtualFileSystemTest {
         try {
             File(game, "empty.ypf").writeBytes(byteArrayOf())
             File(game, "helper.ypf").writeBytes("not an archive".toByteArray(Charsets.US_ASCII))
+            val oldExpandedCache = File(cache, "yuris-v490-test-standalone-0").also { it.mkdirs() }
+            File(oldExpandedCache, "stale.bin").writeBytes(ByteArray(16))
             File(game, "main-data.ypf").writeBytes(
                 createArchive490(
                     nameXorKey = customNameKey,
@@ -40,19 +42,22 @@ class YurisVirtualFileSystemTest {
 
             val mounted = YurisVirtualFileSystem().mount(game, cache, "v490-test")
 
-            assertEquals(2, mounted.roots.size)
+            assertEquals(1, mounted.roots.size)
             assertTrue(mounted.archiveLog.any { it.contains("empty.ypf") && it.contains("WARN") })
             assertTrue(mounted.archiveLog.any { it.contains("helper.ypf") && it.contains("WARN") })
             assertTrue(mounted.archiveLog.any {
                 it.contains("main-data.ypf") && it.contains("YPF v490") && it.contains("0xa7")
             })
 
-            val extracted = mounted.roots.last()
-            val extractedScript = File(extracted, "scenario/main.ystb").readBytes()
-            val extractedConfig = File(extracted, "yscfg.ybn").readBytes()
+            val scriptResource = mounted.resources.first { it.relativePath == "scenario/main.ystb" }
+            val configResource = mounted.resources.first { it.relativePath == "yscfg.ybn" }
+            val extractedScript = scriptResource.readBytes(1024)
+            val extractedConfig = configResource.readBytes(1024)
+            assertTrue(scriptResource.readPrefix(4).contentEquals("YSTB".toByteArray(Charsets.US_ASCII)))
             assertTrue(extractedScript.contentEquals(script))
             assertTrue(extractedConfig.contentEquals(config))
             assertEquals(490L, YurisYstbHeaderParser().parse(extractedScript).version)
+            assertTrue(cache.listFiles().orEmpty().isEmpty())
 
             val parsedConfig = YurisYscfgParser().parse(extractedConfig)
             assertEquals(490L, parsedConfig.version)
@@ -103,20 +108,18 @@ class YurisVirtualFileSystemTest {
             )
 
             val mounted = YurisVirtualFileSystem().mount(game, cache, "v474-patch")
-            assertEquals(14, mounted.roots.size) // loose directory plus all 13 archives
+            assertEquals(1, mounted.roots.size)
             assertEquals(13, mounted.archiveLog.count { it.startsWith("OK:") })
             assertTrue(mounted.archiveLog.indexOfFirst { it.contains("update1.ypf") } <
                 mounted.archiveLog.indexOfFirst { it.contains("bn.ypf") })
 
-            val patchRoot = mounted.roots[1]
-            assertEquals("from-update1", File(patchRoot, "shared.bin").readText(Charsets.US_ASCII))
-            assertTrue(File(patchRoot, "update-only.bin").readBytes().contentEquals(patchPayload))
-
-            val baseRoot = mounted.roots.first { root ->
-                File(root, "shared.bin").isFile &&
-                    File(root, "shared.bin").readText(Charsets.US_ASCII) == "from-bn"
-            }
-            assertEquals("from-bn", File(baseRoot, "shared.bin").readText(Charsets.US_ASCII))
+            val shared = mounted.resources.filter { it.relativePath == "shared.bin" }
+            assertEquals(2, shared.size)
+            assertEquals("from-update1", String(shared[0].readBytes(1024), Charsets.US_ASCII))
+            assertEquals("from-bn", String(shared[1].readBytes(1024), Charsets.US_ASCII))
+            val updateOnly = mounted.resources.first { it.relativePath == "update-only.bin" }
+            assertTrue(updateOnly.readBytes(1024).contentEquals(patchPayload))
+            assertTrue(cache.listFiles().orEmpty().isEmpty())
             assertTrue(mounted.archiveLog.any {
                 it.contains("update1.ypf") && it.contains("YPF v474") && it.contains("name XOR 0xa7")
             })
@@ -172,16 +175,21 @@ class YurisVirtualFileSystemTest {
 
             val mounted = YurisVirtualFileSystem().mount(game, cache, "embedded-v490")
 
-            assertEquals(3, mounted.roots.size)
-            val pacRoot = mounted.roots[1]
-            val exeOverlayRoot = mounted.roots[2]
-            assertTrue(File(pacRoot, "pac-only.bin").readBytes().contentEquals(pacPayload))
-            assertTrue(File(exeOverlayRoot, "ysbin/yscfg.ybn").readBytes().contentEquals(config))
-            assertTrue(File(exeOverlayRoot, "ysbin/yst00001.ybn").readBytes().contentEquals(script))
-            assertTrue(File(exeOverlayRoot, "exe-only.bin").readBytes().contentEquals(exePayload))
+            assertEquals(1, mounted.roots.size)
+            assertTrue(mounted.resources.first { it.relativePath == "pac-only.bin" }
+                .readBytes(1024).contentEquals(pacPayload))
+            assertTrue(mounted.resources.first { it.relativePath == "ysbin/yscfg.ybn" }
+                .readBytes(1024).contentEquals(config))
+            assertTrue(mounted.resources.first { it.relativePath == "ysbin/yst00001.ybn" }
+                .readBytes(1024).contentEquals(script))
+            assertTrue(mounted.resources.first { it.relativePath == "exe-only.bin" }
+                .readBytes(1024).contentEquals(exePayload))
 
-            assertEquals("from-pac", File(pacRoot, "shared.bin").readText(Charsets.US_ASCII))
-            assertEquals("from-exe-overlay", File(exeOverlayRoot, "shared.bin").readText(Charsets.US_ASCII))
+            val sharedResources = mounted.resources.filter { it.relativePath == "shared.bin" }
+            assertEquals(2, sharedResources.size)
+            assertEquals("from-pac", String(sharedResources[0].readBytes(1024), Charsets.US_ASCII))
+            assertEquals("from-exe-overlay", String(sharedResources[1].readBytes(1024), Charsets.US_ASCII))
+            assertTrue(cache.listFiles().orEmpty().isEmpty())
             assertTrue(mounted.archiveLog.any {
                 it.contains("game.exe") && it.contains("embedded YPF overlay") && it.contains("391114")
             })

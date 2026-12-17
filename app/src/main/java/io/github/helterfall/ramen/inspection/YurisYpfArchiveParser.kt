@@ -3,6 +3,7 @@ package io.github.helterfall.ramen.inspection
 import io.github.helterfall.ramen.storage.StorageGuardedOutputStream
 import io.github.helterfall.ramen.storage.StorageSpaceGuard
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -262,6 +263,69 @@ class YurisYpfArchiveParser(
         return copied
     }
 
+    /** Reads only a bounded decoded prefix, without expanding an entire archive entry. */
+    @Throws(IOException::class)
+    fun readEntryPrefix(
+        source: ReadOnlyRandomAccessSource,
+        entry: YurisYpfEntry,
+        maxPrefixBytes: Int
+    ): ByteArray {
+        if (maxPrefixBytes !in 0..MAX_PREFIX_BYTES) {
+            throw IOException("The requested YPF prefix exceeds the supported limit.")
+        }
+        validateEntryRange(source, entry)
+        if (maxPrefixBytes == 0 || entry.uncompressedSizeBytes == 0L) return ByteArray(0)
+
+        val rawInput = ReadOnlySourceRangeInputStream(source, entry.dataOffsetBytes, entry.storedSizeBytes)
+        val decodedInput = when (entry.compression) {
+            COMPRESSION_NONE -> rawInput
+            COMPRESSION_ZLIB_DEFLATE -> InflaterInputStream(rawInput)
+            else -> {
+                rawInput.close()
+                throw IOException("Unsupported YPF compression method: " + entry.compression)
+            }
+        }
+        decodedInput.use { input ->
+            val prefix = ByteArray(minOf(maxPrefixBytes.toLong(), entry.uncompressedSizeBytes).toInt())
+            var cursor = 0
+            while (cursor < prefix.size) {
+                val read = input.read(prefix, cursor, prefix.size - cursor)
+                if (read < 0) break
+                if (read == 0) continue
+                cursor += read
+            }
+            return if (cursor == prefix.size) prefix else prefix.copyOf(cursor)
+        }
+    }
+
+    /** Expands one entry only when requested, enforcing the caller's byte budget first. */
+    @Throws(IOException::class)
+    fun readEntryBytes(
+        source: ReadOnlyRandomAccessSource,
+        entry: YurisYpfEntry,
+        maxBytes: Long
+    ): ByteArray {
+        if (maxBytes < 0L || entry.uncompressedSizeBytes > maxBytes ||
+            entry.uncompressedSizeBytes > Int.MAX_VALUE.toLong()
+        ) {
+            throw IOException("The YPF entry exceeds the requested read budget.")
+        }
+        val output = ByteArrayOutputStream(
+            minOf(entry.uncompressedSizeBytes, COPY_BUFFER_SIZE.toLong()).toInt()
+        )
+        copyEntry(source, entry, output)
+        return output.toByteArray()
+    }
+
+    private fun validateEntryRange(source: ReadOnlyRandomAccessSource, entry: YurisYpfEntry) {
+        if (entry.dataOffsetBytes < 0L || entry.storedSizeBytes < 0L ||
+            entry.dataOffsetBytes > source.sizeBytes ||
+            entry.storedSizeBytes > source.sizeBytes - entry.dataOffsetBytes
+        ) {
+            throw IOException("The requested YPF entry range is outside the source.")
+        }
+    }
+
     /**
      * Extracts all entries into a fresh directory, rejecting traversal and duplicate paths.
      * Files are streamed and storage headroom is checked while writing.
@@ -330,7 +394,7 @@ class YurisYpfArchiveParser(
         return YurisYpfExtractionSummary(fileCount = fileCount, totalBytes = totalBytes)
     }
 
-    private fun normalizeEntryName(rawName: String): String {
+    fun normalizeEntryName(rawName: String): String {
         if (rawName.isBlank() || rawName.length > MAX_PATH_LENGTH) {
             throw IOException("The YPF archive contains an invalid file name.")
         }
@@ -370,7 +434,7 @@ class YurisYpfArchiveParser(
     }
 
     /**
-     * v474 applies the observed seven-pair permutation after byte complement.
+     * v474 applies the observed byte-pair permutation after byte complement.
      * v473, v475 and v476 use only the byte complement; other generations
      * retain their documented filename-length permutations.
      */
@@ -531,6 +595,7 @@ class YurisYpfArchiveParser(
         private const val DEFAULT_MAX_PATH_DEPTH = 64
         private const val MAX_PATH_LENGTH = 4_096
         private const val COPY_BUFFER_SIZE = 64 * 1024
+        private const val MAX_PREFIX_BYTES = 64 * 1024
         private const val MIN_PUBLIC_VERSION = 200L
         private const val MAX_PUBLIC_VERSION = 550L
         private const val VERSION_256 = 256L
@@ -564,7 +629,8 @@ class YurisYpfArchiveParser(
             0x11, 0x19,
             0x15, 0x1B,
             0x1C, 0x1E,
-            0x20, 0x23
+            0x20, 0x23,
+            0x26, 0x29
         )
         private val SWAP_TABLE_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,

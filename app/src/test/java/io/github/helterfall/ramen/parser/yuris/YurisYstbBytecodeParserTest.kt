@@ -71,6 +71,28 @@ class YurisYstbBytecodeParserTest {
     }
 
     @Test
+    fun parsesObservedVersion474LayoutWithEighteenTwelveByteArgumentRecords() {
+        val key = 0x5C197330L
+        val bytes = createObservedV474LayoutScript(key)
+        assertEquals(532, bytes.size)
+
+        val header = YurisYstbHeaderParser().parse(bytes)
+        assertEquals(13L, header.commandCount)
+        assertEquals(52L, header.commandSectionSizeBytes)
+        assertEquals(216L, header.argumentSectionSizeBytes)
+        assertEquals(180L, header.expressionSectionSizeBytes)
+        assertEquals(52L, header.lineNumberSectionSizeBytes)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, commandTable())
+        assertEquals(474L, parsed.version)
+        assertEquals(key, parsed.encryptionKey)
+        assertEquals(13, parsed.instructions.size)
+        assertEquals(18, parsed.instructions.sumOf { it.operands.size })
+        assertEquals("Hello", parsed.instructions.first().operands.single().textValue)
+        assertEquals(listOf(0x222L, 0x22CL, 0x22DL), parsed.instructions.take(3).map { it.lineNumber })
+    }
+
+    @Test
     fun parsesLegacyInlineCommandStreamAndWordText() {
         val yscm = YurisYscmTable(
             version = 200,
@@ -124,6 +146,85 @@ class YurisYstbBytecodeParserTest {
         assertTrue(runCatching {
             YurisYstbBytecodeParser().parse(invalid, commandTable())
         }.exceptionOrNull() is java.io.IOException)
+    }
+
+    private fun createObservedV474LayoutScript(key: Long): ByteArray {
+        val opcodes = listOf(0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 0, 0)
+        val parameterCounts = listOf(1, 2, 3, 1, 2, 1, 2, 3, 1, 2, 0, 0, 0)
+        val instructions = opcodes.mapIndexed { index, opcode ->
+            val descriptors = when (opcode) {
+                0 -> listOf(Descriptor(0, 3, 0, 5, 0))
+                1 -> listOf(
+                    Descriptor(0, 3, 0, 4, 8),
+                    Descriptor(1, 1, 0, 4, 8)
+                )
+                2 -> listOf(
+                    Descriptor(0, 1, 0, 4, 8),
+                    Descriptor(1, 1, 0, 0, 0),
+                    Descriptor(2, 1, 0, 0, 0)
+                )
+                3 -> listOf(Descriptor(0, 3, 0, 4, 8))
+                4 -> listOf(
+                    Descriptor(0, 1, 0, 4, 8),
+                    Descriptor(1, 3, 0, 4, 8)
+                )
+                else -> emptyList()
+            }
+            val line = when (index) {
+                0 -> 0x222
+                1 -> 0x22C
+                else -> 0x22D + index - 2
+            }
+            Instruction(opcode, line, descriptors.take(parameterCounts[index]))
+        }
+
+        val commandBytes = ByteArrayOutputStream()
+        val argumentBytes = ByteArrayOutputStream()
+        instructions.forEach { instruction ->
+            commandBytes.write(instruction.opcode)
+            commandBytes.write(instruction.operands.size)
+            commandBytes.writeUInt16(0)
+            instruction.operands.forEach { descriptor ->
+                argumentBytes.writeDescriptor(
+                    descriptor.id, descriptor.type, descriptor.assignment,
+                    descriptor.size, descriptor.offset
+                )
+            }
+        }
+
+        val expressions = ByteArray(180)
+        "Hello".toByteArray(Charsets.US_ASCII).copyInto(expressions, 0)
+        byteArrayOf(0x42, 0x01, 0x00, 0x07).copyInto(expressions, 8)
+        val lineBytes = ByteArrayOutputStream().apply {
+            instructions.forEach { writeUInt32(it.line.toLong()) }
+        }
+
+        val commands = commandBytes.toByteArray()
+        val arguments = argumentBytes.toByteArray()
+        val lines = lineBytes.toByteArray()
+        check(commands.size == 52)
+        check(arguments.size == 216)
+        check(expressions.size == 180)
+        check(lines.size == 52)
+        xor(commands, key)
+        xor(arguments, key)
+        xor(expressions, key)
+        xor(lines, key)
+
+        return ByteArrayOutputStream().apply {
+            write("YSTB".toByteArray(Charsets.US_ASCII))
+            writeUInt32(474)
+            writeUInt32(instructions.size.toLong())
+            writeUInt32(commands.size.toLong())
+            writeUInt32(arguments.size.toLong())
+            writeUInt32(expressions.size.toLong())
+            writeUInt32(lines.size.toLong())
+            writeUInt32(0)
+            write(commands)
+            write(arguments)
+            write(expressions)
+            write(lines)
+        }.toByteArray()
     }
 
     private fun commandTable() = YurisYscmTable(
