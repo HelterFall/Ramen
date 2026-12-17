@@ -928,6 +928,51 @@ ramen_patch_upstream_file(
     "use AndroidMessageCatalog holders while compiling the shared message utilities"
 )
 
+
+ramen_patch_upstream_file(
+    "sound/SoundBufferBaseIntf.h"
+    [[#include "SoundBufferBaseImpl.h"]]
+    [[#if !defined(__ANDROID__)
+#include "SoundBufferBaseImpl.h"
+#endif]]
+    "keep the Win32 sound-buffer implementation out of the Android shared interface"
+)
+ramen_patch_upstream_file(
+    "visual/BitmapIntf.cpp"
+    [[#include "Application.h"]]
+    [[]]
+    "remove the unused desktop Application singleton from the Android bitmap interface"
+)
+ramen_patch_upstream_file(
+    "visual/BitmapIntf.cpp"
+    [[clNone]]
+    [[0x1fffffffU]]
+    "preserve the no-color-key sentinel without the Win32 color header"
+)
+ramen_patch_upstream_file(
+    "visual/BitmapIntf.cpp"
+    [[void tTJSNI_Bitmap::LoadAsync( const ttstr &name) {
+	if( Loading ) TVPThrowExceptionMessage(TVPCurrentlyAsyncLoadBitmap);
+	Loading = true;
+	Application->LoadImageRequest( Owner, this, name );
+}]]
+    [[void tTJSNI_Bitmap::LoadAsync( const ttstr &name) {
+	if( Loading ) TVPThrowExceptionMessage(TVPCurrentlyAsyncLoadBitmap);
+	Loading = true;
+	try {
+		if( !Bitmap ) Bitmap = new tTVPBaseBitmap( TVPGetInitialBitmap() );
+		iTJSDispatch2* metainfo = NULL;
+		TVPLoadGraphic( Bitmap, name, 0x1fffffffU, 0, 0, glmNormal, NULL, &metainfo );
+		if( metainfo ) metainfo->Release();
+		Loading = false;
+	} catch(...) {
+		Loading = false;
+		throw;
+	}
+}]]
+    "use the portable synchronous graphics loader for Android Bitmap.loadAsync"
+)
+
 add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
