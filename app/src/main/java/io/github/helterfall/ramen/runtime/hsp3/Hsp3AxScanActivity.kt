@@ -86,7 +86,10 @@ class Hsp3AxScanActivity : ComponentActivity() {
                 val (adapter, prepared) = prepareGame(gameDirectory)
                 val runtimeAnalysis = adapter.diagnoseRuntime(prepared, gameDirectory)
                 val report = Hsp3AxStaticScanner.scan(prepared.program, runtimeAnalysis)
-                val output = File(cacheDir, "hsp3-scan/${game.id}-start.ax.json")
+                val output = File(
+                    GameStorage.dataDirectory(applicationContext, game),
+                    "hsp3-scan/${game.id}-start.ax.json"
+                )
                 report.writeJson(output)
                 val json = output.readText(Charsets.UTF_8)
                 mainHandler.post {
@@ -235,7 +238,7 @@ private fun Hsp3AxScanScreen(
                     fontSize = 12.sp
                 )
                 Text(
-                    "JSON сохранён в кэше: ${state.fileName}",
+                    "JSON сохранён в папке данных Ramen: ${state.fileName}",
                     color = Color(0xFFA8ADB7),
                     fontSize = 11.sp
                 )
