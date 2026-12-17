@@ -917,10 +917,22 @@ ramen_patch_upstream_file(
     "avoid the Win32 Application singleton during Android script startup"
 )
 
+ramen_patch_upstream_file(
+    "msg/MsgIntf.cpp"
+    [[#define TVP_MSG_DECL(name, msg) tTJSMessageHolder name(TJS_W(#name), msg);
+#define TVP_MSG_DECL_CONST(name, msg) tTJSMessageHolder name(TJS_W(#name), msg, false);
+#define TVP_MSG_DECL_NULL(name) tTJSMessageHolder name(TJS_W(#name), NULL, false);]]
+    [[#define TVP_MSG_DECL(name, msg) extern tTJSMessageHolder name;
+#define TVP_MSG_DECL_CONST(name, msg) extern tTJSMessageHolder name;
+#define TVP_MSG_DECL_NULL(name) extern tTJSMessageHolder name;]]
+    "use AndroidMessageCatalog holders while compiling the shared message utilities"
+)
+
 add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/EventIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/msg/MsgIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/ScriptMgnIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/BitmapIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/GraphicsLoaderIntf.cpp"
