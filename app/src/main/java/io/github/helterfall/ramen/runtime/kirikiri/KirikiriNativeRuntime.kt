@@ -253,7 +253,7 @@ class KirikiriNativeRuntime : Closeable {
             }
             "set-z-order" -> {
                 val layer = tjsLayers[layerId] ?: return 0L
-                layer.setZOrder(a)
+                layer.updateZOrder(a)
                 1L
             }
             "resize-layer" -> {
