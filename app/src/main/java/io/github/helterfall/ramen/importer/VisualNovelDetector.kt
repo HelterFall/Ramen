@@ -3,6 +3,9 @@ package io.github.helterfall.ramen.importer
 import io.github.helterfall.ramen.inspection.FileRandomAccessSource
 import io.github.helterfall.ramen.inspection.YurisYpfArchiveParser
 import io.github.helterfall.ramen.parser.SystemNnnScriptLoader
+import io.github.helterfall.ramen.parser.yuris.YurisYscfgParser
+import io.github.helterfall.ramen.parser.yuris.YurisYscmParser
+import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstbHeaderParser
 import java.io.File
 
@@ -30,8 +33,6 @@ class VisualNovelDetector {
             file.relativeTo(gameDirectory).invariantSeparatorsPath.lowercase()
         }
 
-        // Parse valid SPT candidates before assigning a parser-available status.
-        // A signature alone is used for fast filtering; load() validates bounds.
         val sptScript = scannedFiles.asSequence()
             .filter { file ->
                 file.extension.equals("spt", ignoreCase = true) &&
@@ -55,7 +56,7 @@ class VisualNovelDetector {
             )
         }
 
-        val yurisArchive = scannedFiles.asSequence()
+        val yurisYpf = scannedFiles.asSequence()
             .filter { it.extension.equals("ypf", ignoreCase = true) }
             .mapNotNull { file ->
                 runCatching {
@@ -66,14 +67,14 @@ class VisualNovelDetector {
             }
             .firstOrNull()
 
-        if (yurisArchive != null) {
+        if (yurisYpf != null) {
             return GameDetection(
                 engineId = "yu-ris",
                 engineLabel = "YU-RIS (YPF parser available)",
                 compatibilityStatus = "PARSER_AVAILABLE",
-                evidence = "Validated YPF version ${yurisArchive.version} with " +
-                    "${yurisArchive.entries.size} indexed entries. Archive extraction is available; " +
-                    "YSTB command execution and full runtime compatibility are not implemented."
+                evidence = "Validated YPF version ${yurisYpf.version} with " +
+                    "${yurisYpf.entries.size} indexed entries. YPF extraction and standard asset routing are available; " +
+                    "full script runtime compatibility is not confirmed."
             )
         }
 
@@ -81,33 +82,84 @@ class VisualNovelDetector {
             file.extension.equals("ybn", ignoreCase = true) ||
                 file.extension.equals("ystb", ignoreCase = true)
         }
-        for (file in yurisYbnFiles) {
-            val magic = readMagic(file) ?: continue
-            if (magic !in YURIS_YBN_MAGICS) continue
 
-            if (magic == "YSTB") {
-                val header = runCatching {
+        val yscmTable = yurisYbnFiles.asSequence()
+            .filter { readMagic(it) == "YSCM" }
+            .mapNotNull { file ->
+                val bytes = readBoundedBytes(file, MAX_YSCM_BYTES) ?: return@mapNotNull null
+                runCatching { YurisYscmParser().parse(bytes) }.getOrNull()
+            }
+            .firstOrNull()
+
+        for (file in yurisYbnFiles) {
+            if (readMagic(file) != "YSTB") continue
+            val header = runCatching {
+                FileRandomAccessSource(file).use { source ->
+                    YurisYstbHeaderParser().parse(source)
+                }
+            }.getOrNull() ?: continue
+
+            val program = if (yscmTable == null) {
+                null
+            } else {
+                runCatching {
                     FileRandomAccessSource(file).use { source ->
-                        YurisYstbHeaderParser().parse(source)
+                        YurisYstbBytecodeParser().parse(source, yscmTable)
                     }
                 }.getOrNull()
-                if (header != null) {
-                    return GameDetection(
-                        engineId = "yu-ris",
-                        engineLabel = "YU-RIS (YSTB header parser available)",
-                        compatibilityStatus = "PARSER_AVAILABLE",
-                        evidence = "Validated YSTB version ${header.version}, layout ${header.layout} and section boundaries. " +
-                            "Script decryption, command decoding and runtime execution are not implemented."
-                    )
-                }
             }
 
-            return unsupported(
+            val scriptEvidence = if (program != null) {
+                "Decoded ${program.instructions.size} YSTB commands using the matching YSCM table; " +
+                    "text, CG, SOUND, flow-control and script-transfer command kinds are identified."
+            } else {
+                "Validated YSTB version ${header.version}, layout ${header.layout} and section boundaries. " +
+                    "A matching YSCM table was not available or the command stream could not be decoded."
+            }
+
+            return GameDetection(
                 engineId = "yu-ris",
-                engineLabel = "YU-RIS",
-                evidence = "Found a YU-RIS binary marker ${magic} in " +
-                    file.relativeTo(gameDirectory).invariantSeparatorsPath
+                engineLabel = "YU-RIS (YSTB parser available)",
+                compatibilityStatus = "PARSER_AVAILABLE",
+                evidence = "$scriptEvidence Script execution and full runtime compatibility are not implemented."
             )
+        }
+
+        val yscfgFile = yurisYbnFiles.firstOrNull { readMagic(it) == "YSCF" }
+        if (yscfgFile != null) {
+            val config = readBoundedBytes(yscfgFile, MAX_YSCFG_BYTES)
+                ?.let { bytes -> runCatching { YurisYscfgParser().parse(bytes) }.getOrNull() }
+            if (config != null) {
+                return GameDetection(
+                    engineId = "yu-ris",
+                    engineLabel = "YU-RIS (YSCF configuration parser available)",
+                    compatibilityStatus = "PARSER_AVAILABLE",
+                    evidence = "Validated YSCF version ${config.version}, screen ${config.screenWidth}x${config.screenHeight}, " +
+                        "and CP932 caption. Runtime settings application is not implemented."
+                )
+            }
+        }
+
+        if (yscmTable != null) {
+            return GameDetection(
+                engineId = "yu-ris",
+                engineLabel = "YU-RIS (YSCM command table parser available)",
+                compatibilityStatus = "PARSER_AVAILABLE",
+                evidence = "Parsed ${yscmTable.commands.size} command definitions and their parameter metadata. " +
+                    "Script execution is not implemented."
+            )
+        }
+
+        for (file in yurisYbnFiles) {
+            val magic = readMagic(file) ?: continue
+            if (magic in YURIS_YBN_MAGICS) {
+                return unsupported(
+                    engineId = "yu-ris",
+                    engineLabel = "YU-RIS",
+                    evidence = "Found a YU-RIS binary marker $magic in " +
+                        file.relativeTo(gameDirectory).invariantSeparatorsPath
+                )
+            }
         }
 
         val renpyScript = files.firstOrNull { path ->
@@ -164,6 +216,12 @@ class VisualNovelDetector {
         return unknown("No known visual-novel engine markers were found.")
     }
 
+    private fun readBoundedBytes(file: File, maxBytes: Int): ByteArray? {
+        val length = file.length()
+        if (length < 0L || length > maxBytes.toLong()) return null
+        return runCatching { file.inputStream().use { it.readBytes() } }.getOrNull()
+    }
+
     private fun readMagic(file: File): String? {
         return runCatching {
             file.inputStream().use { input ->
@@ -201,6 +259,8 @@ class VisualNovelDetector {
     companion object {
         private const val MAX_SCAN_DEPTH = 4
         private const val MAX_SCANNED_FILES = 10_000
+        private const val MAX_YSCM_BYTES = 16 * 1024 * 1024
+        private const val MAX_YSCFG_BYTES = 1024 * 1024
         private val YURIS_YBN_MAGICS = setOf(
             "YSCM", "YSCF", "YSER", "YSTD", "YSLB", "YSVR", "YSTL", "YSTB"
         )

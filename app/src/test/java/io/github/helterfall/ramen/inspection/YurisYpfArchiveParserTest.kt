@@ -121,6 +121,60 @@ class YurisYpfArchiveParserTest {
     }
 
     @Test
+    fun extractsAndRoutesPngBmpAndOggEntriesWithoutChangingPayloadBytes() {
+        val png = ByteArray(24).also { bytes ->
+            byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A).copyInto(bytes)
+            "IHDR".toByteArray(Charsets.US_ASCII).copyInto(bytes, 12)
+            bytes[19] = 1
+            bytes[23] = 1
+        }
+        val bmp = ByteArray(58).also { bytes ->
+            bytes[0] = 'B'.code.toByte()
+            bytes[1] = 'M'.code.toByte()
+            writeInt(bytes, 2, bytes.size)
+            writeInt(bytes, 10, 54)
+            writeInt(bytes, 14, 40)
+            writeInt(bytes, 18, 1)
+            writeInt(bytes, 22, 1)
+            bytes[26] = 1
+            bytes[28] = 24
+        }
+        val ogg = "OggS".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 1, 2)
+        val bytes = createArchive(
+            version = 500,
+            entries = listOf(
+                FixtureEntry("bg.png".toByteArray(CP932), 2, 0, png, png),
+                FixtureEntry("sprite.bmp".toByteArray(CP932), 1, 0, bmp, bmp),
+                FixtureEntry("bgm.ogg".toByteArray(CP932), 6, 0, ogg, ogg)
+            )
+        )
+        val root = Files.createTempDirectory("ramen-yuris-standard-assets").toFile()
+        val archiveFile = File(root, "assets.ypf")
+        try {
+            archiveFile.writeBytes(bytes)
+            FileRandomAccessSource(archiveFile).use { source ->
+                val parser = YurisYpfArchiveParser()
+                val archive = parser.parse(source)
+                parser.extractAll(source, archive, File(root, "out"))
+            }
+
+            val decoder = YurisAssetDecoder()
+            val pngAsset = decoder.decode("bg.png", File(root, "out/bg.png").readBytes())
+                as YurisDecodedAsset.Image
+            val bmpAsset = decoder.decode("sprite.bmp", File(root, "out/sprite.bmp").readBytes())
+                as YurisDecodedAsset.Image
+            val oggAsset = decoder.decode("bgm.ogg", File(root, "out/bgm.ogg").readBytes())
+                as YurisDecodedAsset.Audio
+
+            assertEquals(ImageEncoding.PNG, pngAsset.encoding)
+            assertEquals(ImageEncoding.BMP, bmpAsset.encoding)
+            assertTrue(oggAsset.encodedBytes.contentEquals(ogg))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsDirectoryAndDataOffsetsOutsideTheFile() {
         val payload = byteArrayOf(1, 2, 3)
         val valid = createArchive(
@@ -218,6 +272,10 @@ class YurisYpfArchiveParserTest {
         }
         entries.forEach { output.write(it.stored) }
         return output.toByteArray()
+    }
+
+    private fun writeInt(target: ByteArray, offset: Int, value: Int) {
+        repeat(4) { index -> target[offset + index] = ((value ushr (index * 8)) and 0xFF).toByte() }
     }
 
     private fun writeOffset(output: ByteArrayOutputStream, offset: Long, width: Int) {

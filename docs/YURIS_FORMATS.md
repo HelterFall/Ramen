@@ -1,53 +1,74 @@
-# YU-RIS format support — stage 1
+# YU-RIS format support — stages 1 and 2
 
-This note records the public format facts used by the first Ramen implementation. It is not a claim of full engine compatibility.
+This note records the public format facts used by Ramen's YU-RIS readers. Parsing and image decoding do not imply that a complete game can already be played.
 
 ## Integration points
 
-- Folder and ZIP imports both call `VisualNovelDetector` after copying files into the app-private game directory. The YU-RIS detector therefore applies to both SAF folder imports and ZIP imports without a separate import path.
-- The YPF reader uses the existing `ReadOnlyRandomAccessSource` abstraction. Reads are positional and bounded; extraction streams entry data instead of allocating buffers based on archive metadata.
-- YU-RIS detection is separate from the System-NNN detector and runtime. A valid YPF or YSTB header reports parser availability, not a claim that scripts can be executed.
+- ZIP and SAF folder imports both call `VisualNovelDetector` after copying files into app-private storage. YU-RIS detection therefore works through both existing import routes.
+- YPF uses the existing `ReadOnlyRandomAccessSource` abstraction and streams data to disk with path traversal protection.
+- Parsed commands are data objects, not executed bytecode. The detector reports parser availability, not runtime compatibility.
 
 ## YPF archive
 
-The parser validates the 32-byte fixed header and each directory entry.
+The parser validates the 32-byte fixed header and directory entries.
 
-- Magic: `YPF\0`; public layouts start at version 200.
-- Header fields: version, entry count, header size, followed by 16 reserved bytes.
+- Magic: `YPF\0`; public versions begin at 200.
+- Header fields: version, entry count, header size and 16 reserved bytes.
 - Entries contain a name hash, encrypted one-byte name length, encrypted CP932 name, file type, compression marker, uncompressed size, stored size, data offset and data hash.
-- The name-size byte is XORed with `0xFF` and then mapped through a version-specific swap table.
-- Name bytes use byte-wise XOR. The public default is `0xFF`; public version 290 uses `0xBF`, and version 500 uses `0xC9`. A caller can override the key for a title-specific variant.
-- Versions below 300 store a directory length that excludes the fixed 32-byte header. Versions 300 and later store the absolute end offset of the directory.
-- Versions below 477 use 32-bit data offsets; version 477 and later uses 64-bit offsets.
+- Name-size is XORed with `0xFF`, then transformed through the version-specific swap table.
+- Name bytes use byte-wise XOR. The public default is `0xFF`; public version 290 uses `0xBF`, and version 500 uses `0xC9`. A caller can override the key for title-specific variants.
+- Versions below 300 store a directory length excluding the fixed header. Versions 300 and later store the absolute directory end offset.
+- Versions below 477 use 32-bit offsets; version 477 and later use 64-bit offsets.
 - Compression 0 is stored data; compression 1 is zlib-wrapped DEFLATE.
 
-The implementation checks entry counts, directory boundaries, path depth, data ranges, expanded lengths and duplicate extraction paths. Extraction rejects absolute paths, drive-prefixed paths and parent traversal. File data is streamed and checked against the declared uncompressed length.
+The parser validates directory/data ranges and streams extraction. It rejects absolute paths, drive-prefixed paths, parent traversal and duplicate paths. It does not currently validate version-specific name/data hashes.
 
-The parser preserves raw file type and hash values. It does not verify version-specific name/data hash algorithms, decode YCG graphics, resolve title-specific encryption variants beyond the explicit XOR override, or decrypt YSTB script sections.
+## YSCF project configuration
 
-## YSTB script header
+`YurisYscfgParser` validates the YSCF signature, two reserved DWORDs, the compile/display flags, image/sound slot arrays, thread/debug/audio/window/file-priority values, and the length-prefixed CP932 caption. Screen dimensions and caption size are bounded before use.
 
-YU-RIS compiled scripts are commonly stored as `.ybn` files named `ystXXXXX.ybn`; the four-byte content signature is `YSTB`.
+This stage parses settings but does not apply them to an Android player window or audio mixer.
 
-- The fixed header is 32 bytes.
-- Versions below 300 have one command byte stream followed by an expression section. The header provides command size, expression size and the absolute expression offset; three padding DWORDs must be zero.
-- Versions 300 and later have command, argument, expression and line-number sections. Commands are 4 bytes each, arguments are 12 bytes each, and the line-number table contains one 4-byte value per command. The final padding DWORD must be zero.
-- Script sections use a repeated four-byte XOR key, applied independently to each section. Public version 200 and 290 use different keys; custom titles can override them.
+## YSCM command definitions
 
-Stage 1 validates the header layout and all section boundaries only. It does not infer a custom key, decrypt script sections, parse command records, or interpret opcodes.
+`YurisYscmParser` reads the little-endian header, command list, named parameter metadata, 37 fixed error strings and 256 reserved bytes. Command-table order is the opcode index; a YSTB operand's parameter id indexes that command's parameter definition.
 
-## Detection markers
+The command list is supplied to the YSTB decoder. Vendor-specific commands not present in the table remain labelled `UNKNOWN_n` rather than being silently assigned another meaning.
 
-Recognized YU-RIS binary markers are `YSCM`, `YSCF`, `YSER`, `YSTD`, `YSLB`, `YSVR`, `YSTL` and `YSTB`. Of these, only YPF archives and YSTB fixed headers have structural parsers in this stage. Other YBN marker files cause the engine to be detected without claiming parser availability.
+## YSTB command/operand bytecode
 
-## Deferred work
+`YurisYstbHeaderParser` validates the 32-byte header and both public layouts. `YurisYstbBytecodeParser` supports:
 
-The next stages still need YSCM/YSCF/YSER/YSTD/YSLB/YSVR/YSTL parsers, YCG graphics decoding, YSTB section decryption and command decoding, script/resource resolution, runtime integration, and real-game fixtures/device validation. Standard image, audio and video payloads remain ordinary files after extraction.
+- Legacy versions below 300: variable-length command records with inline operand descriptors and line numbers.
+- Versions 300 and later: 4-byte command records, 12-byte operand descriptors, expression bytes and a 4-byte line-number table.
+- Public section XOR keys: `0x07B4024A` for early scripts and `0xD36FAC96` from version 290; a title-specific key can be supplied explicitly.
+- Expression VM framing: one opcode byte, a little-endian 16-bit operand length and that many payload bytes.
+- Semantic command grouping for `WORD`, `CG`, `SOUND`, conditional/loop flow control, `GO`, `GOSUB` and `RETURN`.
+
+`WORD` payloads are decoded as CP932 text. Other argument expressions are retained as parsed expression instructions with their raw operand bytes. The parser does not evaluate expressions or dispatch control flow.
+
+## YCG and standard archive assets
+
+`YurisYcgDecoder` supports YCG compression method 1: the 0x38-byte header is followed by two independent zlib streams. Their uncompressed byte ranges are concatenated into a row-major BGRA32 image buffer. The Android adapter converts the pixels to an ARGB bitmap.
+
+Compression method 2 (`YSSnp`) is explicitly unsupported; it is also marked as unimplemented by the consulted GARbro reference.
+
+The YPF asset router recognizes:
+- PNG: validates the PNG signature and IHDR dimensions, then hands encoded bytes to Android `BitmapFactory`.
+- BMP: validates a BITMAPINFOHEADER and dimensions, then hands encoded bytes to Android `BitmapFactory`.
+- OGG/OGA: validates the `OggS` capture pattern and retains the encoded audio bytes for the Android media layer; `AndroidYurisAudioDataSource` exposes them to `MediaPlayer` through `MediaDataSource`.
+
+These are resource decode/dispatch paths. No YU-RIS scene renderer or audio playback controller is added by this parser stage.
+
+## Deferred runtime work
+
+Still required for broad compatibility: expression evaluation, complete command/control-flow semantics, YSCM-version negotiation, YSCF runtime setting application, game-specific key discovery, YCG YSSnp decoding, title-specific extensions, full resource resolution, save/load and backlog services, end-to-end game fixtures, and device validation.
 
 ## Format references and provenance
 
-- [YU-RIS format notes](https://github.com/shimamura-sakura/yuri/blob/main/yuri.md) — public format analysis used to cross-check YPF and YSTB layouts and version-specific differences.
-- [GARbro YPF reader](https://github.com/morkt/GARbro/blob/master/ArcFormats/YuRis/ArcYPF.cs) — MIT-licensed implementation consulted for the YPF directory and legacy filename length handling.
+- [YU-RIS format notes and bytecode analysis](https://github.com/shimamura-sakura/yuri/blob/main/yuri.md) — open reference for YPF, YSCF, YSCM, YSTB and expression VM layouts.
+- [YU-RIS parser source: YSTB](https://github.com/shimamura-sakura/yuri/blob/main/yuri/fileformat/ystb.py) and [YSCM](https://github.com/shimamura-sakura/yuri/blob/main/yuri/fileformat/yscm.py) — consulted as factual format references, not copied into Ramen.
+- [GARbro YPF reference](https://github.com/morkt/GARbro/blob/master/ArcFormats/YuRis/ArcYPF.cs) and [GARbro YCG reference](https://github.com/morkt/GARbro/blob/master/ArcFormats/YuRis/ImageYCG.cs) — MIT-licensed reference implementations.
 - [GARbro license](https://github.com/morkt/GARbro/blob/master/LICENSE) — MIT.
 
-The Ramen implementation in this change is independently authored Kotlin. No GARbro source files or GPL-licensed code were copied into the repository. No game binaries or assets are included.
+The Ramen implementation in this branch is independently authored Kotlin. No GARbro source files, GPL code, game executables or game assets are included.
