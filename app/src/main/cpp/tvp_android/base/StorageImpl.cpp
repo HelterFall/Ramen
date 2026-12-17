@@ -199,6 +199,10 @@ ttstr gArchiveStorageName;
 class AndroidXp3Media;
 
 AndroidXp3Media *gXp3Media = nullptr;
+class AndroidGameMedia;
+
+std::mutex gGameMediaMutex;
+AndroidGameMedia *gGameMedia = nullptr;
 
 class AndroidMemoryStream final : public tTJSBinaryStream {
 public:
@@ -356,6 +360,8 @@ public:
         else if (whence == TJS_BS_SEEK_CUR) base = static_cast<int64_t>(position_);
         else if (whence == TJS_BS_SEEK_END) base = static_cast<int64_t>(size_);
         else return position_;
+        if ((offset > 0 && base > INT64_MAX - offset) ||
+            (offset < 0 && base < INT64_MIN - offset)) return position_;
         const int64_t next = base + offset;
         if (next < 0 || static_cast<uint64_t>(next) > size_) return position_;
         position_ = static_cast<uint64_t>(next);
@@ -382,6 +388,126 @@ private:
     std::ifstream stream_;
     uint64_t size_;
     uint64_t position_ = 0;
+};
+
+std::filesystem::path ResolveGamePath(
+    const std::filesystem::path &root,
+    const ttstr &storagePath,
+    bool requireExisting
+) {
+    std::string relative = ToUtf8(storagePath);
+    if (relative == "active") {
+        relative.clear();
+    } else if (relative.compare(0, 7, "active/") == 0) {
+        relative.erase(0, 7);
+    } else {
+        throw std::runtime_error("game: storage requires the active game domain");
+    }
+    std::replace(relative.begin(), relative.end(), '\\', '/');
+
+    std::filesystem::path relativePath = std::filesystem::u8path(relative);
+    if (relativePath.is_absolute()) {
+        throw std::runtime_error("Absolute paths are not allowed inside game: storage");
+    }
+    for (const auto &part : relativePath) {
+        if (part == "..") {
+            throw std::runtime_error("Parent traversal is not allowed inside game: storage");
+        }
+    }
+
+    const std::filesystem::path candidate = root / relativePath;
+    std::error_code ec;
+    std::filesystem::path current = root;
+    for (const auto &part : relativePath) {
+        if (part == "." || part.empty()) continue;
+        current /= part;
+        const auto status = std::filesystem::symlink_status(current, ec);
+        if (ec == std::errc::no_such_file_or_directory) {
+            if (requireExisting) throw std::runtime_error("Game storage item does not exist");
+            return {};
+        }
+        if (ec) throw std::runtime_error("Unable to inspect game storage path");
+        if (std::filesystem::is_symlink(status)) {
+            throw std::runtime_error("Symbolic links are not allowed in game: storage");
+        }
+    }
+
+    if (!std::filesystem::exists(candidate, ec) || ec) {
+        if (requireExisting) throw std::runtime_error("Game storage item does not exist");
+        return {};
+    }
+    const std::filesystem::path canonical = std::filesystem::canonical(candidate, ec);
+    if (ec) throw std::runtime_error("Unable to resolve game storage path");
+    const std::filesystem::path relativeToRoot = canonical.lexically_relative(root);
+    if (relativeToRoot.empty() || relativeToRoot.is_absolute() ||
+        *relativeToRoot.begin() == "..") {
+        throw std::runtime_error("Game storage path escaped its root directory");
+    }
+    return canonical;
+}
+
+class AndroidGameMedia final : public iTVPStorageMedia {
+public:
+    explicit AndroidGameMedia(std::filesystem::path root)
+        : root_(std::move(root)) {}
+
+    void TJS_INTF_METHOD AddRef() override { ++refCount_; }
+    void TJS_INTF_METHOD Release() override {
+        if (--refCount_ == 0) delete this;
+    }
+    void TJS_INTF_METHOD GetName(ttstr &name) override { name = TJS_W("game"); }
+    void TJS_INTF_METHOD NormalizeDomainName(ttstr &name) override {
+        if (ToUtf8(name) != "active") {
+            throw std::runtime_error("Only game://active is mounted in the Android TVP host");
+        }
+    }
+    void TJS_INTF_METHOD NormalizePathName(ttstr &name) override {
+        std::string path = ToUtf8(name);
+        std::replace(path.begin(), path.end(), '\\', '/');
+        if (path.empty() || path.front() != '/') path.insert(path.begin(), '/');
+        name = ttstr(path.c_str());
+    }
+    bool TJS_INTF_METHOD CheckExistentStorage(const ttstr &name) override {
+        try {
+            const auto path = ResolveGamePath(root_, name, false);
+            if (path.empty()) return false;
+            std::error_code ec;
+            return std::filesystem::is_regular_file(path, ec) && !ec;
+        } catch (...) {
+            return false;
+        }
+    }
+    tTJSBinaryStream *TJS_INTF_METHOD Open(const ttstr &name, tjs_uint32 flags) override {
+        if ((flags & TJS_BS_ACCESS_MASK) != TJS_BS_READ) {
+            throw std::runtime_error("Game storage is mounted read-only");
+        }
+        const auto path = ResolveGamePath(root_, name, true);
+        if (!std::filesystem::is_regular_file(path)) {
+            throw std::runtime_error("Only regular game files can be opened as streams");
+        }
+        return new AndroidFileStream(path);
+    }
+    void TJS_INTF_METHOD GetListAt(const ttstr &name, iTVPStorageLister *lister) override {
+        if (lister == nullptr) return;
+        const auto path = ResolveGamePath(root_, name, true);
+        if (!std::filesystem::is_directory(path)) {
+            throw std::runtime_error("Game storage path is not a directory");
+        }
+        std::error_code ec;
+        for (const auto &item : std::filesystem::directory_iterator(path, ec)) {
+            if (ec) throw std::runtime_error("Unable to enumerate game storage directory");
+            if (std::filesystem::is_symlink(item.symlink_status())) continue;
+            lister->Add(ttstr(item.path().filename().wstring().c_str()));
+        }
+    }
+    void TJS_INTF_METHOD GetLocallyAccessibleName(ttstr &name) override {
+        const auto path = ResolveGamePath(root_, name, true);
+        name = ttstr(path.wstring().c_str());
+    }
+
+private:
+    std::atomic<tjs_int> refCount_{1};
+    std::filesystem::path root_;
 };
 
 class AndroidFileMedia final : public iTVPStorageMedia {
@@ -476,6 +602,35 @@ void TVPAndroidUnmountXp3Provider() {
     }
     gProvider.reset();
     gArchiveStorageName.Clear();
+}
+
+void TVPAndroidMountGameDirectory(const ttstr &absolutePath) {
+    TVPAndroidUnmountGameDirectory();
+    const std::filesystem::path requested(absolutePath.AsStdString());
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::canonical(requested, ec);
+    if (ec || !std::filesystem::is_directory(root)) {
+        throw std::runtime_error("Game directory must be an existing readable folder");
+    }
+    AndroidGameMedia *media = new AndroidGameMedia(root);
+    try {
+        TVPRegisterStorageMedia(media);
+        media->Release(); // StorageIntf owns its reference.
+    } catch (...) {
+        media->Release();
+        throw;
+    }
+    std::lock_guard<std::mutex> guard(gGameMediaMutex);
+    gGameMedia = media;
+}
+
+void TVPAndroidUnmountGameDirectory() {
+    std::lock_guard<std::mutex> guard(gGameMediaMutex);
+    if (gGameMedia != nullptr) {
+        TVPClearStorageCaches();
+        TVPUnregisterStorageMedia(gGameMedia);
+        gGameMedia = nullptr;
+    }
 }
 
 tTVPArchive *TVPOpenArchive(const ttstr &name) {
