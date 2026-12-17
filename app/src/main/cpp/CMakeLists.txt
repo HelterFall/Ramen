@@ -193,6 +193,15 @@ ramen_patch_upstream_file(
     "remove the Win32 GDI colour helper from the shared layer interface"
 )
 
+# The common LayerIntf declares the platform-independent TVP_clNone colour-key
+# constant. The bare clNone alias came from the Win32-only TVPColor.h header.
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "tjs_uint32 key = clNone;"
+    "tjs_uint32 key = TVP_clNone;"
+    "use the common platform-independent no-colour-key constant"
+)
+
 # Shared LayerIntf focus navigation uses Win32 virtual-key values. Preserve
 # those script-facing values on Android without importing windows.h.
 ramen_patch_upstream_file(
