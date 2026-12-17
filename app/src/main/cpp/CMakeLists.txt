@@ -852,6 +852,18 @@ set_target_properties(kirikiri_tlg PROPERTIES
 # desktop fullscreen calls replaced by Android-safe no-ops.
 
 ramen_patch_upstream_file(
+    "visual/BitmapIntf.cpp"
+    [[#include "TVPColor.h"]]
+    [[]]
+    "remove the unused Win32-only color helper header"
+)
+ramen_patch_upstream_file(
+    "visual/GraphicsLoaderIntf.cpp"
+    [[#include "DetectCPU.h"]]
+    [[]]
+    "remove the unused Win32-only CPU detection header"
+)
+ramen_patch_upstream_file(
     "base/ScriptMgnIntf.cpp"
     [[#include "ApplicationSpecialPath.h"]]
     [[]]
