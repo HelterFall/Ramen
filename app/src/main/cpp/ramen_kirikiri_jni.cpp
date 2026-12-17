@@ -24,6 +24,7 @@
 #include "SystemImpl.h"
 #include "SystemIntf.h"
 #include "StorageImpl.h"
+#include "AndroidTvpStubs.h"
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) {
     TVPAndroidSetJavaVm(vm);
@@ -218,14 +219,36 @@ struct NativeRuntime {
     AAudioStream *audioStream = nullptr;
     AudioState audioState;
     std::mutex audioMutex;
+    JavaVM *javaVm = nullptr;
+    jobject javaOwner = nullptr;
+    jmethodID renderTextMethod = nullptr;
 
-    NativeRuntime() : vm(new TJS::tTJS()) {
+    NativeRuntime(JNIEnv *env, jobject owner) {
+        if (env == nullptr || owner == nullptr || env->GetJavaVM(&javaVm) != JNI_OK) {
+            throw std::runtime_error("Unable to retain the Kotlin runtime owner");
+        }
+        javaOwner = env->NewGlobalRef(owner);
+        if (javaOwner == nullptr) throw std::runtime_error("Unable to retain the Kotlin runtime owner");
+        jclass ownerClass = env->GetObjectClass(owner);
+        if (ownerClass != nullptr) {
+            renderTextMethod = env->GetMethodID(ownerClass, "renderTextFromTjs", "(Ljava/lang/String;)V");
+            env->DeleteLocalRef(ownerClass);
+        }
+        if (renderTextMethod == nullptr || env->ExceptionCheck()) {
+            env->DeleteGlobalRef(javaOwner);
+            javaOwner = nullptr;
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            throw std::runtime_error("Kotlin runtime is missing renderTextFromTjs(String)");
+        }
+        vm = new TJS::tTJS();
         try {
             TVPAndroidRegisterSystem(vm);
             gActiveNativeRuntime = this;
         } catch (...) {
             vm->Release();
             vm = nullptr;
+            env->DeleteGlobalRef(javaOwner);
+            javaOwner = nullptr;
             throw;
         }
     }
@@ -240,6 +263,63 @@ struct NativeRuntime {
             vm->Release();
             vm = nullptr;
         }
+        ReleaseJavaOwner();
+    }
+
+    void ReleaseJavaOwner() {
+        if (javaOwner == nullptr || javaVm == nullptr) return;
+        JNIEnv *env = nullptr;
+        bool attached = false;
+        const jint status = javaVm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+        if (status == JNI_EDETACHED) {
+            if (javaVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+            attached = true;
+        } else if (status != JNI_OK) {
+            return;
+        }
+        env->DeleteGlobalRef(javaOwner);
+        javaOwner = nullptr;
+        if (attached) javaVm->DetachCurrentThread();
+    }
+
+    bool DrawTjsText(const tjs_char *text) {
+        if (text == nullptr || javaVm == nullptr || javaOwner == nullptr || renderTextMethod == nullptr) return false;
+        JNIEnv *env = nullptr;
+        bool attached = false;
+        const jint status = javaVm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+        if (status == JNI_EDETACHED) {
+            if (javaVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+            attached = true;
+        } else if (status != JNI_OK) {
+            return false;
+        }
+        std::vector<jchar> utf16;
+        for (size_t i = 0; text[i] != 0; ++i) {
+            uint32_t cp = static_cast<uint32_t>(text[i]);
+#if WCHAR_MAX > 0xFFFF
+            if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+            if (cp <= 0xFFFF) {
+                utf16.push_back(static_cast<jchar>(cp));
+            } else {
+                cp -= 0x10000;
+                utf16.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+                utf16.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+            }
+#else
+            utf16.push_back(static_cast<jchar>(cp));
+#endif
+        }
+        jstring value = env->NewString(utf16.empty() ? nullptr : utf16.data(), static_cast<jsize>(utf16.size()));
+        if (value == nullptr) {
+            if (attached) javaVm->DetachCurrentThread();
+            return false;
+        }
+        env->CallVoidMethod(javaOwner, renderTextMethod, value);
+        env->DeleteLocalRef(value);
+        const bool success = !env->ExceptionCheck();
+        if (!success) env->ExceptionClear();
+        if (attached) javaVm->DetachCurrentThread();
+        return success;
     }
 
     void StopAudioLocked() {
@@ -472,12 +552,16 @@ void TVPAndroidStopWave() {
     if (gActiveNativeRuntime != nullptr) gActiveNativeRuntime->StopAudio();
 }
 
+bool TVPAndroidDrawTjsText(const ttstr &text) {
+    return gActiveNativeRuntime != nullptr && gActiveNativeRuntime->DrawTjsText(text.c_str());
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeCreate(
-    JNIEnv *env, jobject /* thiz */
+    JNIEnv *env, jobject thiz
 ) {
     try {
-        return reinterpret_cast<jlong>(new NativeRuntime());
+        return reinterpret_cast<jlong>(new NativeRuntime(env, thiz));
     } catch (...) {
         ThrowIllegalState(env, "Unable to initialize the KiriKiri TJS2 VM");
         return 0;
