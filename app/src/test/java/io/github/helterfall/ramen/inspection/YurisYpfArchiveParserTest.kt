@@ -185,7 +185,45 @@ class YurisYpfArchiveParserTest {
     }
 
     @Test
-    fun versions473Through476UseRawComplementedNameLengthsAndNoCrcTrailer() {
+    fun v474UsesOnlyTheSevenObservedNameLengthSwapPairs() {
+        val names = listOf(
+            "a".repeat(13),
+            "b".repeat(23),
+            "c".repeat(32),
+            "d".repeat(43),
+            "e".repeat(3),
+            "f".repeat(6),
+            "g".repeat(9),
+            "h".repeat(11),
+            "i".repeat(12),
+            "j".repeat(17),
+            "k".repeat(21)
+        )
+        val bytes = createArchive(
+            version = 474,
+            entries = names.map { name ->
+                val payload = byteArrayOf(1)
+                FixtureEntry(name.toByteArray(CP932), 0, 0, payload, payload)
+            }
+        )
+        val file = Files.createTempFile("ramen-yuris-v474-name-swaps", ".ypf").toFile()
+        try {
+            file.writeBytes(bytes)
+            FileRandomAccessSource(file).use { source ->
+                val archive = YurisYpfArchiveParser().parse(source)
+                assertEquals(names, archive.entries.map { it.name })
+                // The encoded length byte is the complemented, swapped value.
+                assertEquals(0xEC, bytes[0x24].toInt() and 0xFF) // 13 -> 0x13 -> complement
+                assertEquals(0xE8, bytes[0x24 + 5 + 13 + 18].toInt() and 0xFF) // 23 unchanged
+                assertEquals(0xDF, bytes[0x24 + 5 + 13 + 18 + 5 + 23 + 18].toInt() and 0xFF) // 32 unchanged
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun versions473Through476UseVersionSpecificNameLengthsAndNoCrcTrailer() {
         val shortName = "ysbin\\yst0087.ybn".toByteArray(CP932)
         val regularName = "ysbin\\yst00087.ybn".toByteArray(CP932)
         assertEquals(17, shortName.size)
@@ -511,6 +549,7 @@ class YurisYpfArchiveParserTest {
 
     private fun swapTableForVersion(version: Int): IntArray = when {
         version == 500 -> SWAP_500
+        version == 474 -> SWAP_474
         version in 473 until 477 -> intArrayOf()
         version < 0x100 -> SWAP_04
         version in 0x12C until 0x196 -> SWAP_10
@@ -527,6 +566,10 @@ class YurisYpfArchiveParserTest {
 
     companion object {
         private val CP932 = Charset.forName("windows-31j")
+        private val SWAP_474 = intArrayOf(
+            0x03, 0x48, 0x06, 0x35, 0x09, 0x0B, 0x0C, 0x10,
+            0x0D, 0x13, 0x11, 0x19, 0x15, 0x1B
+        )
         private val SWAP_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,
             0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23, 0x26, 0x29,

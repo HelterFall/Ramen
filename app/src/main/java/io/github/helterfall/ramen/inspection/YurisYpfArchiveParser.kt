@@ -375,6 +375,7 @@ class YurisYpfArchiveParser(
      */
     private fun nameLengthSwapTable(version: Long): IntArray = when {
         version == VERSION_500 -> SWAP_TABLE_500
+        version == VERSION_474 -> SWAP_TABLE_474
         version in VERSION_473 until VERSION_477 -> NO_NAME_LENGTH_SWAP
         version < VERSION_256 -> SWAP_TABLE_04
         version in VERSION_300 until VERSION_406 -> SWAP_TABLE_10
@@ -551,6 +552,17 @@ class YurisYpfArchiveParser(
             "ogg", "psd", "ycg", "psb", "avi", "txt", "dat", "bin"
         )
         private val NO_NAME_LENGTH_SWAP = intArrayOf()
+        // Observed YPF v474 game archives use this reduced permutation set.
+        // GARbro's generic SwapTable00 contains additional pairs not present here.
+        private val SWAP_TABLE_474 = intArrayOf(
+            0x03, 0x48,
+            0x06, 0x35,
+            0x09, 0x0B,
+            0x0C, 0x10,
+            0x0D, 0x13,
+            0x11, 0x19,
+            0x15, 0x1B
+        )
         private val SWAP_TABLE_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,
             0x0D, 0x13, 0x15, 0x1B, 0x20, 0x23, 0x26, 0x29,
