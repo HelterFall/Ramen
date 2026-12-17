@@ -48,7 +48,6 @@ import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import io.github.helterfall.ramen.parser.yuris.YurisYscmParser
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrParser
-import io.github.helterfall.ramen.parser.yuris.YurisYslbParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisAudioDataSource
 import io.github.helterfall.ramen.runtime.resources.AndroidYurisImageDecoder
