@@ -162,8 +162,8 @@ class NscripterScriptDecoder(
     }
 
     /**
-     * Prefers ONScripter UTF-8 entry scripts, then NScripter plain text scripts.
-     * Numbered segments are appended in numeric order using the entry's extension.
+     * Prefers the ONScripter 0.utf UTF-8 entry, then the standard 0.txt/00.txt
+     * entries. Numbered segments are appended in numeric order using the entry's extension.
      * If neither plain entry exists, nscript.dat is used.
      */
     fun findScriptFiles(gameDirectory: File): List<File> {
@@ -171,9 +171,9 @@ class NscripterScriptDecoder(
             throw IOException("The NScripter game directory is unavailable: ${gameDirectory.path}")
         }
 
-        // ONScripter opens these root entry names; UTF-8 is an encoding option,
-        // not a separate .utf entry-file convention.
-        val entryCandidates = listOf("0.txt", "00.txt")
+        // Some ONScripter distributions ship the UTF-8 script as 0.utf.
+        // It uses the same numbered-segment loading path as 0.txt/00.txt.
+        val entryCandidates = listOf("0.utf", "0.txt", "00.txt")
         val entryScript = entryCandidates
             .asSequence()
             .map { File(gameDirectory, it) }
