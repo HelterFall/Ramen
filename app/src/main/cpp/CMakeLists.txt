@@ -853,6 +853,12 @@ set_target_properties(kirikiri_tlg PROPERTIES
 
 ramen_patch_upstream_file(
     "base/ScriptMgnIntf.cpp"
+    [[#include "ApplicationSpecialPath.h"]]
+    [[]]
+    "remove the Win32-only special path helper; its uses are Win32-only"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
     [[void TVPShowScriptException(eTJS &e)
 {
 	TVPSetSystemEventDisabledState(true);
