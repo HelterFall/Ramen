@@ -850,10 +850,135 @@ set_target_properties(kirikiri_tlg PROPERTIES
 # implementations satisfy their platform seams; no Win32 application or D3D
 # backend is compiled. DrawDeviceBase.cpp is the generic upstream base with its
 # desktop fullscreen calls replaced by Android-safe no-ops.
+
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPShowScriptException(eTJS &e)
+{
+	TVPSetSystemEventDisabledState(true);
+	TVPOnError();
+
+	if(!TVPSystemUninitCalled)
+	{
+		ttstr errstr = (ttstr(TVPScriptExceptionRaised) + TJS_W("\n") + e.GetMessage());
+		TVPAddLog(ttstr(TVPScriptExceptionRaised) + TJS_W("\n") + e.GetMessage());
+		Application->MessageDlg( errstr.AsStdString(), std::wstring(), mtError, mbOK );
+		TVPTerminateSync(1);
+	}
+}]]
+    [[void TVPShowScriptException(eTJS &e)
+{
+	TVPSetSystemEventDisabledState(true);
+	TVPOnError();
+
+	if(!TVPSystemUninitCalled)
+	{
+		ttstr errstr = (ttstr(TVPScriptExceptionRaised) + TJS_W("\n") + e.GetMessage());
+		TVPAddLog(errstr);
+		TVPTerminateSync(1);
+	}
+}]]
+    "log unhandled Android TJS exceptions without a Win32 modal dialog"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[void TVPShowScriptException(eTJSScriptError &e)
+{
+	TVPSetSystemEventDisabledState(true);
+	TVPOnError();
+
+	if(!TVPSystemUninitCalled)
+	{
+		ttstr errstr = (ttstr(TVPScriptExceptionRaised) + TJS_W("\n") + e.GetMessage());
+		TVPAddLog(ttstr(TVPScriptExceptionRaised) + TJS_W("\n") + e.GetMessage());
+		if(e.GetTrace().GetLen() != 0)
+			TVPAddLog(ttstr(TJS_W("trace : ")) + e.GetTrace());
+		Application->MessageDlg( errstr.AsStdString(), Application->GetTitle(), mtStop, mbOK );
+
+#ifdef TVP_ENABLE_EXECUTE_AT_EXCEPTION
+		const tjs_char* scriptName = e.GetBlockNoAddRef()->GetName();
+		if( scriptName != NULL && scriptName[0] != 0 ) {
+			ttstr path(scriptName);
+			try {
+				ttstr newpath = TVPGetPlacedPath(path);
+				if( newpath.IsEmpty() ) {
+					path = TVPNormalizeStorageName(path);
+				} else {
+					path = newpath;
+				}
+				TVPGetLocalName( path );
+				std::wstring scriptPath( path.AsStdString() );
+				tjs_int lineno = 1+e.GetBlockNoAddRef()->SrcPosToLine(e.GetPosition() )- e.GetBlockNoAddRef()->GetLineOffset();
+
+#if defined(WIN32) && defined(_DEBUG) && !defined(ENABLE_DEBUGGER)
+				if( ::IsDebuggerPresent() ) {
+					std::wstring debuglile( std::wstring(L"2>")+path.AsStdString()+L"("+std::to_wstring(lineno)+L"): error :" + errstr.AsStdString() );
+					::OutputDebugString( debuglile.c_str() );
+					::DebugBreak();
+				}
+#endif
+				scriptPath = std::wstring(L"\"") + scriptPath + std::wstring(L"\"");
+				tTJSVariant val;
+				if( TVPGetCommandLine(TJS_W("-exceptionexe"), &val) )
+				{
+					ttstr exepath(val);
+					if( TVPGetCommandLine(TJS_W("-exceptionarg"), &val) )
+					{
+						ttstr arg(val);
+						if( !exepath.IsEmpty() && !arg.IsEmpty() ) {
+							std::wstring str( arg.AsStdString() );
+							str = ApplicationSpecialPath::ReplaceStringAll( str, std::wstring(L"%filepath%"), scriptPath );
+							str = ApplicationSpecialPath::ReplaceStringAll( str, std::wstring(L"%line%"), std::to_wstring(lineno) );
+							arg = ttstr(str);
+							TVPAddLog( ttstr(TJS_W("(execute) "))+exepath+ttstr(TJS_W(" "))+arg);
+							TVPShellExecute( exepath, arg );
+						}
+					}
+				}
+			} catch(...) {
+			}
+		}
+#endif
+		TVPTerminateSync(1);
+	}
+}]]
+    [[void TVPShowScriptException(eTJSScriptError &e)
+{
+	TVPSetSystemEventDisabledState(true);
+	TVPOnError();
+
+	if(!TVPSystemUninitCalled)
+	{
+		ttstr errstr = (ttstr(TVPScriptExceptionRaised) + TJS_W("\n") + e.GetMessage());
+		TVPAddLog(errstr);
+		if(e.GetTrace().GetLen() != 0)
+			TVPAddLog(ttstr(TJS_W("trace : ")) + e.GetTrace());
+		TVPTerminateSync(1);
+	}
+}]]
+    "log unhandled Android script errors and their TJS traces without Win32 UI"
+)
+ramen_patch_upstream_file(
+    "base/ScriptMgnIntf.cpp"
+    [[	if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0 ) {
+		// no window is created and main window is invisible
+		Application->Terminate();
+	}]]
+    [[	if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0 ) {
+		// Android host owns process termination.
+		TVPTerminateAsync(0);
+	}]]
+    "avoid the Win32 Application singleton during Android script startup"
+)
+
 add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/base/SystemIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/StorageIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/base/EventIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/base/ScriptMgnIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/BitmapIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/GraphicsLoaderIntf.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/TransIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/ComplexRect.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/ResampleImage.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/WeightFunctor.cpp"
