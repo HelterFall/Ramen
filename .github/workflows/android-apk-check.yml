@@ -13,6 +13,7 @@ on:
       - ".github/workflows/android-apk-check.yml"
       - "app/src/main/java/io/github/helterfall/ramen/runtime/systemnnn/**"
       - "app/src/main/java/io/github/helterfall/ramen/runtime/yuris/**"
+      - "app/src/main/java/io/github/helterfall/ramen/parser/yuris/**"
       - "app/src/test/java/io/github/helterfall/ramen/runtime/systemnnn/**"
       - "app/src/test/java/io/github/helterfall/ramen/runtime/yuris/**"
       - "app/build.gradle.kts"
