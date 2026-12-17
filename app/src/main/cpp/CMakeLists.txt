@@ -338,6 +338,50 @@ ramen_patch_upstream_file(
 )
 
 
+
+# MsgIntf only uses this Win32 helper for simple version-string substitution.
+# Keep that operation local so the message core has no desktop path dependency.
+ramen_patch_upstream_file(
+    "msg/MsgIntf.cpp"
+    [[#include "ApplicationSpecialPath.h"]]
+    [[]]
+    "remove the Win32-only special-path helper from the message core"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntf.cpp"
+    [[	std::wstring str = ApplicationSpecialPath::ReplaceStringAll( version.AsStdString(), std::wstring(L"%DATE%"), std::wstring(TVPCompileDate) );
+	str = ApplicationSpecialPath::ReplaceStringAll( str, std::wstring(L"%TIME%"), std::wstring(TVPCompileTime) );]]
+    [[	std::wstring str = version.AsStdString();
+	auto replaceAll = [](std::wstring &value, const std::wstring &needle, const std::wstring &replacement) {
+		std::wstring::size_type position = 0;
+		while((position = value.find(needle, position)) != std::wstring::npos) {
+			value.replace(position, needle.length(), replacement);
+			position += replacement.length();
+		}
+	};
+	replaceAll(str, L"%DATE%", TVPCompileDate);
+	replaceAll(str, L"%TIME%", TVPCompileTime);]]
+    "preserve version metadata substitution without the desktop path helper"
+)
+ramen_patch_upstream_file(
+    "visual/gl/ResampleImage.cpp"
+    [[TParam::weight_t* output]]
+    [[typename TParam::weight_t* output]]
+    "qualify the dependent weight type in the portable resampler"
+)
+ramen_patch_upstream_file(
+    "visual/gl/ResampleImage.cpp"
+    [[			}
+		}
+	} catch(...) {]]
+    [[			}
+#if !defined(__ANDROID__)
+		}
+#endif
+	} catch(...) {]]
+    "close the x86-only resampler dispatch branch only on desktop builds"
+)
+
 # The upstream resampler has x86-only dispatch and headers. Android uses
 # its portable scalar implementation until an ARM-specific kernel is provided.
 ramen_patch_upstream_file(
