@@ -20,6 +20,7 @@
 #include "stb_vorbis.c"
 
 #include "tjs.h"
+#include "tjsError.h"
 #include "GraphicsLoaderIntf.h"
 #include "SystemImpl.h"
 #include "SystemIntf.h"
@@ -45,6 +46,40 @@ void ThrowJava(JNIEnv *env, const char *className, const char *message) {
         env->ThrowNew(exceptionClass, message);
         env->DeleteLocalRef(exceptionClass);
     }
+}
+
+std::string WideToUtf8(const std::wstring &value) {
+    std::string result;
+    result.reserve(value.size());
+    for (size_t i = 0; i < value.size(); ++i) {
+        uint32_t cp = static_cast<uint32_t>(value[i]);
+#if WCHAR_MAX <= 0xFFFF
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < value.size()) {
+            const uint32_t low = static_cast<uint32_t>(value[i + 1]);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                ++i;
+            } else cp = 0xFFFD;
+        } else if (cp >= 0xDC00 && cp <= 0xDFFF) cp = 0xFFFD;
+#else
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+#endif
+        if (cp <= 0x7F) result.push_back(static_cast<char>(cp));
+        else if (cp <= 0x7FF) {
+            result.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            result.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0xFFFF) {
+            result.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            result.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            result.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            result.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            result.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            result.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            result.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    return result;
 }
 
 void ThrowIllegalState(JNIEnv *env, const char *message) {
@@ -523,8 +558,18 @@ void ExecuteScript(JNIEnv *env, NativeRuntime *runtime, jstring source, jstring 
             scriptName.empty() ? TJS_W("ramen://script") : scriptName.c_str(),
             0
         );
+    } catch (const TJS::eTJSScriptException &failure) {
+        std::string message = WideToUtf8(failure.GetMessage().AsStdString());
+        const std::string trace = WideToUtf8(failure.GetTrace().AsStdString());
+        if (!trace.empty()) message += "\\n" + trace;
+        ThrowIllegalState(env, message.empty() ? "TJS2 script exception" : message.c_str());
+    } catch (const TJS::eTJSError &failure) {
+        const std::string message = WideToUtf8(failure.GetMessage().AsStdString());
+        ThrowIllegalState(env, message.empty() ? "TJS2 runtime error" : message.c_str());
+    } catch (const std::exception &failure) {
+        ThrowIllegalState(env, failure.what());
     } catch (...) {
-        ThrowIllegalState(env, "TJS2 script execution failed");
+        ThrowIllegalState(env, "Unknown TJS2 script execution failure");
     }
 }
 
