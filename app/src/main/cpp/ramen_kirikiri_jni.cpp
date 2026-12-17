@@ -229,6 +229,7 @@ struct NativeRuntime {
     ~NativeRuntime() {
         StopAudio();
         TVPAndroidUnmountXp3Provider();
+        TVPAndroidUnmountGameDirectory();
         if (vm != nullptr) {
             TVPAndroidUnregisterSystem(vm);
             vm->Release();
@@ -506,6 +507,42 @@ Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeUnm
         TVPAndroidUnmountXp3Provider();
     } catch (...) {
         ThrowIllegalState(env, "Unable to unmount the XP3 storage provider");
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeMountGameDirectory(
+    JNIEnv *env, jobject /* thiz */, jlong handle, jstring absolutePath
+) {
+    NativeRuntime *runtime = GetRuntime(env, handle);
+    if (runtime == nullptr || runtime->vm == nullptr) return;
+    if (absolutePath == nullptr) {
+        ThrowIllegalArgument(env, "Game directory path must not be null");
+        return;
+    }
+    try {
+        const std::wstring widePath = ToWide(env, absolutePath);
+        if (env->ExceptionCheck()) return;
+        if (widePath.empty() || widePath.front() != L'/') {
+            ThrowIllegalArgument(env, "Game directory path must be absolute");
+            return;
+        }
+        TVPAndroidMountGameDirectory(ttstr(widePath.c_str()));
+    } catch (...) {
+        ThrowIllegalState(env, "Unable to mount the read-only game directory");
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_helterfall_ramen_runtime_kirikiri_KirikiriNativeRuntime_nativeUnmountGameDirectory(
+    JNIEnv *env, jobject /* thiz */, jlong handle
+) {
+    NativeRuntime *runtime = GetRuntime(env, handle);
+    if (runtime == nullptr) return;
+    try {
+        TVPAndroidUnmountGameDirectory();
+    } catch (...) {
+        ThrowIllegalState(env, "Unable to unmount the game directory");
     }
 }
 
