@@ -79,16 +79,22 @@ class YurisVariableStore(
             when (definition.type) {
                 YurisVariableType.INTEGER -> values[0] = YurisValue.NumberValue(definition.initialInteger!!.toDouble())
                 YurisVariableType.FLOAT -> values[0] = YurisValue.NumberValue(definition.initialFloat!!)
-                YurisVariableType.STRING -> {
-                    val raw = definition.initialStringExpression
-                    if (raw != null) {
-                        values[0] = YurisValue.StringValue(CP932.decode(ByteBuffer.wrap(raw)).toString())
-                    }
-                }
+                YurisVariableType.STRING -> Unit
                 YurisVariableType.NONE -> Unit
             }
-            arrays[YurisVariableKey(tag, definition.variableId)] =
-                YurisVariableArray(definition, values)
+            val variableArray = YurisVariableArray(definition, values)
+            val key = YurisVariableKey(tag, definition.variableId)
+            arrays[key] = variableArray
+            if (definition.type == YurisVariableType.STRING) {
+                val raw = definition.initialStringExpression
+                if (raw != null) {
+                    val initial = runCatching {
+                        YurisExpressionVm(this).evaluate(YurisExpressionVm.decodeExpression(raw))
+                    }.getOrNull()
+                    variableArray.values[0] = initial
+                        ?: YurisValue.StringValue(CP932.decode(ByteBuffer.wrap(raw)).toString())
+                }
+            }
         }
     }
 
