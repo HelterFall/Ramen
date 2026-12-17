@@ -5,6 +5,7 @@ import io.github.helterfall.ramen.parser.yuris.YurisYstbOperand
 import io.github.helterfall.ramen.parser.yuris.YurisVariableDefinition
 import io.github.helterfall.ramen.parser.yuris.YurisVariableType
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
+import io.github.helterfall.ramen.parser.yuris.YurisYscdSystemVariable
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -51,7 +52,8 @@ data class YurisVariableArray(
 class YurisVariableStore(
     table: YurisYsvrTable? = null,
     activeScriptId: Int? = null,
-    private val systemVariableIds: Map<String, Int> = emptyMap()
+    private val systemVariableIds: Map<String, Int> = emptyMap(),
+    systemVariableDefinitions: List<YurisYscdSystemVariable> = emptyList()
 ) {
     private val normalizedSystemVariableIds = systemVariableIds.mapKeys { normalizeSystemName(it.key) }
     private val arrays = LinkedHashMap<YurisVariableKey, YurisVariableArray>()
@@ -97,6 +99,40 @@ class YurisVariableStore(
                         ?: YurisValue.StringValue(CP932.decode(ByteBuffer.wrap(raw)).toString())
                 }
             }
+        }
+
+        // YSCD is the authoritative name/index/dimension table for engine-provided variables.
+        // YSVR entries take precedence when the title also includes a runtime declaration.
+        systemVariableDefinitions.forEach { system ->
+            val type = YurisVariableType.fromCode(system.type)
+            if (type == YurisVariableType.NONE) return@forEach
+            val tag = if (type == YurisVariableType.STRING) STRING_TAG else NUMBER_TAG
+            val key = YurisVariableKey(tag, system.index)
+            if (arrays.containsKey(key)) return@forEach
+            var count = 1L
+            system.dimensions.forEach { dimension ->
+                if (dimension <= 0L || count > MAX_RUNTIME_ARRAY_ELEMENTS / dimension) {
+                    throw IllegalArgumentException("YSCD system-variable array exceeds the runtime limit.")
+                }
+                count *= dimension
+            }
+            val initial = when (type) {
+                YurisVariableType.STRING -> YurisValue.EMPTY
+                else -> YurisValue.ZERO
+            }
+            val size = count.coerceAtLeast(1L).toInt()
+            val definition = YurisVariableDefinition(
+                scope = SCOPE_SYSTEM,
+                scopeExtension = 0,
+                scriptId = 0,
+                variableId = system.index,
+                type = type,
+                dimensions = system.dimensions,
+                initialInteger = 0L,
+                initialFloat = 0.0,
+                initialStringExpression = null
+            )
+            arrays[key] = YurisVariableArray(definition, MutableList(size) { initial })
         }
     }
 
@@ -244,6 +280,7 @@ class YurisVariableStore(
         private const val SCOPE_GLOBAL = 1
         private const val SCOPE_STATIC = 2
         private const val SCOPE_LOCAL = 0
+        private const val SCOPE_SYSTEM = 4
         private const val MAX_RUNTIME_ARRAY_ELEMENTS = 1_000_000L
         private val CP932 = Charset.forName("windows-31j")
     }

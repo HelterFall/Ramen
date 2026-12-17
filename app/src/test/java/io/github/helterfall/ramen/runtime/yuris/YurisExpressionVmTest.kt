@@ -4,6 +4,7 @@ import io.github.helterfall.ramen.parser.yuris.YurisExpressionInstruction
 import io.github.helterfall.ramen.parser.yuris.YurisVariableDefinition
 import io.github.helterfall.ramen.parser.yuris.YurisVariableType
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
+import io.github.helterfall.ramen.parser.yuris.YurisYscdSystemVariable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,6 +74,23 @@ class YurisExpressionVmTest {
         assertTrue(store.setSystemVariable("_PINT", 2, YurisValue.NumberValue(42.0)))
         assertEquals(42.0, store.get(YurisVariableStore.NUMBER_TAG, 17, listOf(1)).asNumber(), 0.0)
         assertTrue(!store.setSystemVariable("_MISSING", null, YurisValue.ZERO))
+    }
+
+    @Test
+    fun createsSystemArraysFromYscdWhenYsvrDoesNotContainThem() {
+        val store = YurisVariableStore(
+            systemVariableIds = mapOf("_PINT" to 6),
+            systemVariableDefinitions = listOf(
+                YurisYscdSystemVariable(
+                    index = 6,
+                    name = "_PINT",
+                    type = YurisVariableType.INTEGER.code,
+                    dimensions = listOf(4L)
+                )
+            )
+        )
+        assertTrue(store.setSystemVariable("_PINT", 3, YurisValue.NumberValue(77.0)))
+        assertEquals(77.0, store.get(YurisVariableStore.NUMBER_TAG, 6, listOf(2)).asNumber(), 0.0)
     }
 
     @Test

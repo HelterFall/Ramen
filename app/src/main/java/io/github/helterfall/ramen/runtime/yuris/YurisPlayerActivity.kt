@@ -219,7 +219,6 @@ class YurisPlayerActivity : ComponentActivity() {
                 version = table.version,
                 variables = table.variables.filter { definition ->
                     definition.scope == GLOBAL_SCOPE ||
-                        definition.scope == FOLDER_SCOPE ||
                         (table.version >= 481L && definition.scopeExtension == SYSTEM_SCOPE_EXTENSION)
                 }
             )
@@ -265,7 +264,8 @@ class YurisPlayerActivity : ComponentActivity() {
         val variables = YurisVariableStore(
             table = sharedVariableTable,
             activeScriptId = null,
-            systemVariableIds = systemVariableIds
+            systemVariableIds = systemVariableIds,
+            systemVariableDefinitions = yscdTable?.systemVariables.orEmpty()
         )
         val systemStart = labels.firstOrNull { it.name.equals("SYSTEM_START", true) }
         val entryBySource = ystlTable?.scripts?.firstOrNull {
@@ -600,7 +600,6 @@ class YurisPlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_GAME_ID = "io.github.helterfall.ramen.extra.GAME_ID"
         private const val GLOBAL_SCOPE = 1
-        private const val FOLDER_SCOPE = 3
         private const val SYSTEM_SCOPE_EXTENSION = 0
         private const val MAX_PROJECT_SCRIPTS = 4_096
         private const val MAX_HISTORY_ENTRIES = 500
