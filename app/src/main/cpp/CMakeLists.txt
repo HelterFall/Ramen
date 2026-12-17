@@ -168,6 +168,16 @@ ramen_patch_upstream_file(
     "expose archive cache flush to the Android XP3 provider lifecycle"
 )
 
+# SystemIntf only needs the platform color conversion function from the layer
+# interface. Avoid pulling the Win32-era argb.h drawing declarations into this
+# Android translation unit; the Android implementation supplies the function.
+ramen_patch_upstream_file(
+    "base/SystemIntf.cpp"
+    "#include \"LayerIntf.h\"\n#include \"LayerBitmapIntf.h\""
+    "extern tjs_uint32 TVPToActualColor(tjs_uint32 color);"
+    "remove drawing-only headers from the shared SystemIntf Android build"
+)
+
 FetchContent_Declare(
     kirikiri_oniguruma
     GIT_REPOSITORY https://github.com/krkrz/oniguruma.git
