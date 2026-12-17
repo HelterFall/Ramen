@@ -431,7 +431,7 @@ void TVPAndroidSetJavaVm(JavaVM *vm) {
 
 void TVPAndroidClearArchiveCache() {
     // Exported from the upstream StorageIntf.cpp build-tree patch.
-    TVPAndroidClearArchiveCache();
+    TVPAndroidClearUpstreamArchiveCache();
 }
 
 void TVPAndroidMountXp3Provider(JNIEnv *env, jobject provider, const ttstr &archiveName) {
@@ -514,4 +514,9 @@ bool TVPCreateFolders(const ttstr &folder) {
     std::error_code ec;
     std::filesystem::create_directories(FilePathFromMediaName(folder), ec);
     return !ec;
+}
+
+// Factory for the shared StorageIntf native class.
+tTJSNativeClass *TVPCreateNativeClass_Storages() {
+    return new tTJSNC_Storages();
 }
