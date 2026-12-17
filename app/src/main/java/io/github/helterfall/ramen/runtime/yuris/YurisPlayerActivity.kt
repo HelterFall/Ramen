@@ -47,6 +47,7 @@ import io.github.helterfall.ramen.library.GameStorage
 import io.github.helterfall.ramen.library.LibraryRepository
 import io.github.helterfall.ramen.parser.yuris.YurisYscmParser
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrParser
+import io.github.helterfall.ramen.parser.yuris.YurisYscdParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstbBytecodeParser
 import io.github.helterfall.ramen.parser.yuris.YurisYstlParser
 import io.github.helterfall.ramen.parser.yuris.YurisYsvrTable
@@ -191,6 +192,10 @@ class YurisPlayerActivity : ComponentActivity() {
             )
         }
 
+        val yscdBytes = readWithMagic("YSCD", MAX_METADATA_BYTES).firstOrNull()?.second
+        val yscdTable = yscdBytes?.let { YurisYscdParser().parse(it) }
+        val systemVariableIds = yscdTable?.systemVariables?.associate { it.name to it.index }.orEmpty()
+
         val labelBytes = readWithMagic("YSLB", MAX_METADATA_BYTES).firstOrNull()?.second
         val labelTable = labelBytes?.let { YurisYslbParser().parse(it) }
         val ystlBytes = readWithMagic("YSTL", MAX_METADATA_BYTES).firstOrNull()?.second
@@ -224,7 +229,11 @@ class YurisPlayerActivity : ComponentActivity() {
         }
 
         val labels = labelTable?.labels.orEmpty()
-        val variables = YurisVariableStore(sharedVariableTable, activeScriptId = null)
+        val variables = YurisVariableStore(
+            table = sharedVariableTable,
+            activeScriptId = null,
+            systemVariableIds = systemVariableIds
+        )
         val systemStart = labels.firstOrNull { it.name.equals("SYSTEM_START", true) }
         val entryBySource = ystlTable?.scripts?.firstOrNull {
             it.sourcePath.contains("system_start", ignoreCase = true)

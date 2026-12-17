@@ -50,8 +50,10 @@ data class YurisVariableArray(
  */
 class YurisVariableStore(
     table: YurisYsvrTable? = null,
-    activeScriptId: Int? = null
+    activeScriptId: Int? = null,
+    private val systemVariableIds: Map<String, Int> = emptyMap()
 ) {
+    private val normalizedSystemVariableIds = systemVariableIds.mapKeys { normalizeSystemName(it.key) }
     private val arrays = LinkedHashMap<YurisVariableKey, YurisVariableArray>()
 
     init {
@@ -119,6 +121,30 @@ class YurisVariableStore(
         val index = flattenIndex(array.definition.dimensions, indexes)
         if (index !in array.values.indices) throw IndexOutOfBoundsException("YU-RIS variable array index is out of range.")
         array.values[index] = value
+    }
+
+    fun systemVariableId(name: String): Int? =
+        normalizedSystemVariableIds[normalizeSystemName(name)]
+
+    fun setSystemVariable(name: String, oneBasedIndex: Int?, value: YurisValue): Boolean {
+        val id = systemVariableId(name) ?: return false
+        val tag = if (value is YurisValue.StringValue) STRING_TAG else NUMBER_TAG
+        val indexes = if (oneBasedIndex == null) {
+            emptyList()
+        } else {
+            if (oneBasedIndex <= 0) throw IndexOutOfBoundsException("System-variable indices are one-based.")
+            val array = arrays[YurisVariableKey(normalizeTag(tag), id)]
+            val dimensions = array?.definition?.dimensions.orEmpty()
+            if (dimensions.isEmpty()) {
+                if (oneBasedIndex != 1) return false
+                emptyList()
+            } else {
+                if (dimensions.size != 1) return false
+                listOf(oneBasedIndex - 1)
+            }
+        }
+        set(tag, id, value, indexes)
+        return true
     }
 
     fun applyAssignment(tag: Int, id: Int, operator: Int, value: YurisValue) {
@@ -202,6 +228,9 @@ class YurisVariableStore(
         }
         return flat.toInt()
     }
+
+    private fun normalizeSystemName(name: String): String =
+        name.trim().removePrefix("@").removePrefix("$").removePrefix("_").uppercase()
 
     private fun normalizeTag(tag: Int): Int = when (tag) {
         STRING_TAG, 0x23 -> STRING_TAG

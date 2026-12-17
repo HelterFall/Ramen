@@ -198,6 +198,7 @@ class YurisProjectVm(
                 return null
             }
             "GO", "GOSUB" -> {
+                if (instruction.commandName.equals("GOSUB", true)) passParameters(instruction, "P")
                 val name = labelArgument(instruction)
                 val target = resolveLabel(name, currentScriptId)
                     ?: throw IOException("YU-RIS label not found: " + name)
@@ -213,7 +214,10 @@ class YurisProjectVm(
                 }
                 return null
             }
-            "RETURN" -> return returnFromScript()
+            "RETURN" -> {
+                passParameters(instruction, "R")
+                return returnFromScript()
+            }
             "END" -> {
                 isFinished = true
                 return YurisRuntimeEvent.Finished
@@ -264,6 +268,17 @@ class YurisProjectVm(
         }
         active = calls.removeAt(calls.lastIndex)
         return null
+    }
+
+    private fun passParameters(instruction: YurisYstbInstruction, prefix: String) {
+        val parameter = Regex("^" + prefix + "(INT|STR|FLT)([0-9]*)$", RegexOption.IGNORE_CASE)
+        instruction.operands.forEach { operand ->
+            val match = parameter.matchEntire(operand.parameterName) ?: return@forEach
+            val variableType = match.groupValues[1].uppercase()
+            val index = match.groupValues[2].toIntOrNull() ?: 1
+            val value = eval(operand)
+            variables.setSystemVariable("_" + prefix + variableType, index, value)
+        }
     }
 
     private fun resolveLabel(name: String, preferredScriptId: Int): Pair<YurisLabel, Int>? {
