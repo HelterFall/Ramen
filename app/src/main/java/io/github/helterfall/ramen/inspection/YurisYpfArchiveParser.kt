@@ -370,8 +370,9 @@ class YurisYpfArchiveParser(
     }
 
     /**
-     * v473-v476 store the name length as the byte complement only. Other
-     * generations retain their documented filename-length permutations.
+     * v474 applies the observed seven-pair permutation after byte complement.
+     * v473, v475 and v476 use only the byte complement; other generations
+     * retain their documented filename-length permutations.
      */
     private fun nameLengthSwapTable(version: Long): IntArray = when {
         version == VERSION_500 -> SWAP_TABLE_500
