@@ -4,6 +4,9 @@
 #include "tjsCommHead.h"
 
 #include "SystemIntf.h"
+#include "StorageIntf.h"
+#include "ScriptMgnIntf.h"
+#include "TickCount.h"
 #include "SystemImpl.h"
 #include "SysInitImpl.h"
 #include "EventIntf.h"
@@ -13,6 +16,9 @@
 #include "MsgIntf.h"
 
 #include <atomic>
+#include <chrono>
+#include <algorithm>
+#include <vector>
 #include <mutex>
 #include <random>
 #include <stdexcept>
@@ -25,6 +31,19 @@ const tjs_char *TVPInternalError = TJS_W("KiriKiri internal error");
 const tjs_char *TVPCannotCreateInstance = TJS_W("This TVP class cannot be instantiated");
 const tjs_char *TVPErrorInRetrievingSystemOnActivateOnDeactivate =
     TJS_W("Could not retrieve System activation handler");
+const tjs_char *TVPCannotFindStorage = TJS_W("Storage was not found");
+const tjs_char *TVPCannotGetLocalName = TJS_W("Storage has no local filesystem path");
+const tjs_char *TVPCannotOpenStorage = TJS_W("Storage could not be opened");
+const tjs_char *TVPCannotWriteToArchive = TJS_W("Cannot write into a read-only archive");
+const tjs_char *TVPFilenameContainsSharpWarn = TJS_W("Storage name contains a legacy archive delimiter");
+const tjs_char *TVPInfoRebuildingAutoPath = TJS_W("Rebuilding storage search paths");
+const tjs_char *TVPInvalidPathName = TJS_W("Invalid storage path");
+const tjs_char *TVPMediaNameHadAlreadyBeenRegistered = TJS_W("Storage media name is already registered");
+const tjs_char *TVPMediaNameIsNotRegistered = TJS_W("Storage media name is not registered");
+const tjs_char *TVPMissingPathDelimiterAtLast = TJS_W("Storage directory path must end with a delimiter");
+const tjs_char *TVPStorageInArchiveNotFound = TJS_W("Storage entry was not found in the archive");
+const tjs_char *TVPTjsCharMustBeTwoOrFour = TJS_W("Unsupported TJS character width");
+const tjs_char *TVPUnsupportedMediaName = TJS_W("Unsupported storage media");
 
 bool TVPTerminated = false;
 bool TVPTerminateOnWindowClose = true;
@@ -47,20 +66,23 @@ void TVPAndroidRegisterSystem(TJS::tTJS *engine)
     iTJSDispatch2 *global = engine->GetGlobalNoAddRef();
     if (global == nullptr) throw std::runtime_error("TJS2 global object is unavailable");
 
-    iTJSDispatch2 *systemClass = TVPCreateNativeClass_System();
-    if (systemClass == nullptr) throw std::runtime_error("Could not create the TVP System class");
+    auto registerClass = [global](const tjs_char *name, iTJSDispatch2 *nativeClass) {
+        if (nativeClass == nullptr) throw std::runtime_error("Could not create a TVP native class");
+        tTJSVariant value(nativeClass);
+        nativeClass->Release();
+        const tjs_error result = global->PropSet(
+            TJS_MEMBERENSURE | TJS_IGNOREPROP,
+            name,
+            nullptr,
+            &value,
+            global
+        );
+        if (TJS_FAILED(result)) throw std::runtime_error("Could not register a TVP native class");
+    };
 
-    tTJSVariant value(systemClass);
-    systemClass->Release();
-
-    const tjs_error result = global->PropSet(
-        TJS_MEMBERENSURE | TJS_IGNOREPROP,
-        TJS_W("System"),
-        nullptr,
-        &value,
-        global
-    );
-    if (TJS_FAILED(result)) throw std::runtime_error("Could not register the TVP System class");
+    registerClass(TJS_W("System"), TVPCreateNativeClass_System());
+    registerClass(TJS_W("Storages"), TVPCreateNativeClass_Storages());
+    registerClass(TJS_W("Scripts"), TVPCreateNativeClass_Scripts());
 
     std::lock_guard<std::mutex> guard(g_scriptEngineMutex);
     g_scriptEngine = engine;
@@ -110,9 +132,45 @@ void TVPRemoveContinuousHandler(tTJSVariantClosure closure)
     (void)closure;
 }
 
+namespace {
+std::mutex g_compactHookMutex;
+std::vector<tTVPCompactEventCallbackIntf *> g_compactHooks;
+}
+
+void TVPAddCompactEventHook(tTVPCompactEventCallbackIntf *callback)
+{
+    if (callback == nullptr) return;
+    std::lock_guard<std::mutex> guard(g_compactHookMutex);
+    if (std::find(g_compactHooks.begin(), g_compactHooks.end(), callback) == g_compactHooks.end()) {
+        g_compactHooks.push_back(callback);
+    }
+}
+
+void TVPRemoveCompactEventHook(tTVPCompactEventCallbackIntf *callback)
+{
+    std::lock_guard<std::mutex> guard(g_compactHookMutex);
+    g_compactHooks.erase(std::remove(g_compactHooks.begin(), g_compactHooks.end(), callback),
+                         g_compactHooks.end());
+}
+
 void TVPDeliverCompactEvent(tjs_int level)
 {
-    (void)level;
+    std::vector<tTVPCompactEventCallbackIntf *> callbacks;
+    {
+        std::lock_guard<std::mutex> guard(g_compactHookMutex);
+        callbacks = g_compactHooks;
+    }
+    for (auto *callback : callbacks) {
+        if (callback != nullptr) callback->OnCompact(level);
+    }
+}
+
+tjs_uint64 TVPGetTickCount()
+{
+    const auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<tjs_uint64>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
+    );
 }
 
 void TVPSetSystemEventDisabledState(bool disabled)
