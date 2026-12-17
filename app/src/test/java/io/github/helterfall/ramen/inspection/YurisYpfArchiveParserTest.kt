@@ -206,7 +206,7 @@ class YurisYpfArchiveParserTest {
         val expectedEncodedLengthBytes = listOf(
             0xEC, // 13 <-> 19
             0xE8, // 23 unchanged
-            0xDF, // 32 -> 35
+            0xDC, // 32 -> 35
             0xE1, // 28 -> 30
             0xDF, // 35 -> 32
             0xD2, // The supplied CP932 path is 43 bytes and maps to 45.
@@ -595,7 +595,8 @@ class YurisYpfArchiveParserTest {
         private val CP932 = Charset.forName("windows-31j")
         private val SWAP_474 = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x09, 0x0B, 0x0C, 0x10,
-            0x0D, 0x13, 0x11, 0x19, 0x15, 0x1B
+            0x0D, 0x13, 0x11, 0x19, 0x15, 0x1B,
+            0x1C, 0x1E, 0x20, 0x23, 0x2B, 0x2D
         )
         private val SWAP_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,
