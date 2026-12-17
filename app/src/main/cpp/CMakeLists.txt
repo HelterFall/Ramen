@@ -680,6 +680,7 @@ add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/msg/MsgIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/ComplexRect.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/ResampleImage.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/gl/WeightFunctor.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/WindowIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerManager.cpp"
@@ -703,7 +704,6 @@ add_library(kirikiri_tvp_system STATIC
 )
 target_include_directories(kirikiri_tvp_system
     BEFORE PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/msg"
         "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/base"
         "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/visual"
         "${CMAKE_CURRENT_SOURCE_DIR}/tvp_android/utils"
