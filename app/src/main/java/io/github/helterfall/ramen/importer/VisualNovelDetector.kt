@@ -55,7 +55,7 @@ class VisualNovelDetector {
 
         val rootEntryScript = files.firstOrNull { path ->
             !path.contains('/') && path in setOf(
-                "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
+                "0.utf", "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
             )
         }
         // Archive names are corroborating evidence for a recognized root script,
