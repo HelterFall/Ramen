@@ -665,6 +665,86 @@ ramen_patch_upstream_file(
     "provide the Android fallback text for TVPUnsupportedMediaName"
 )
 
+# Supply default strings for TLG decoder errors now defined by the common catalogue.
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTLGLoadError)"
+    "TVP_MSG_DECL(TVPTLGLoadError, TJS_W(\"TLG decoding failed\"))"
+    "provide the Android fallback text for TVPTLGLoadError"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTlgUnsupportedUniversalTransitionRule)"
+    "TVP_MSG_DECL(TVPTlgUnsupportedUniversalTransitionRule, TJS_W(\"Unsupported TLG transition mode\"))"
+    "provide the Android fallback text for TVPTlgUnsupportedUniversalTransitionRule"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPUnsupportedColorCount)"
+    "TVP_MSG_DECL(TVPUnsupportedColorCount, TJS_W(\"Unsupported TLG color count\"))"
+    "provide the Android fallback text for TVPUnsupportedColorCount"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPDataFlagMustBeZero)"
+    "TVP_MSG_DECL(TVPDataFlagMustBeZero, TJS_W(\"Invalid TLG data flags\"))"
+    "provide the Android fallback text for TVPDataFlagMustBeZero"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPUnsupportedColorType)"
+    "TVP_MSG_DECL(TVPUnsupportedColorType, TJS_W(\"Unsupported TLG color type\"))"
+    "provide the Android fallback text for TVPUnsupportedColorType"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPUnsupportedColorTypeColon)"
+    "TVP_MSG_DECL(TVPUnsupportedColorTypeColon, TJS_W(\"Unsupported TLG color type\"))"
+    "provide the Android fallback text for TVPUnsupportedColorTypeColon"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPUnsupportedExternalGolombBitLengthTable)"
+    "TVP_MSG_DECL(TVPUnsupportedExternalGolombBitLengthTable, TJS_W(\"External TLG Golomb tables are unsupported\"))"
+    "provide the Android fallback text for TVPUnsupportedExternalGolombBitLengthTable"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPUnsupportedEntropyCodingMethod)"
+    "TVP_MSG_DECL(TVPUnsupportedEntropyCodingMethod, TJS_W(\"Unsupported TLG entropy coding method\"))"
+    "provide the Android fallback text for TVPUnsupportedEntropyCodingMethod"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPInvalidTlgHeaderOrVersion)"
+    "TVP_MSG_DECL(TVPInvalidTlgHeaderOrVersion, TJS_W(\"Invalid TLG header or version\"))"
+    "provide the Android fallback text for TVPInvalidTlgHeaderOrVersion"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTlgMalformedTagMissionColonAfterNameLength)"
+    "TVP_MSG_DECL(TVPTlgMalformedTagMissionColonAfterNameLength, TJS_W(\"Malformed TLG metadata\"))"
+    "provide the Android fallback text for TVPTlgMalformedTagMissionColonAfterNameLength"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTlgMalformedTagMissionEqualsAfterName)"
+    "TVP_MSG_DECL(TVPTlgMalformedTagMissionEqualsAfterName, TJS_W(\"Malformed TLG metadata\"))"
+    "provide the Android fallback text for TVPTlgMalformedTagMissionEqualsAfterName"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTlgMalformedTagMissionColonAfterVaueLength)"
+    "TVP_MSG_DECL(TVPTlgMalformedTagMissionColonAfterVaueLength, TJS_W(\"Malformed TLG metadata\"))"
+    "provide the Android fallback text for TVPTlgMalformedTagMissionColonAfterVaueLength"
+)
+ramen_patch_upstream_file(
+    "msg/MsgIntfInc.h"
+    "TVP_MSG_DECL_NULL(TVPTlgMalformedTagMissionCommaAfterTag)"
+    "TVP_MSG_DECL(TVPTlgMalformedTagMissionCommaAfterTag, TJS_W(\"Malformed TLG metadata\"))"
+    "provide the Android fallback text for TVPTlgMalformedTagMissionCommaAfterTag"
+)
+
 FetchContent_Declare(
     kirikiri_oniguruma
     GIT_REPOSITORY https://github.com/krkrz/oniguruma.git
