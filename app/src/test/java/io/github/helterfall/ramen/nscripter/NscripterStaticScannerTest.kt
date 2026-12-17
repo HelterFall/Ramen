@@ -170,7 +170,7 @@ class NscripterStaticScannerTest {
         val root = Files.createTempDirectory("nscripter-utf-static-scan").toFile()
         try {
             File(root, "0.utf").writeText(
-                "*start\\nbg \\\"scene.bmp\\\",1\\nend\\n",
+                "*start\nbg \"scene.bmp\",1\nend\n",
                 Charsets.UTF_8
             )
 
