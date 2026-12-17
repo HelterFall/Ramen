@@ -123,10 +123,10 @@ fun NscripterPlayerScreen(
         transitionMaskFile?.let { resources?.loadBitmap(it) }
     }
     val sourceTransitionBitmap = remember(transitionFromScene?.background, resources) {
-        transitionFromScene?.background?.let { resources?.loadBitmap(it) }
+        transitionFromScene?.background?.let { resources?.loadBitmap(it, transparency = "c") }
     }
     val targetTransitionBitmap = remember(scene.background, resources) {
-        scene.background?.let { resources?.loadBitmap(it) }
+        scene.background?.let { resources?.loadBitmap(it, transparency = "c") }
     }
     if (transitionMaskBitmap != null) {
         DisposableEffect(transitionMaskBitmap) { onDispose { transitionMaskBitmap.recycleIfNeeded() } }
@@ -250,7 +250,7 @@ fun NscripterPlayerScreen(
                 )
             ) {
             val background = remember(displayScene.background, resources) {
-                displayScene.background?.let { resources?.loadBitmap(it) }
+                displayScene.background?.let { resources?.loadBitmap(it, transparency = "c") }
             }
             if (background != null) {
                 DisposableEffect(background) { onDispose { background.recycleIfNeeded() } }
