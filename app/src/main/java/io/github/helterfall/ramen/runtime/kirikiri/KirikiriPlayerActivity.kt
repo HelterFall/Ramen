@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -42,9 +43,42 @@ class KirikiriPlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
-        val renderSurface = SurfaceView(this).also {
-            it.holder.addCallback(this)
-            surfaceView = it
+        val renderSurface = SurfaceView(this).also { view ->
+            view.holder.addCallback(this)
+            view.setOnTouchListener { target, event ->
+                val player = runtime
+                if (player != null && !destroyed) {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_MOVE -> {
+                            for (index in 0 until event.pointerCount) {
+                                player.dispatchTouchFromView(
+                                    MotionEvent.ACTION_MOVE,
+                                    event.getX(index),
+                                    event.getY(index),
+                                    event.getPointerId(index),
+                                    target.width,
+                                    target.height
+                                )
+                            }
+                        }
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN,
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP,
+                        MotionEvent.ACTION_CANCEL -> {
+                            val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
+                            player.dispatchTouchFromView(
+                                event.actionMasked,
+                                event.getX(index),
+                                event.getY(index),
+                                event.getPointerId(index),
+                                target.width,
+                                target.height
+                            )
+                        }
+                    }
+                }
+                true
+            }
+            surfaceView = view
         }
         root.addView(
             renderSurface,
