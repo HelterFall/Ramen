@@ -79,14 +79,31 @@ class NscripterGameDetectorTest {
     }
 
     @Test
+    fun detectsNarcissuRusLayoutWithZeroUtfAndArcNsa() {
+        val root = Files.createTempDirectory("narcissu-rus-detection").toFile()
+        try {
+            File(root, "0.utf").writeText("*start\nend\n", Charsets.UTF_8)
+            File(root, "arc.nsa").writeBytes(byteArrayOf(1, 2, 3))
+
+            val result = VisualNovelDetector().detect(root)
+
+            assertEquals("nscripter", result.engineId)
+            assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("0.utf"))
+            assertTrue(result.evidence.contains("arc.nsa"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun doesNotTreatNumberedSegmentsAsRootEntryScripts() {
         assertNotNscripterMarker("17.txt")
         assertNotNscripterMarker("01.txt")
     }
 
     @Test
-    fun doesNotTreatUtfFilesAsRootEntryScripts() {
-        assertNotNscripterMarker("0.utf")
+    fun doesNotTreatOtherUtfFilesAsRootEntryScripts() {
         assertNotNscripterMarker("00.utf")
         assertNotNscripterMarker("27.utf")
     }
