@@ -33,23 +33,7 @@
 // drawing headers; SystemIntf only needs the standalone color helper signature.
 extern tjs_uint32 TVPToActualColor(tjs_uint32 color);
 
-const tjs_char *TVPInternalError = TJS_W("KiriKiri internal error");
-const tjs_char *TVPCannotCreateInstance = TJS_W("This TVP class cannot be instantiated");
-const tjs_char *TVPErrorInRetrievingSystemOnActivateOnDeactivate =
-    TJS_W("Could not retrieve System activation handler");
-const tjs_char *TVPCannotFindStorage = TJS_W("Storage was not found");
-const tjs_char *TVPCannotGetLocalName = TJS_W("Storage has no local filesystem path");
-const tjs_char *TVPCannotOpenStorage = TJS_W("Storage could not be opened");
-const tjs_char *TVPCannotWriteToArchive = TJS_W("Cannot write into a read-only archive");
-const tjs_char *TVPFilenameContainsSharpWarn = TJS_W("Storage name contains a legacy archive delimiter");
-const tjs_char *TVPInfoRebuildingAutoPath = TJS_W("Rebuilding storage search paths");
-const tjs_char *TVPInvalidPathName = TJS_W("Invalid storage path");
-const tjs_char *TVPMediaNameHadAlreadyBeenRegistered = TJS_W("Storage media name is already registered");
-const tjs_char *TVPMediaNameIsNotRegistered = TJS_W("Storage media name is not registered");
-const tjs_char *TVPMissingPathDelimiterAtLast = TJS_W("Storage directory path must end with a delimiter");
-const tjs_char *TVPStorageInArchiveNotFound = TJS_W("Storage entry was not found in the archive");
-const tjs_char *TVPTjsCharMustBeTwoOrFour = TJS_W("Unsupported TJS character width");
-const tjs_char *TVPUnsupportedMediaName = TJS_W("Unsupported storage media");
+// Message holders are defined by upstream msg/MsgIntf.cpp.
 
 bool TVPTerminated = false;
 bool TVPTerminateOnWindowClose = true;
