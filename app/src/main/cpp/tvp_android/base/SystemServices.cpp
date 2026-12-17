@@ -4,6 +4,7 @@
 #include "tjsCommHead.h"
 
 #include "SystemIntf.h"
+#include "AndroidTvpStubs.h"
 #include "StorageIntf.h"
 #include "ScriptMgnIntf.h"
 #include "TickCount.h"
@@ -83,6 +84,7 @@ void TVPAndroidRegisterSystem(TJS::tTJS *engine)
     registerClass(TJS_W("System"), TVPCreateNativeClass_System());
     registerClass(TJS_W("Storages"), TVPCreateNativeClass_Storages());
     registerClass(TJS_W("Scripts"), TVPCreateNativeClass_Scripts());
+    TVPAndroidRegisterPlatformStubs(engine);
 
     std::lock_guard<std::mutex> guard(g_scriptEngineMutex);
     g_scriptEngine = engine;
