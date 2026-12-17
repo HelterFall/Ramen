@@ -19,6 +19,7 @@ public:
 
     bool GetWindowActive() override { return active_; }
     void ResetDrawDevice() override;
+    void PostInputEvent(const ttstr &name, iTJSDispatch2 *params);
     bool CanDeliverEvents() const override { return active_ && Owner != nullptr; }
     tTVPImeMode GetDefaultImeMode() const override { return default_ime_mode_; }
     void UpdateVSyncThread() override {}

@@ -193,6 +193,49 @@ ramen_patch_upstream_file(
     "remove the Win32 GDI colour helper from the shared layer interface"
 )
 
+# Shared LayerIntf focus navigation uses Win32 virtual-key values. Preserve
+# those script-facing values on Android without importing windows.h.
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "#include \"tjsCommHead.h\"\n\n#include <math.h>"
+    "#include \"tjsCommHead.h\"\n\n#if !defined(_WIN32)\n#ifndef VK_TAB\n#define VK_TAB 0x09\n#endif\n#ifndef VK_LEFT\n#define VK_LEFT 0x25\n#endif\n#ifndef VK_UP\n#define VK_UP 0x26\n#endif\n#ifndef VK_RIGHT\n#define VK_RIGHT 0x27\n#endif\n#ifndef VK_DOWN\n#define VK_DOWN 0x28\n#endif\n#ifndef VK_RETURN\n#define VK_RETURN 0x0D\n#endif\n#ifndef VK_ESCAPE\n#define VK_ESCAPE 0x1B\n#endif\n#endif\n\n#include <math.h>"
+    "provide the portable Win32 key values used by common focus navigation"
+)
+
+# 'or' is a C++ alternative token, not a portable identifier.
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "tTVPComplexRect or; // operation region"
+    "tTVPComplexRect operationRegion; // operation region"
+    "avoid the alternative-token identifier in the operation region"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.Or(destrect);"
+    "operationRegion.Or(destrect);"
+    "rename the operation region accumulator"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "or.Sub(nr);"
+    "operationRegion.Sub(nr);"
+    "rename the operation region accumulator"
+)
+ramen_patch_upstream_file(
+    "visual/LayerIntf.cpp"
+    "tTVPComplexRect::tIterator it = or.GetIterator();"
+    "tTVPComplexRect::tIterator it = operationRegion.GetIterator();"
+    "iterate the renamed operation region accumulator"
+)
+
+# Keep the rectangle's backing-array address intact on 64-bit Android.
+ramen_patch_upstream_file(
+    "visual/RectItf.cpp"
+    "*result = (tTVInteger)(tjs_uint)_this->Get().array;"
+    "*result = static_cast<tTVInteger>(reinterpret_cast<tjs_uintptr_t>(_this->Get().array));"
+    "avoid truncating the native array pointer to 32 bits"
+)
+
 # VideoOverlay remains an explicitly unsupported Android platform service.
 # Keep Window's overlay list bookkeeping but omit the desktop implementation
 # and disconnect callback that depends on its Win32-only leaf class.

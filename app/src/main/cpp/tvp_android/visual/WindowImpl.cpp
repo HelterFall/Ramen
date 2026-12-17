@@ -7,6 +7,7 @@
 #include "LayerIntf.h"
 #include "BasicDrawDevice.h"
 #include "EventIntf.h"
+#include "MsgIntf.h"
 
 #include <algorithm>
 
@@ -73,6 +74,71 @@ void tTJSNI_Window::ResetDrawDevice()
     DrawDevice->SetDestRectangle(destination);
 }
 
+void tTJSNI_Window::PostInputEvent(const ttstr &name, iTJSDispatch2 *params)
+{
+    if (!CanDeliverEvents()) return;
+
+    static ttstr key_name(TJS_W("key"));
+    static ttstr shift_name(TJS_W("shift"));
+
+    enum tEventType { etUnknown, etOnKeyDown, etOnKeyUp, etOnKeyPress } type = etUnknown;
+    if (name == TJS_W("onKeyDown")) {
+        type = etOnKeyDown;
+    } else if (name == TJS_W("onKeyUp")) {
+        type = etOnKeyUp;
+    } else if (name == TJS_W("onKeyPress")) {
+        type = etOnKeyPress;
+    }
+
+    if (type == etUnknown)
+        TVPThrowExceptionMessage(TVPSpecifiedEventNameIsUnknown, name);
+
+    if (type == etOnKeyDown || type == etOnKeyUp) {
+        if (params == nullptr)
+            TVPThrowExceptionMessage(TVPSpecifiedEventNeedsParameter, name);
+
+        tjs_uint key;
+        tjs_uint32 shift = 0;
+        tTJSVariant value;
+        if (TJS_SUCCEEDED(params->PropGet(
+                0, key_name.c_str(), key_name.GetHint(), &value, params))) {
+            key = static_cast<tjs_uint>(static_cast<tjs_int>(value));
+        } else {
+            TVPThrowExceptionMessage(
+                TVPSpecifiedEventNeedsParameter2, name, TJS_W("key"));
+        }
+
+        if (TJS_SUCCEEDED(params->PropGet(
+                0, shift_name.c_str(), shift_name.GetHint(), &value, params))) {
+            shift = static_cast<tjs_uint32>(static_cast<tjs_int>(value));
+        }
+
+        if (type == etOnKeyDown) {
+            OnKeyDown(key, shift);
+        } else {
+            OnKeyUp(key, shift);
+        }
+        return;
+    }
+
+    if (params == nullptr)
+        TVPThrowExceptionMessage(TVPSpecifiedEventNeedsParameter, name);
+
+    tjs_uint key;
+    tTJSVariant value;
+    if (TJS_SUCCEEDED(params->PropGet(
+            0, key_name.c_str(), key_name.GetHint(), &value, params))) {
+        key = static_cast<tjs_uint>(static_cast<tjs_int>(value));
+    } else {
+        TVPThrowExceptionMessage(
+            TVPSpecifiedEventNeedsParameter2, name, TJS_W("key"));
+    }
+
+    // Match the desktop backend's byte-sized keypress conversion.
+    OnKeyPress(static_cast<tjs_char>(static_cast<char>(key)));
+}
+
+// Android counterpart of the desktop focus/window adapter.
 void tTJSNI_Window::SetDefaultMouseCursor()
 {
     // SurfaceView has no desktop pointer cursor.
