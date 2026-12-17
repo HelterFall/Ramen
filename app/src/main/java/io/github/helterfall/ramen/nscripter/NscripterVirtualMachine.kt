@@ -759,6 +759,23 @@ class NscripterVirtualMachine internal constructor(
                         (stringVariables[key] ?: "") + resolveString(args[1])
                     else setInteger(key, (integerVariables[key] ?: 0) + value(args[1]))
                 }
+                "sub" -> {
+                    requireArgs(instruction, args, 2)
+                    val raw = args[0].trim()
+                    if (raw.startsWith("\$")) {
+                        throw IOException("sub requires a numeric variable, not a string variable.")
+                    }
+                    val key = normalizeVariable(raw)
+                    setInteger(key, (integerVariables[key] ?: 0) - value(args[1]))
+                }
+                "itoa" -> {
+                    requireArgs(instruction, args, 2)
+                    val target = args[0].trim()
+                    if (!target.startsWith("\$")) {
+                        throw IOException("itoa requires a string variable as its first argument.")
+                    }
+                    stringVariables[normalizeVariable(target)] = value(args[1]).toString()
+                }
                 "mov" -> {
                     requireArgs(instruction, args, 2)
                     val target = args[0].trim()
@@ -1268,6 +1285,23 @@ class NscripterVirtualMachine internal constructor(
                 if (target.startsWith("\$")) stringVariables[key] =
                     (stringVariables[key] ?: "") + resolveString(args[1])
                 else setInteger(key, (integerVariables[key] ?: 0) + value(args[1]))
+            }
+            "sub" -> {
+                requireArgs(action, args, 2)
+                val target = args[0].trim()
+                if (target.startsWith("\$")) {
+                    throw IOException("sub requires a numeric variable, not a string variable.")
+                }
+                val key = normalizeVariable(target)
+                setInteger(key, (integerVariables[key] ?: 0) - value(args[1]))
+            }
+            "itoa" -> {
+                requireArgs(action, args, 2)
+                val target = args[0].trim()
+                if (!target.startsWith("\$")) {
+                    throw IOException("itoa requires a string variable as its first argument.")
+                }
+                stringVariables[normalizeVariable(target)] = value(args[1]).toString()
             }
             "goto" -> jump(args.firstOrNull())
             "jumpb" -> jumpToMarker(backward = true)
@@ -1844,7 +1878,50 @@ class NscripterVirtualMachine internal constructor(
         }
     }
 
-    private fun resolveString(raw: String): String = interpolate(nscripterUnquote(raw))
+    /**
+     * Resolves a string expression. In addition to ordinary interpolation, ONScripter
+     * supports concatenating string literals and string variables with '+'.
+     */
+    private fun resolveString(raw: String): String {
+        val parts = splitStringConcatenation(raw)
+            ?: return interpolate(nscripterUnquote(raw))
+        return parts.joinToString(separator = "") { part ->
+            interpolate(nscripterUnquote(part))
+        }
+    }
+
+    private fun splitStringConcatenation(raw: String): List<String>? {
+        val parts = ArrayList<String>()
+        var quote: Char? = null
+        var start = 0
+        var hasConcatenation = false
+
+        for (index in raw.indices) {
+            val character = raw[index]
+            if (quote != null) {
+                if (character == quote) quote = null
+            } else {
+                when (character) {
+                    '"', '\u0060' -> quote = character
+                    '+' -> {
+                        parts += raw.substring(start, index)
+                        start = index + 1
+                        hasConcatenation = true
+                    }
+                }
+            }
+        }
+
+        if (quote != null && hasConcatenation) {
+            throw IOException("Unterminated quoted string expression: " + raw)
+        }
+        if (!hasConcatenation) return null
+        parts += raw.substring(start)
+        if (parts.any { it.isBlank() }) {
+            throw IOException("String concatenation contains an empty operand: " + raw)
+        }
+        return parts
+    }
 
     private fun stripInlineTextControls(raw: String): String =
         raw.replace(Regex("(?i)!sd|!s\\s*\\d+|![wd]\\s*\\d+"), "")
