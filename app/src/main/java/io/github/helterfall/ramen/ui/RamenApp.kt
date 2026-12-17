@@ -64,6 +64,8 @@ import io.github.helterfall.ramen.importer.ZipGameImporter
 import io.github.helterfall.ramen.inspection.DirectoryInventoryScanner
 import io.github.helterfall.ramen.inspection.DirectoryInventoryTextWriter
 import io.github.helterfall.ramen.runtime.html5.Html5PlayerActivity
+import io.github.helterfall.ramen.runtime.hsp3.Hsp3PlayerActivity
+import io.github.helterfall.ramen.runtime.hsp3.Hsp3AxScanActivity
 import io.github.helterfall.ramen.runtime.resources.ResourceInspectorActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnPlayerActivity
 import io.github.helterfall.ramen.runtime.systemnnn.SystemNnnFullGameAuditService
@@ -286,6 +288,9 @@ fun RamenApp() {
             "system-nnn-spt" ->
                 Intent(context, SystemNnnPlayerActivity::class.java)
                     .putExtra(SystemNnnPlayerActivity.EXTRA_GAME_ID, game.id)
+            "hsp3-dpmx" ->
+                Intent(context, Hsp3PlayerActivity::class.java)
+                    .putExtra(Hsp3PlayerActivity.EXTRA_GAME_ID, game.id)
             "html5" ->
                 Intent(context, Html5PlayerActivity::class.java)
                     .putExtra(Html5PlayerActivity.EXTRA_GAME_ID, game.id)
@@ -295,6 +300,13 @@ fun RamenApp() {
             }
         }
         context.startActivity(intent)
+    }
+
+    fun launchHsp3Scan(game: GameRecord) {
+        context.startActivity(
+            Intent(context, Hsp3AxScanActivity::class.java)
+                .putExtra(Hsp3AxScanActivity.EXTRA_GAME_ID, game.id)
+        )
     }
 
     val externalFolderPicker = rememberLauncherForActivityResult(
@@ -377,6 +389,10 @@ fun RamenApp() {
             action.startsWith("scan:") -> {
                 val gameId = action.substringAfter("scan:")
                 externalScanAction(gameId)
+            }
+            action.startsWith("hsp3-scan:") -> {
+                val gameId = action.substringAfter("hsp3-scan:")
+                games.firstOrNull { it.id == gameId }?.let(::launchHsp3Scan)
             }
         }
     }
@@ -829,6 +845,13 @@ fun RamenApp() {
                             isBusy = isBusy,
                             onExportStructure = { onExportStructureClick(game) },
                             onFullGameAudit = { startFullGameAudit(game) },
+                            onHsp3Scan = {
+                                if (game.externalDirectory == null) {
+                                    launchHsp3Scan(game)
+                                } else {
+                                    requestExternalStorageAccess("hsp3-scan:${game.id}")
+                                }
+                            },
                             onInspectResources = {
                                 val intent = Intent(context, ResourceInspectorActivity::class.java)
                                     .putExtra(
@@ -1238,6 +1261,7 @@ private fun GameCard(
     isBusy: Boolean,
     onExportStructure: () -> Unit,
     onFullGameAudit: () -> Unit,
+    onHsp3Scan: () -> Unit,
     onInspectResources: () -> Unit,
     onLaunch: () -> Unit,
     onRemoveFromLibrary: () -> Unit
@@ -1278,10 +1302,10 @@ private fun GameCard(
             Text(
                 text = when (game.compatibilityStatus) {
                     "PARSER_AVAILABLE" ->
-                        if (game.engineId == "system-nnn-spt") {
-                            "Экспериментальный запуск System-NNN: поддерживается только часть команд, полная совместимость не подтверждена."
-                        } else {
-                            "Формат сценария распознан; запуск пока не подключён."
+                        when (game.engineId) {
+                            "system-nnn-spt" -> "Экспериментальный запуск System-NNN: поддерживается только часть команд, полная совместимость не подтверждена."
+                            "hsp3-dpmx" -> "Экспериментальный HSP3/DPMX-запуск: поддерживается только реализованный профиль команд; полная совместимость не подтверждена."
+                            else -> "Формат сценария распознан; запуск пока не подключён."
                         }
                     "SUPPORTED_LIMITED" ->
                         "Доступен ограниченный автономный HTML5-запуск."
@@ -1316,6 +1340,16 @@ private fun GameCard(
             ) {
                 Text("Сохранить структуру (.txt)")
             }
+            if (game.engineId == "hsp3-dpmx" && game.compatibilityStatus == "PARSER_AVAILABLE") {
+                OutlinedButton(
+                    onClick = onHsp3Scan,
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp)
+                ) {
+                    Text("HSP3 SCAN + runtime diagnostics")
+                }
+            }
             if (game.engineId == "system-nnn-spt") {
                 OutlinedButton(
                     onClick = onFullGameAudit,
@@ -1327,7 +1361,8 @@ private fun GameCard(
                 }
             }
             if (game.compatibilityStatus == "SUPPORTED_LIMITED" ||
-                (game.engineId == "system-nnn-spt" && game.compatibilityStatus == "PARSER_AVAILABLE")
+                (game.engineId in setOf("system-nnn-spt", "hsp3-dpmx") &&
+                    game.compatibilityStatus == "PARSER_AVAILABLE")
             ) {
                 Button(
                     onClick = onLaunch,
@@ -1340,7 +1375,11 @@ private fun GameCard(
                     )
                 ) {
                     Text(
-                        if (game.engineId == "system-nnn-spt") "Пробный запуск" else "Запустить",
+                        when (game.engineId) {
+                            "system-nnn-spt" -> "Пробный запуск"
+                            "hsp3-dpmx" -> "Пробный запуск HSP3"
+                            else -> "Запустить"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
