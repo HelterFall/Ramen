@@ -5,6 +5,7 @@
 #include "LayerBitmapIntf.h"
 #include "CharacterData.h"
 #include "FontRasterizer.h"
+#include "FontSystem.h"
 #include "TVPSysFont.h"
 
 #include <algorithm>
@@ -71,7 +72,11 @@ public:
 };
 
 AndroidFontRasterizer gAndroidFontRasterizer;
+FontSystem gAndroidFontSystem;
 }
+
+// LayerBitmapIntf expects the font-system singleton supplied by the platform backend.
+FontSystem *TVPFontSystem = &gAndroidFontSystem;
 
 void TVPGetAllFontList(std::vector<std::wstring> &list)
 {
