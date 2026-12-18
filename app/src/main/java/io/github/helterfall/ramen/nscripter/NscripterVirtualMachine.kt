@@ -11,7 +11,9 @@ data class NscripterSpriteState(
     val transparency: String = "a", val maskFile: String? = null, val colorKey: String? = null,
     val layer: Int = 0, val scaleX: Int = 100, val scaleY: Int = 100,
     val rotationDegrees: Int = 0, val cellCount: Int = 1,
-    val frameDurationsMillis: List<Int> = emptyList(), val loopMode: Int = 3
+    val frameDurationsMillis: List<Int> = emptyList(), val loopMode: Int = 3,
+    val bitmapWidth: Int = 1, val bitmapHeight: Int = 1,
+    val stringSprite: NscripterStringSprite? = null
 ) : Serializable
 
 data class NscripterHotspot(
@@ -119,8 +121,13 @@ data class NscripterAudioAction(
 class NscripterVirtualMachine internal constructor(
     private val program: NscripterScriptProgram,
     private val saveStore: NscripterSaveStore,
-    private val traceRecorder: NscripterSceneTraceIO? = null
+    private val traceRecorder: NscripterSceneTraceIO? = null,
+    private val spriteDimensions: (String) -> Pair<Int, Int>? = { null }
 ) {
+    private data class DeferredIfActions(
+        val actions: List<String>,
+        val source: NscripterInstruction
+    )
     private data class LoopFrame(
         val variable: String, val endValue: Int, val step: Int, val bodyPc: Int
     )
@@ -135,6 +142,7 @@ class NscripterVirtualMachine internal constructor(
     private var deleteButtonsAfterWait = false
     private val loops = ArrayList<LoopFrame>()
     private val callStack = java.util.ArrayDeque<Int>()
+    private val deferredIfActions = HashMap<Int, DeferredIfActions>()
     private val integerVariables = HashMap<String, Int>()
     private val stringVariables = HashMap<String, String>()
     private val numericAliases = HashMap<String, Int>()
@@ -591,7 +599,8 @@ class NscripterVirtualMachine internal constructor(
                             NscripterHotspot(
                                 buttonNumber = spriteNo,
                                 x = sprite.x, y = sprite.y,
-                                width = -1, height = -1,
+                                width = nscripterSpriteButtonHitWidth(sprite.bitmapWidth, sprite.cellCount),
+                                height = sprite.bitmapHeight,
                                 spriteNumber = spriteNo
                             )
                     )
@@ -602,7 +611,11 @@ class NscripterVirtualMachine internal constructor(
                     val id = value(args[1])
                     val sprite = scene.sprites.firstOrNull { it.number == spriteNo } ?: continue
                     scene = scene.copy(buttons = scene.buttons.filterNot { it.buttonNumber == id } +
-                        NscripterHotspot(id, sprite.x, sprite.y, -1, -1, spriteNo))
+                        NscripterHotspot(
+                            id, sprite.x, sprite.y,
+                            nscripterSpriteButtonHitWidth(sprite.bitmapWidth, sprite.cellCount),
+                            sprite.bitmapHeight, spriteNo
+                        ))
                 }
                 "cellcheckspbtn" -> {
                     requireArgs(instruction, args, 2)
@@ -612,7 +625,11 @@ class NscripterVirtualMachine internal constructor(
                     val remainingButtons = scene.buttons.filterNot { it.buttonNumber == id }
                     scene = scene.copy(
                         buttons = if (sprite.cellCount >= 2) {
-                            remainingButtons + NscripterHotspot(id, sprite.x, sprite.y, -1, -1, spriteNo)
+                            remainingButtons + NscripterHotspot(
+                                id, sprite.x, sprite.y,
+                                nscripterSpriteButtonHitWidth(sprite.bitmapWidth, sprite.cellCount),
+                                sprite.bitmapHeight, spriteNo
+                            )
                         } else {
                             remainingButtons
                         }
@@ -792,6 +809,7 @@ class NscripterVirtualMachine internal constructor(
                 "return" -> {
                     if (callStack.isEmpty()) throw IOException("return without gosub.")
                     pc = callStack.removeLast()
+                    executeDeferredIfActionsAfterReturn()?.let { return it }
                     if (textGosubCallStackDepth == callStack.size) {
                         textGosubCallStackDepth = null
                         textGosubReturnWait = null
@@ -822,7 +840,10 @@ class NscripterVirtualMachine internal constructor(
                     return NscripterVmYield.TimedWait(millis, scene)
                 }
                 "caption" -> scene = scene.copy(caption = resolveString(args.firstOrNull() ?: "Ramen"))
-                "game" -> pc = program.startInstruction
+                "game" -> {
+                    deferredIfActions.clear()
+                    pc = program.startInstruction
+                }
                 "end" -> return NscripterVmYield.Finished(scene)
                 "nsa" -> archiveEnabled = true
                 "savefileexist" -> {
@@ -1075,6 +1096,7 @@ class NscripterVirtualMachine internal constructor(
                 pc = program.startInstruction
                 loops.clear()
                 callStack.clear()
+                deferredIfActions.clear()
                 textGosubCallStackDepth = null
                 rightClickGosubCallStackDepth = null
                 waitState = WaitState.NONE
@@ -1139,19 +1161,35 @@ class NscripterVirtualMachine internal constructor(
     private fun executeIf(instruction: NscripterInstruction): NscripterVmYield? {
         val (condition, actionText) = splitIfConditionAndActions(instruction.arguments)
         if (!evaluateCondition(condition) || actionText.isNullOrBlank()) return null
-        for (rawAction in NscripterScriptProgram.splitCommandStatements(actionText)) {
+        return executeIfActions(NscripterScriptProgram.splitCommandStatements(actionText), instruction)
+    }
+
+    private fun executeIfActions(
+        actions: List<String>,
+        source: NscripterInstruction
+    ): NscripterVmYield? {
+        for ((index, rawAction) in actions.withIndex()) {
             val action = rawAction.trim()
             if (action.isEmpty()) continue
             val match = Regex("^([A-Za-z_][A-Za-z0-9_]*)\\s*(.*)$").matchEntire(action)
-                ?: throw IOException("Invalid command in if at line " + instruction.sourceLine + ": " + action)
-            val result = executeInlineIfCommand(
-                match.groupValues[1].lowercase(Locale.ROOT),
-                match.groupValues[2].trim(),
-                instruction
-            )
-            if (result != null) return result
+                ?: throw IOException("Invalid command in if at line " + source.sourceLine + ": " + action)
+            val command = match.groupValues[1].lowercase(Locale.ROOT)
+            val result = executeInlineIfCommand(command, match.groupValues[2].trim(), source)
+            if (command == "gosub") {
+                val remaining = actions.drop(index + 1).filter { it.isNotBlank() }
+                if (remaining.isNotEmpty()) {
+                    deferredIfActions[callStack.size] = DeferredIfActions(remaining, source)
+                }
+                return result
+            }
+            if (result != null || command == "goto" || command == "return") return result
         }
         return null
+    }
+
+    private fun executeDeferredIfActionsAfterReturn(): NscripterVmYield? {
+        val continuation = deferredIfActions.remove(callStack.size) ?: return null
+        return executeIfActions(continuation.actions, continuation.source)
     }
 
     /**
@@ -1308,6 +1346,7 @@ class NscripterVirtualMachine internal constructor(
             "return" -> {
                 if (callStack.isEmpty()) throw IOException("return without gosub.")
                 pc = callStack.removeLast()
+                executeDeferredIfActionsAfterReturn()?.let { return it }
             }
             "click" -> {
                 scene = scene.copy(dialogue = "", speaker = null, choices = emptyList())
@@ -1341,6 +1380,9 @@ class NscripterVirtualMachine internal constructor(
         if (number !in 0..999) throw IOException(instruction.command + " sprite number must be in 0..999.")
 
         val imageTag = NscripterImageTagParser.parse(resolveString(args[1]))
+        val bitmapDimensions = imageTag.stringSprite?.let { null } ?: runCatching {
+            spriteDimensions(imageTag.fileName)
+        }.getOrNull()
         val opacity = args.getOrNull(required)
             ?.takeIf { it.isNotBlank() }
             ?.let(::value)
@@ -1361,7 +1403,10 @@ class NscripterVirtualMachine internal constructor(
             rotationDegrees = if (affine) value(args[6]) else 0,
             cellCount = imageTag.cellCount,
             frameDurationsMillis = imageTag.frameDurationsMillis,
-            loopMode = imageTag.loopMode
+            loopMode = imageTag.loopMode,
+            bitmapWidth = bitmapDimensions?.first?.coerceAtLeast(1) ?: 1,
+            bitmapHeight = bitmapDimensions?.second?.coerceAtLeast(1) ?: 1,
+            stringSprite = imageTag.stringSprite
         )
         scene = scene.copy(
             sprites = scene.sprites.filterNot { it.number == number && it.layer == sprite.layer } + sprite
