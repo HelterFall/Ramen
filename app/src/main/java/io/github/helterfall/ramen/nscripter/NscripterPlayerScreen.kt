@@ -249,6 +249,9 @@ fun NscripterPlayerScreen(
                     Color(displayScene.backgroundColor?.let(::parseSceneColor) ?: 0xFF000000.toInt())
                 )
             ) {
+            val buttonInteractions = remember(displayScene.buttons) {
+                displayScene.buttons.associate { it.buttonNumber to MutableInteractionSource() }
+            }
             val background = remember(displayScene.background, resources) {
                 displayScene.background?.let { resources?.loadBitmap(it, transparency = "c") }
             }
@@ -271,16 +274,25 @@ fun NscripterPlayerScreen(
                         sprite.colorKey
                     )
                 }
+                val spriteButton = displayScene.buttons.firstOrNull { it.spriteNumber == sprite.number }
+                val buttonInteraction = spriteButton?.let { buttonInteractions[it.buttonNumber] }
+                val buttonHovered = buttonInteraction?.collectIsHoveredAsState()?.value == true
+                val buttonPressed = buttonInteraction?.collectIsPressedAsState()?.value == true
+                val manualButtonFrames = nscripterSpriteUsesManualButtonFrames(
+                    isBoundToButton = spriteButton != null,
+                    frameCount = sprite.cellCount
+                )
                 var animationCell by remember(
                     sprite.number, sprite.layer, sprite.image, sprite.cellCount,
                     sprite.frameDurationsMillis, sprite.loopMode
                 ) { mutableIntStateOf(0) }
                 LaunchedEffect(
                     sprite.number, sprite.layer, sprite.cellCount,
-                    sprite.frameDurationsMillis, sprite.loopMode, sprite.visible
+                    sprite.frameDurationsMillis, sprite.loopMode, sprite.visible,
+                    manualButtonFrames
                 ) {
                     val count = sprite.cellCount.coerceIn(1, 256)
-                    if (count <= 1 || sprite.loopMode == 3 || sprite.frameDurationsMillis.isEmpty()) {
+                    if (manualButtonFrames || count <= 1 || sprite.loopMode == 3 || sprite.frameDurationsMillis.isEmpty()) {
                         animationCell = 0
                         return@LaunchedEffect
                     }
@@ -317,7 +329,11 @@ fun NscripterPlayerScreen(
                     DisposableEffect(bitmap) { onDispose { bitmap.recycleIfNeeded() } }
                     val actualCells = sprite.cellCount.coerceIn(1, bitmap.width.coerceAtLeast(1))
                     val cellWidth = (bitmap.width / actualCells).coerceAtLeast(1)
-                    val frameIndex = animationCell.coerceIn(0, actualCells - 1)
+                    val frameIndex = if (manualButtonFrames) {
+                        nscripterSpriteButtonFrame(actualCells, buttonHovered, buttonPressed)
+                    } else {
+                        animationCell.coerceIn(0, actualCells - 1)
+                    }
                     val frameBitmap = remember(bitmap, frameIndex, actualCells) {
                         if (actualCells <= 1) bitmap else runCatching {
                             Bitmap.createBitmap(
@@ -359,7 +375,7 @@ fun NscripterPlayerScreen(
 
             if (displayScene.buttonWaitActive || displayScene.textButtonWaitActive) {
                 displayScene.buttons.forEach { button ->
-                    val buttonInteraction = remember(button.buttonNumber) { MutableInteractionSource() }
+                    val buttonInteraction = buttonInteractions.getValue(button.buttonNumber)
                     val buttonHovered = buttonInteraction.collectIsHoveredAsState().value
                     val buttonPressed = buttonInteraction.collectIsPressedAsState().value
                     val sourceBitmap = remember(button.buttonImage, resources) {
@@ -744,6 +760,12 @@ internal fun nscripterSpriteButtonHitWidth(bitmapWidth: Int, frameCount: Int): I
     val safeFrameCount = frameCount.coerceIn(1, safeWidth)
     return (safeWidth / safeFrameCount).coerceAtLeast(1)
 }
+
+internal fun nscripterSpriteUsesManualButtonFrames(isBoundToButton: Boolean, frameCount: Int): Boolean =
+    isBoundToButton && frameCount >= 2
+
+internal fun nscripterSpriteButtonFrame(frameCount: Int, isHovered: Boolean, isPressed: Boolean): Int =
+    if (frameCount >= 2 && (isHovered || isPressed)) 1 else 0
 
 private fun parseSceneColor(value: String): Int =
     runCatching { android.graphics.Color.parseColor(value) }.getOrDefault(android.graphics.Color.BLACK)
