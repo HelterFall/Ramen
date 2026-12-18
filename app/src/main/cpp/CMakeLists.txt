@@ -947,7 +947,7 @@ add_library(kirikiri_tvp_system STATIC
     tvp_android/visual/BitmapInfomation.cpp
     tvp_android/visual/AndroidBitmap.cpp
     tvp_android/utils/AndroidThreadImpl.cpp
-    tvp_android/visual/GraphicsLoaderImpl.cpp
+    tvp_android/visual/AndroidGraphicsLoaderAdapters.cpp
     tvp_android/visual/AndroidFontSystem.cpp
     tvp_android/visual/DrawDeviceBase.cpp
     tvp_android/visual/BasicDrawDevice.cpp
