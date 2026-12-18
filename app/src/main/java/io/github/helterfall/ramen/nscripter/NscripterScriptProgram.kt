@@ -139,7 +139,7 @@ data class NscripterScriptProgram(
                         if (label == "define") defineInstruction = instructions.size
                         if (label == "start") startInstruction = instructions.size
                     }
-                    return@forEachIndexed
+                    return@forEach
                 }
 
                 val inline = line.startsWith(":")
