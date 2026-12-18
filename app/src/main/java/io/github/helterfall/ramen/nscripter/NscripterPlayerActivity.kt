@@ -254,7 +254,12 @@ class NscripterPlayerActivity : ComponentActivity() {
                     File(cacheDir, "nscripter-$gameId")
                 )
                 val saveStore = FileNscripterSaveStore(File(gameDataDirectory, "saves/nscripter"))
-                val virtualMachine = NscripterVirtualMachine(program, saveStore, traceRecorder)
+                val virtualMachine = NscripterVirtualMachine(
+                    program,
+                    saveStore,
+                    traceRecorder,
+                    spriteDimensions = { imageName -> resourceRepository.imageDimensions(imageName) }
+                )
                 val audio = NscripterAudioPlayer(this, resourceRepository)
                 mainHandler.post {
                     if (isFinishing || isDestroyed) {
