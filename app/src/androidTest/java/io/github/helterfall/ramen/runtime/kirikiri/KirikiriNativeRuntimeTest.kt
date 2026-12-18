@@ -118,7 +118,7 @@ class KirikiriNativeRuntimeTest {
                         var ramen_touch_count = 0;
                         var ramen_window = new Window(96, 64);
                         var ramen_layer = new Layer(ramen_window, null);
-                        ramen_layer.clear(0x00000000);
+                        ramen_layer.fillRect(0, 0, 96, 64, 0x00000000);
                         ramen_layer.fillRect(0, 0, 96, 64, 0x00FF0000);
                         ramen_window.onTouchDown = function(x, y, cx, cy, id) {
                             ramen_touch_count = ramen_touch_count + 1;
@@ -155,7 +155,7 @@ class KirikiriNativeRuntimeTest {
             runtime.execute(
                 source = """
                     var ramen_window_stub = new Window();
-                    var ramen_layer_stub = new Layer();
+                    var ramen_layer_stub = new Layer(ramen_window_stub, null);
                     var ramen_wave_stub = new WaveSoundBuffer();
                     ramen_layer_stub.drawText(0, 0, "Android font bridge", 0xFFFFFF);
                     if (!Plugins.link("fstat.dll")) throw new Error("fstat link failed");
