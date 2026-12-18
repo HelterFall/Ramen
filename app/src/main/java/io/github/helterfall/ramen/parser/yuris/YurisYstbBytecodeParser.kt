@@ -165,8 +165,8 @@ class YurisYstbBytecodeParser(
     ): Boolean {
         val commands = rawCommands.copyOf()
         val arguments = rawArguments.copyOf()
-        xorInPlace(commands, key)
-        xorInPlace(arguments, key)
+        xorInPlace(commands, key, VERSION_474)
+        xorInPlace(arguments, key, VERSION_474)
 
         var argumentCursor = 0
         repeat(commandCount) { instructionIndex ->
@@ -218,10 +218,10 @@ class YurisYstbBytecodeParser(
         val arguments = section(source, header.argumentSectionOffsetBytes!!, header.argumentSectionSizeBytes)
         val expressions = section(source, header.expressionSectionOffsetBytes, header.expressionSectionSizeBytes)
         val lines = section(source, header.lineNumberSectionOffsetBytes!!, header.lineNumberSectionSizeBytes)
-        xorInPlace(commands, key)
-        xorInPlace(arguments, key)
-        xorInPlace(expressions, key)
-        xorInPlace(lines, key)
+        xorInPlace(commands, key, header.version)
+        xorInPlace(arguments, key, header.version)
+        xorInPlace(expressions, key, header.version)
+        xorInPlace(lines, key, header.version)
 
         val instructionCount = header.commandCount?.toInt()
             ?: throw IOException("The split YSTB header does not declare its command count.")
@@ -296,8 +296,8 @@ class YurisYstbBytecodeParser(
     ): YurisYstbProgram {
         val commands = section(source, header.commandSectionOffsetBytes, header.commandSectionSizeBytes)
         val expressions = section(source, header.expressionSectionOffsetBytes, header.expressionSectionSizeBytes)
-        xorInPlace(commands, key)
-        xorInPlace(expressions, key)
+        xorInPlace(commands, key, header.version)
+        xorInPlace(expressions, key, header.version)
 
         val output = ArrayList<YurisYstbInstruction>()
         var cursor = 0
@@ -508,15 +508,24 @@ class YurisYstbBytecodeParser(
         return source.copyOfRange(offset.toInt(), (offset + size).toInt())
     }
 
-    private fun toKeyBytes(key: Long): ByteArray = byteArrayOf(
-        key.toByte(),
-        (key ushr 8).toByte(),
-        (key ushr 16).toByte(),
-        (key ushr 24).toByte()
-    )
+    private fun toKeyBytes(key: Long, version: Long): ByteArray = if (version == VERSION_474) {
+        byteArrayOf(
+            key.toByte(),
+            (key ushr 8).toByte(),
+            (key ushr 16).toByte(),
+            (key ushr 24).toByte()
+        )
+    } else {
+        byteArrayOf(
+            (key ushr 24).toByte(),
+            (key ushr 16).toByte(),
+            (key ushr 8).toByte(),
+            key.toByte()
+        )
+    }
 
-    private fun xorInPlace(bytes: ByteArray, key: Long) {
-        val xorKeyBytes = toKeyBytes(key)
+    private fun xorInPlace(bytes: ByteArray, key: Long, version: Long) {
+        val xorKeyBytes = toKeyBytes(key, version)
         for (index in bytes.indices) {
             bytes[index] = (bytes[index].toInt() xor xorKeyBytes[index and 3].toInt()).toByte()
         }
