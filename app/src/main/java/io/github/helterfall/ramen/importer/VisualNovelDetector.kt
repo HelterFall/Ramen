@@ -16,6 +16,10 @@ class VisualNovelDetector {
             return unknown("The imported directory is unavailable.")
         }
 
+        // Root entry markers must never be hidden by the recursive scan cap:
+        // large game folders can contain more than MAX_SCANNED_FILES resources.
+        val rootFiles = gameDirectory.listFiles().orEmpty()
+            .filter { it.isFile }
         val scannedFiles = gameDirectory
             .walkTopDown()
             .maxDepth(MAX_SCAN_DEPTH)
@@ -49,6 +53,46 @@ class VisualNovelDetector {
                     "${sptScript.commandByteCount} raw command-region bytes and " +
                     "${sptScript.allTextEntries.size} records across both indexed pools parsed. " +
                     "The available player supports only a verified subset of commands; full game compatibility is not confirmed."
+            )
+        }
+
+
+        val rootEntryScript = rootFiles.firstOrNull { file ->
+            file.name.lowercase() in ROOT_ENTRY_SCRIPT_MARKERS
+        }?.name?.lowercase()
+        // Archive names are corroborating evidence for a recognized root script,
+        // not standalone engine signatures (many unrelated games use .nsa/.sar).
+        val rootResourceArchives = rootFiles.map { it.name.lowercase() }
+            .filter { path ->
+                path == "arc.sar" || path == "arc.nsa" || STANDARD_NSA_PATTERN.matches(path)
+            }
+            .distinct()
+            .sorted()
+        val archiveEvidence = rootResourceArchives.joinToString()
+        val protectedNscripterMarker = files.firstOrNull { path ->
+            path == "nscript.___" || path == "onscript.nt3" ||
+                path == "arc.___" || ENCRYPTED_NSA_PATTERN.matches(path)
+        }
+        if (protectedNscripterMarker != null && rootEntryScript == null) {
+            return GameDetection(
+                engineId = "nscripter",
+                engineLabel = "NScripter / ONScripter (обнаружен защищённый формат)",
+                compatibilityStatus = "DETECTED_UNSUPPORTED",
+                evidence = "Found '$protectedNscripterMarker'; this executable-keyed or NT3/archive variant " +
+                    "is recognized but not decoded by the current runtime." +
+                    if (archiveEvidence.isNotBlank()) " Resource archives: $archiveEvidence." else ""
+            )
+        }
+
+        if (rootEntryScript != null) {
+            return GameDetection(
+                engineId = "nscripter",
+                engineLabel = "NScripter / ONScripter (встроенный плеер доступен)",
+                compatibilityStatus = "PARSER_AVAILABLE",
+                evidence = "Found NScripter marker '$rootEntryScript'. " +
+                    (if (archiveEvidence.isNotBlank()) "Found resource archives: $archiveEvidence. " else "") +
+                    "UTF-8 script decoding, SAR/NSA/SPB resource loading and the native player entry point " +
+                    "are available; per-command compatibility depends on the game script."
             )
         }
 
@@ -127,5 +171,10 @@ class VisualNovelDetector {
     companion object {
         private const val MAX_SCAN_DEPTH = 4
         private const val MAX_SCANNED_FILES = 10_000
+        private val ROOT_ENTRY_SCRIPT_MARKERS = setOf(
+            "0.utf", "0.txt", "00.txt", "nscr_sec.dat", "nscript.dat", "onscript.nt2"
+        )
+        private val ENCRYPTED_NSA_PATTERN = Regex("^arc[1-9]\\.___$")
+        private val STANDARD_NSA_PATTERN = Regex("^arc[1-9]\\.nsa$")
     }
 }
