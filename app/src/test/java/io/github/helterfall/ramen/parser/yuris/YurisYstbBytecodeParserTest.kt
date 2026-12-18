@@ -113,13 +113,13 @@ class YurisYstbBytecodeParserTest {
         assertTrue(parsed.instructions.take(6).all { it.parameterCount == 0 && it.operands.size == 2 })
         assertTrue(parsed.instructions.drop(6).all { it.operands.isEmpty() })
 
-        val decodedCommands = bytes.copyOfRange(32, 56).also { xor(it, key) }
+        val decodedCommands = bytes.copyOfRange(32, 56).also { xor(it, key, littleEndian = true) }
         assertArrayEquals(
             hexBytes("000200000002000000020000000200000002000000020000"),
             decodedCommands
         )
         val argumentOffset = header.argumentSectionOffsetBytes!!.toInt()
-        val decodedArguments = bytes.copyOfRange(argumentOffset, argumentOffset + 144).also { xor(it, key) }
+        val decodedArguments = bytes.copyOfRange(argumentOffset, argumentOffset + 144).also { xor(it, key, littleEndian = true) }
         assertArrayEquals(
             hexBytes("430001005500000043000000430003004600000055000000430001005500000058000000430003004600000072000000"),
             decodedArguments.copyOfRange(0, 48)
@@ -150,17 +150,17 @@ class YurisYstbBytecodeParserTest {
         assertEquals(listOf(0x24L, 0x22L, 0x2EL, 0x34L), firstArguments.map { it.expressionOffset })
 
         assertArrayEquals(hexBytes("5c197330"), bytes.copyOfRange(32, 36))
-        val decodedCommands = bytes.copyOfRange(32, 84).also { xor(it, key) }
+        val decodedCommands = bytes.copyOfRange(32, 84).also { xor(it, key, littleEndian = true) }
         assertArrayEquals(
             hexBytes("240200002b0000002b0000002b0000002b0000002b000000"),
             decodedCommands.copyOfRange(0, 24)
         )
-        val decodedArguments = bytes.copyOfRange(84, 300).also { xor(it, key) }
+        val decodedArguments = bytes.copyOfRange(84, 300).also { xor(it, key, littleEndian = true) }
         assertArrayEquals(
             hexBytes("2402030022020000240200002402010020020000220200002b020000220200002e020000240203003702000034020000"),
             decodedArguments.copyOfRange(0, 48)
         )
-        val decodedExpressions = bytes.copyOfRange(300, 480).also { xor(it, key) }
+        val decodedExpressions = bytes.copyOfRange(300, 480).also { xor(it, key, littleEndian = true) }
         // The supplied text dump ends with a 7-nibble group. Compare its 31 complete bytes;
         // the next fixture byte remains zero-filled because its final half-byte was not supplied.
         assertArrayEquals(
@@ -278,10 +278,10 @@ class YurisYstbBytecodeParserTest {
         check(arguments.size == 216)
         check(expressions.size == 180)
         check(lines.size == 52)
-        xor(commands, key)
-        xor(arguments, key)
-        xor(expressions, key)
-        xor(lines, key)
+        xor(commands, key, littleEndian = true)
+        xor(arguments, key, littleEndian = true)
+        xor(expressions, key, littleEndian = true)
+        xor(lines, key, littleEndian = true)
 
         return ByteArrayOutputStream().apply {
             write("YSTB".toByteArray(Charsets.US_ASCII))
@@ -547,10 +547,10 @@ class YurisYstbBytecodeParserTest {
         val argumentSection = descriptorBytes.toByteArray()
         val expressionSection = expressions.toByteArray()
         val lineSection = lineBytes.toByteArray()
-        xor(commandSection, key)
-        xor(argumentSection, key)
-        xor(expressionSection, key)
-        xor(lineSection, key)
+        xor(commandSection, key, littleEndian = version == 474L)
+        xor(argumentSection, key, littleEndian = version == 474L)
+        xor(expressionSection, key, littleEndian = version == 474L)
+        xor(lineSection, key, littleEndian = version == 474L)
 
         return ByteArrayOutputStream().apply {
             write("YSTB".toByteArray(Charsets.US_ASCII))
@@ -591,11 +591,18 @@ class YurisYstbBytecodeParserTest {
         repeat(4) { index -> write(((value ushr (index * 8)) and 0xFFL).toInt()) }
     }
 
-    private fun xor(bytes: ByteArray, key: Long) {
-        val keyBytes = byteArrayOf(
-            key.toByte(), (key ushr 8).toByte(),
-            (key ushr 16).toByte(), (key ushr 24).toByte()
-        )
+    private fun xor(bytes: ByteArray, key: Long, littleEndian: Boolean = false) {
+        val keyBytes = if (littleEndian) {
+            byteArrayOf(
+                key.toByte(), (key ushr 8).toByte(),
+                (key ushr 16).toByte(), (key ushr 24).toByte()
+            )
+        } else {
+            byteArrayOf(
+                (key ushr 24).toByte(), (key ushr 16).toByte(),
+                (key ushr 8).toByte(), key.toByte()
+            )
+        }
         bytes.indices.forEach { index ->
             bytes[index] = (bytes[index].toInt() xor keyBytes[index and 3].toInt()).toByte()
         }
