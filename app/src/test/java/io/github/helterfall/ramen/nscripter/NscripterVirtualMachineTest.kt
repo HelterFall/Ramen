@@ -1705,4 +1705,86 @@ class NscripterVirtualMachineTest {
 
 
 
+
+    @Test
+    fun spriteButtonHotspotsUseOneFrameWidthAndLoadedBitmapHeight() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsp 149, ":a/2,0,3;chapters/chap.bmp", 10, 20
+            cellcheckspbtn 149, 1
+            lsp 185, "save/button.bmp", 30, 40
+            spbtn 185, 5
+            btnwait
+            end
+            """.trimIndent()
+        )
+        val dimensions = mapOf(
+            "chapters/chap.bmp" to (840 to 90),
+            "save/button.bmp" to (310 to 44)
+        )
+        val vm = NscripterVirtualMachine(
+            program,
+            MemorySaveStore(),
+            spriteDimensions = { dimensions[it] }
+        )
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val buttons = (wait as NscripterVmYield.ButtonWait).scene.buttons.associateBy { it.buttonNumber }
+        assertEquals(420, buttons.getValue(1).width)
+        assertEquals(90, buttons.getValue(1).height)
+        assertEquals(310, buttons.getValue(5).width)
+        assertEquals(44, buttons.getValue(5).height)
+    }
+
+    @Test
+    fun loadsAndStoresStringSpriteForCanvasRendering() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsp 151, ":s/14,14,1;#FFFFFF^text", 84, 67
+            ready@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val result = vm.resume()
+        assertTrue(result is NscripterVmYield.Dialogue)
+        val sprite = vm.snapshot().sprites.single { it.number == 151 }
+        assertEquals("", sprite.image)
+        assertEquals("text", sprite.stringSprite?.text)
+        assertEquals(14, sprite.stringSprite?.fontWidth)
+        assertEquals(14, sprite.stringSprite?.fontHeight)
+        assertEquals("#FFFFFF", sprite.stringSprite?.color)
+    }
+
+    @Test
+    fun conditionalGosubCompletesSubroutineBeforeFollowingGoto() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsp 149, "chapters/chap01.bmp", 10, 20
+            lsp 200, "system/load.bmp", 0, 0
+            lsp 201, "system/config.bmp", 0, 0
+            mov %11, -1
+            if %11 == -1 gosub *mini_title_clear:goto *start2
+            must-not-run
+            end
+            *mini_title_clear
+            csp 149
+            csp 200
+            csp 201
+            return
+            *start2
+            cleanup-complete@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val result = vm.resume()
+        assertTrue(result is NscripterVmYield.Dialogue)
+        assertEquals("cleanup-complete\n", (result as NscripterVmYield.Dialogue).scene.dialogue)
+        assertTrue(vm.snapshot().sprites.isEmpty())
+    }
+
 }
