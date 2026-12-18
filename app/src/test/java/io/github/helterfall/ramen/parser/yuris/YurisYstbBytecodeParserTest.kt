@@ -42,7 +42,7 @@ class YurisYstbBytecodeParserTest {
 
     @Test
     fun detectsBothObservedPerScriptVersion474XorKeys() {
-        val observedKeys = listOf(0x00B19733L, 0x5C197330L)
+        val observedKeys = listOf(0x00B19733L, 0x5E197330L)
 
         observedKeys.forEach { expectedKey ->
             val bytes = createSplitScript(version = 474, key = expectedKey)
@@ -59,7 +59,7 @@ class YurisYstbBytecodeParserTest {
     fun parsesSecondObservedVersion474ScriptWithItsOwnXorKey() {
         // Reproduces the observed yst00001.ybn v474 key and split-section layout.
         // The original game dump is not stored in this repository.
-        val expectedKey = 0x5C197330L
+        val expectedKey = 0x5E197330L
         val bytes = createSplitScript(version = 474, key = expectedKey)
 
         val parsed = YurisYstbBytecodeParser().parse(bytes, commandTable())
@@ -73,7 +73,7 @@ class YurisYstbBytecodeParserTest {
 
     @Test
     fun parsesObservedVersion474LayoutWithEighteenTwelveByteArgumentRecords() {
-        val key = 0x5C197330L
+        val key = 0x5E197330L
         val bytes = createObservedV474LayoutScript(key)
         assertEquals(532, bytes.size)
 
@@ -90,34 +90,36 @@ class YurisYstbBytecodeParserTest {
         assertEquals(13, parsed.instructions.size)
         assertEquals(18, parsed.instructions.sumOf { it.operands.size })
         assertEquals("Hello", parsed.instructions.first().operands.single().textValue)
-        assertEquals(listOf(0x222L, 0x22CL, 0x22DL), parsed.instructions.take(3).map { it.lineNumber })
+        assertEquals(listOf(1L, 2L, 3L), parsed.instructions.take(3).map { it.lineNumber })
     }
 
     @Test
     fun recoversObservedYst00000KeyAndReadsSixCommandAndArgumentPrefixes() {
         val key = 0x00B19733L
         val bytes = createObservedYst00000Dump(key)
-        assertEquals(416, bytes.size)
+        assertEquals(29_056, bytes.size)
 
         val header = YurisYstbHeaderParser().parse(bytes)
         assertEquals(474L, header.version)
-        assertEquals(6L, header.commandCount)
-        assertEquals(24L, header.commandSectionSizeBytes)
+        assertEquals(3_586L, header.commandCount)
+        assertEquals(14_344L, header.commandSectionSizeBytes)
         assertEquals(144L, header.argumentSectionSizeBytes)
         assertEquals(192L, header.expressionSectionSizeBytes)
-        assertEquals(24L, header.lineNumberSectionSizeBytes)
+        assertEquals(14_344L, header.lineNumberSectionSizeBytes)
 
         val parsed = YurisYstbBytecodeParser().parse(bytes, observedYst00000CommandTable())
         assertEquals(key, parsed.encryptionKey)
-        assertEquals(6, parsed.instructions.size)
-        assertTrue(parsed.instructions.all { it.parameterCount == 0 && it.operands.size == 2 })
+        assertEquals(3_586, parsed.instructions.size)
+        assertTrue(parsed.instructions.take(6).all { it.parameterCount == 0 && it.operands.size == 2 })
+        assertTrue(parsed.instructions.drop(6).all { it.operands.isEmpty() })
 
         val decodedCommands = bytes.copyOfRange(32, 56).also { xor(it, key) }
         assertArrayEquals(
             hexBytes("000200000002000000020000000200000002000000020000"),
             decodedCommands
         )
-        val decodedArguments = bytes.copyOfRange(56, 200).also { xor(it, key) }
+        val argumentOffset = header.argumentSectionOffsetBytes!!.toInt()
+        val decodedArguments = bytes.copyOfRange(argumentOffset, argumentOffset + 144).also { xor(it, key) }
         assertArrayEquals(
             hexBytes("430001005500000043000000430003004600000055000000430001005500000058000000430003004600000072000000"),
             decodedArguments.copyOfRange(0, 48)
@@ -158,9 +160,11 @@ class YurisYstbBytecodeParserTest {
             decodedArguments.copyOfRange(0, 48)
         )
         val decodedExpressions = bytes.copyOfRange(300, 480).also { xor(it, key) }
+        // The supplied text dump ends with a 7-nibble group. Compare its 31 complete bytes;
+        // the next fixture byte remains zero-filled because its final half-byte was not supplied.
         assertArrayEquals(
-            hexBytes("6c03004084046420124014803244a0066910022577b73764b6963650b737365"),
-            decodedExpressions.copyOfRange(0, 32)
+            hexBytes("6c03004084046420124014803244a0066910022577b73764b6963650b73736"),
+            decodedExpressions.copyOfRange(0, 31)
         )
     }
 
@@ -242,12 +246,7 @@ class YurisYstbBytecodeParserTest {
                 )
                 else -> emptyList()
             }
-            val line = when (index) {
-                0 -> 0x222
-                1 -> 0x22C
-                else -> 0x22D + index - 2
-            }
-            Instruction(opcode, line, descriptors.take(parameterCounts[index]))
+            Instruction(opcode, index + 1, descriptors.take(parameterCounts[index]))
         }
 
         val commandBytes = ByteArrayOutputStream()
@@ -306,6 +305,11 @@ class YurisYstbBytecodeParserTest {
                 write(2)
                 writeUInt16(0)
             }
+            repeat(3_586 - 6) {
+                write(0)
+                write(0)
+                writeUInt16(0)
+            }
         }.toByteArray()
         val argumentBytes = ByteArrayOutputStream().apply {
             val records = listOf(
@@ -322,7 +326,7 @@ class YurisYstbBytecodeParserTest {
         hexBytes("15030024ea045702439001424200012b4300290143004d0243222256400024aa")
             .copyInto(expressions, 0)
         val lines = ByteArrayOutputStream().apply {
-            (1..6).forEach { writeUInt32(it.toLong()) }
+            repeat(3_586) { index -> writeUInt32((index / 18 + 1).toLong()) }
         }.toByteArray()
         return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
     }
@@ -349,7 +353,7 @@ class YurisYstbBytecodeParserTest {
             }
         }.toByteArray()
         val expressions = ByteArray(180)
-        hexBytes("6c03004084046420124014803244a0066910022577b73764b6963650b737365")
+        hexBytes("6c03004084046420124014803244a0066910022577b73764b6963650b73736")
             .copyInto(expressions, 0)
         val lines = ByteArrayOutputStream().apply {
             (1..13).forEach { writeUInt32(it.toLong()) }
