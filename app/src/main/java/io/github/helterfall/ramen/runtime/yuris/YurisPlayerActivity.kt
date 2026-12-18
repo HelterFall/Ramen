@@ -266,38 +266,37 @@ class YurisPlayerActivity : ComponentActivity() {
         val ystlBytes = readWithMagic("YSTL", MAX_METADATA_BYTES).firstOrNull()?.second
         val ystlTable = ystlBytes?.let { YurisYstlParser().parse(it) }
 
-        val scriptFiles = readWithMagic("YSTB", MAX_SCRIPT_BYTES).take(MAX_PROJECT_SCRIPTS)
-        if (scriptFiles.isEmpty()) throw IOException("Не найден ни один YSTB-файл сценария.")
+        val scriptResources = resources.asSequence()
+            .filter { resource ->
+                resource.sizeBytes in 32..MAX_SCRIPT_BYTES &&
+                    runCatching {
+                        resource.readPrefix(4).contentEquals("YSTB".toByteArray(Charsets.US_ASCII))
+                    }.getOrDefault(false)
+            }
+            .take(MAX_PROJECT_SCRIPTS)
+            .toList()
+        if (scriptResources.isEmpty()) throw IOException("Не найден ни один YSTB-файл сценария.")
 
         fun numericScriptId(resource: YurisMountedResource): Int? =
             Regex("(\\d+)$").find(resource.fileName.substringBeforeLast('.'))?.value?.toIntOrNull()
 
         fun normalizedPath(value: String): String =
-            value.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').lowercase()
+            value.replace('\\\\', '/').substringAfterLast('/').substringBeforeLast('.').lowercase()
 
-        val modules = LinkedHashMap<Int, YurisProjectScript>()
-        scriptFiles.forEachIndexed { ordinal, (resource, bytes) ->
+        // Keep only the YSTL-to-file index at startup. Script bytes are read lazily on transition.
+        val scriptSources = LinkedHashMap<Int, Pair<YurisMountedResource, String>>()
+        scriptResources.forEachIndexed { ordinal, resource ->
             val suffixId = numericScriptId(resource)
             val ystlEntry = suffixId?.let { ystlTable?.script(it) }
-                ?: ystlTable?.scripts?.firstOrNull { normalizedPath(it.sourcePath) == resource.fileName.substringBeforeLast('.').lowercase(Locale.ROOT) }
+                ?: ystlTable?.scripts?.firstOrNull {
+                    normalizedPath(it.sourcePath) == resource.fileName.substringBeforeLast('.').lowercase(Locale.ROOT)
+                }
                 ?: ystlTable?.scripts?.getOrNull(ordinal)
             val scriptId = ystlEntry?.index ?: suffixId ?: ordinal
-            if (modules.containsKey(scriptId)) {
+            if (scriptSources.containsKey(scriptId)) {
                 throw IOException("Повторяется индекс YSTL для сценария " + scriptId + ".")
             }
-            val program = YurisYstbBytecodeParser().parse(bytes, commandTable)
-            diagnostics.recordScriptLoaded(
-                fileName = resource.fileName,
-                version = program.version,
-                instructionCount = program.instructions.size,
-                xorKey = program.encryptionKey
-            )
-            modules[scriptId] = YurisProjectScript(
-                scriptId = scriptId,
-                sourcePath = ystlEntry?.sourcePath ?: resource.fileName,
-                program = program,
-                compiledFileName = resource.fileName
-            )
+            scriptSources[scriptId] = resource to (ystlEntry?.sourcePath ?: resource.fileName)
         }
 
         val labels = labelTable?.labels.orEmpty()
@@ -311,22 +310,46 @@ class YurisPlayerActivity : ComponentActivity() {
         val entryBySource = ystlTable?.scripts?.firstOrNull {
             it.sourcePath.contains("system_start", ignoreCase = true)
         }?.index
-        val entryByFile = modules.values.firstOrNull {
-            it.sourcePath.contains("system_start", ignoreCase = true)
-        }?.scriptId
+        val entryByFile = scriptSources.entries.firstOrNull { (_, source) ->
+            source.second.contains("system_start", ignoreCase = true)
+        }?.key
         val entryScriptId = systemStart?.scriptId
             ?: entryBySource
             ?: entryByFile
-            ?: modules.keys.minOrNull()
+            ?: scriptSources.keys.minOrNull()
             ?: throw IOException("Не удалось определить стартовый YSTB.")
 
-        diagnostics.recordMetadata("YSTL/YSTB", "Loaded ${modules.size} compiled script(s); entry script id=$entryScriptId.")
+        val bytecodeParser = YurisYstbBytecodeParser()
+        fun loadScript(scriptId: Int): YurisProjectScript? {
+            val (resource, sourcePath) = scriptSources[scriptId] ?: return null
+            val program = bytecodeParser.parse(resource.readBytes(MAX_SCRIPT_BYTES), commandTable)
+            diagnostics.recordScriptLoaded(
+                fileName = resource.fileName,
+                version = program.version,
+                instructionCount = program.instructions.size,
+                xorKey = program.encryptionKey
+            )
+            return YurisProjectScript(
+                scriptId = scriptId,
+                sourcePath = sourcePath,
+                program = program,
+                compiledFileName = resource.fileName
+            )
+        }
+
+        val entryScript = loadScript(entryScriptId)
+            ?: throw IOException("Не удалось прочитать стартовый YSTB с индексом $entryScriptId.")
+        diagnostics.recordMetadata(
+            "YSTL/YSTB",
+            "Indexed ${scriptSources.size} compiled script(s); parsed entry script id=$entryScriptId."
+        )
         val vm = YurisProjectVm(
-            scripts = modules,
+            scripts = mapOf(entryScriptId to entryScript),
             variables = variables,
             labels = labels,
             entryScriptId = entryScriptId,
-            globalCounts = globalCounts
+            globalCounts = globalCounts,
+            scriptLoader = ::loadScript
         )
         if (systemStart != null) vm.startAtLabel(systemStart.name)
         return vm to resourcesByRelativePath

@@ -28,7 +28,8 @@ class YurisProjectVm(
     val globalCounts: YurisYstdCounts? = null,
     private val maxCallDepth: Int = 64,
     private val maxLoopDepth: Int = 64,
-    private val maxIfDepth: Int = 64
+    private val maxIfDepth: Int = 64,
+    private val scriptLoader: ((Int) -> YurisProjectScript?)? = null
 ) {
     private data class IfBlock(val elseIndex: Int?, val endIndex: Int)
     private data class LoopFrame(
@@ -50,9 +51,9 @@ class YurisProjectVm(
         val loopEnds: Map<Int, Int>
     )
 
-    private val scripts = scripts.toMap()
+    private val scripts = scripts.toMutableMap()
     private val labels = labels.groupBy { normalizeLabel(it.name) }
-    private val layouts: Map<Int, Layout>
+    private val layouts = LinkedHashMap<Int, Layout>()
     private val dispatcher = YurisCommandDispatcher(variables)
     private val expressionVm = YurisExpressionVm(variables)
     private val calls = ArrayList<ExecutionFrame>()
@@ -66,7 +67,18 @@ class YurisProjectVm(
         require(maxIfDepth in 1..64)
         if (this.scripts.isEmpty()) throw IOException("The YU-RIS project has no compiled scripts.")
         if (entryScriptId !in this.scripts) throw IOException("The YU-RIS entry script is missing.")
-        layouts = this.scripts.mapValues { (_, script) -> buildLayout(script.program) }
+        this.scripts.forEach { (scriptId, script) -> layouts[scriptId] = buildLayout(script.program) }
+    }
+
+    private fun ensureScript(scriptId: Int): YurisProjectScript? {
+        scripts[scriptId]?.let { return it }
+        val loaded = scriptLoader?.invoke(scriptId) ?: return null
+        if (loaded.scriptId != scriptId) {
+            throw IOException("The YU-RIS script loader returned the wrong script id.")
+        }
+        scripts[scriptId] = loaded
+        layouts[scriptId] = buildLayout(loaded.program)
+        return loaded
     }
 
     val currentScriptId: Int get() = active.scriptId
@@ -112,7 +124,7 @@ class YurisProjectVm(
 
     fun step(): YurisRuntimeEvent? {
         if (isFinished) return YurisRuntimeEvent.Finished
-        val script = scripts[active.scriptId] ?: throw IOException("The active YU-RIS script is missing.")
+        val script = ensureScript(active.scriptId) ?: throw IOException("The active YU-RIS script is missing.")
         val instructions = script.program.instructions
         if (active.pc !in instructions.indices) return returnFromScript()
         val index = active.pc
@@ -283,6 +295,10 @@ class YurisProjectVm(
 
     fun restore(snapshot: YurisVmSnapshot) {
         if (snapshot.projectCallStack.size > maxCallDepth) throw IOException("The saved cross-script call stack is too deep.")
+        ensureScript(snapshot.scriptId) ?: throw IOException("A saved YU-RIS script is missing.")
+        snapshot.projectCallStack.forEach { saved ->
+            ensureScript(saved.scriptId) ?: throw IOException("A saved YU-RIS script is missing.")
+        }
         validateFrame(snapshot.scriptId, snapshot.programCounter, snapshot.loopFrames, snapshot.ifFrames)
         val restoredCalls = snapshot.projectCallStack.map { saved ->
             validateFrame(saved.scriptId, saved.programCounter, saved.loopFrames, saved.ifFrames)
@@ -323,6 +339,7 @@ class YurisProjectVm(
     private fun resolveLabel(name: String, preferredScriptId: Int): Pair<YurisLabel, Int>? {
         val candidates = labels[normalizeLabel(name)] ?: return null
         for (label in candidates.sortedByDescending { if (it.scriptId == preferredScriptId) 1 else 0 }) {
+            ensureScript(label.scriptId) ?: continue
             val index = layouts[label.scriptId]?.positionToIndex?.get(label.codePosition) ?: continue
             return label to index
         }
@@ -395,7 +412,7 @@ class YurisProjectVm(
         loops: List<YurisScriptVm.YurisLoopSnapshot>,
         ifs: List<YurisScriptVm.YurisIfSnapshot>
     ) {
-        val script = scripts[scriptId] ?: throw IOException("A saved YU-RIS script is missing.")
+        val script = ensureScript(scriptId) ?: throw IOException("A saved YU-RIS script is missing.")
         if (pc !in 0..script.program.instructions.size || loops.size > maxLoopDepth || ifs.size > maxIfDepth) {
             throw IOException("A saved YU-RIS frame is invalid.")
         }

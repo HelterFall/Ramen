@@ -92,6 +92,44 @@ class YurisProjectVmTest {
         assertEquals(0, vm.currentScriptId)
     }
 
+    @Test
+    fun goLoadsTargetScriptOnlyWhenTransitionIsExecutedAndCachesIt() {
+        val main = script(
+            0,
+            "main.yst",
+            command(0, "GO", textOperand("SCENE")),
+            command(1, "WORD", textOperand("unreachable"))
+        )
+        val target = script(
+            2,
+            "scene.yst",
+            command(0, "WORD", textOperand("scene")),
+            command(1, "END")
+        )
+        var loadCount = 0
+        val vm = YurisProjectVm(
+            scripts = mapOf(0 to main),
+            variables = YurisVariableStore(),
+            labels = listOf(label("SCENE", 2, 0)),
+            entryScriptId = 0,
+            scriptLoader = { scriptId ->
+                if (scriptId == 2) {
+                    loadCount++
+                    target
+                } else {
+                    null
+                }
+            }
+        )
+
+        assertEquals(0, loadCount)
+        assertEquals("scene", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
+        assertEquals(1, loadCount)
+        assertEquals(2, vm.currentScriptId)
+        assertEquals(YurisRuntimeEvent.Finished, vm.runUntilEvent())
+        assertEquals(1, loadCount)
+    }
+
     private fun script(id: Int, path: String, vararg instructions: YurisYstbInstruction) =
         YurisProjectScript(
             id,

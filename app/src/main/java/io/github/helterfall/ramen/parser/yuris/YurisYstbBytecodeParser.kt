@@ -123,145 +123,35 @@ class YurisYstbBytecodeParser(
         val key = encryptionKeyOverride ?: defaultKey(header.version)
         if (key !in 0L..UINT32_MASK) throw IOException("The YSTB XOR key must be an unsigned DWORD.")
 
-        if (encryptionKeyOverride != null || header.layout == YurisYstbLayout.LEGACY_COMMAND_STREAM) {
-            return if (header.layout == YurisYstbLayout.SPLIT_COMMAND_ARGUMENT_TABLES) {
-                parseSplitTables(bytes, header, yscm, key)
-            } else {
-                parseLegacyStream(bytes, header, yscm, key)
-            }
+        if (header.layout == YurisYstbLayout.LEGACY_COMMAND_STREAM) {
+            return parseLegacyStream(bytes, header, yscm, key)
         }
 
-        val publicProgram = runCatching { parseSplitTables(bytes, header, yscm, key) }
-        val publicProgramIsPlausible = publicProgram.getOrNull()?.let { program ->
-            hasPlausibleLineNumbers(program) && hasRecognizedCommands(program, yscm)
-        } == true
-
-        // v474 stores a different DWORD key in every .ybn file. Always recover it
-        // from the file's own line/argument tables instead of assuming a title key.
-        if (header.version != VERSION_474 && publicProgramIsPlausible) {
-            return publicProgram.getOrThrow()
-        }
-
-        for (candidate in guessSplitEncryptionCandidates(bytes, header, yscm)) {
-            if (candidate.key == key && candidate.expressionBaseBiasBytes == 0L && publicProgramIsPlausible) {
-                continue
-            }
-            val decoded = runCatching {
-                parseSplitTables(bytes, header, yscm, candidate.key, candidate.expressionBaseBiasBytes)
-            }.getOrNull() ?: continue
-            if (hasPlausibleLineNumbers(decoded) && hasRecognizedCommands(decoded, yscm)) {
-                return decoded
-            }
-        }
-
-        if (header.version == VERSION_474) {
-            throw IOException("Could not recover a plausible per-script XOR key and expression base for YSTB v474.")
-        }
-        return publicProgram.getOrElse {
-            parseSplitTables(bytes, header, yscm, key)
-        }
-    }
-
-    /**
-     * Recover the per-script XOR DWORD using line-number bytes as the primary source
-     * for the upper key bytes. Argument DWORDs can have nonzero high words, so mixing
-     * them into the frequency estimate can select a descriptor value instead of a key byte.
-     *
-     * Some observed v474 scripts store expression size/offset with a 0x200 base.
-     * Try the ordinary representation first and only then the observed base-adjusted form.
-     */
-    private data class SplitEncryptionCandidate(
-        val key: Long,
-        val expressionBaseBiasBytes: Long
-    )
-
-    private fun guessSplitEncryptionCandidates(
-        source: ByteArray,
-        header: YurisYstbHeader,
-        yscm: YurisYscmTable
-    ): List<SplitEncryptionCandidate> {
-        val lineOffset = header.lineNumberSectionOffsetBytes ?: return emptyList()
-        val argumentOffset = header.argumentSectionOffsetBytes ?: return emptyList()
-        if (header.lineNumberSectionSizeBytes < 4L) return emptyList()
-
-        val rawLines = section(source, lineOffset, header.lineNumberSectionSizeBytes)
-        val rawArguments = section(source, argumentOffset, header.argumentSectionSizeBytes)
-        val rawCommands = section(source, header.commandSectionOffsetBytes, header.commandSectionSizeBytes)
-        // Line numbers are normally the best source for XOR byte 1, but a long
-        // script may cross 0xFF and change that byte in the source line table.
-        // Expression-size/offset fields provide a fallback that excludes argId/argType.
-        val keyByteOneCandidates = linkedSetOf(
-            mostFrequentEncryptedByte(rawLines, 1),
-            mostFrequentEncryptedArgumentByte(rawArguments, 1)
-        )
-        // Every v474 command record carries a two-byte zero/reserved tail. Keep line-table
-        // modes as fallbacks for variants where those bytes contain command-specific data.
-        val keyByteTwoCandidates = linkedSetOf(
-            mostFrequentEncryptedByte(rawCommands, 2),
-            mostFrequentEncryptedByte(rawLines, 2)
-        )
-        val keyByteThreeCandidates = linkedSetOf(
-            mostFrequentEncryptedByte(rawCommands, 3),
-            mostFrequentEncryptedByte(rawLines, 3)
-        )
-        val candidates = ArrayList<SplitEncryptionCandidate>()
-        val commandCount = header.commandCount?.toInt() ?: return emptyList()
-        val expressionBiases = if (header.version == VERSION_474) {
-            listOf(0L, VERSION_474_EXPRESSION_BASE_BIAS)
+        // v474 uses the original fixed little-endian key 78 1B 73 30.
+        // Expression ranges in some v474 tables are based at 0x200; select
+        // that normalization deterministically, without guessing XOR bytes.
+        val expressionBaseBiasBytes = if (header.version == VERSION_474) {
+            val commandBytes = section(bytes, header.commandSectionOffsetBytes, header.commandSectionSizeBytes)
+            val argumentOffset = header.argumentSectionOffsetBytes
+                ?: throw IOException("The split YSTB argument table is missing.")
+            val argumentBytes = section(bytes, argumentOffset, header.argumentSectionSizeBytes)
+            val commandCount = header.commandCount?.toInt()
+                ?: throw IOException("The split YSTB command count is missing.")
+            listOf(VERSION_474_EXPRESSION_BASE_BIAS, 0L).firstOrNull { bias ->
+                hasPlausibleSplitMetadata(
+                    rawCommands = commandBytes,
+                    rawArguments = argumentBytes,
+                    expressionSize = header.expressionSectionSizeBytes,
+                    commandCount = commandCount,
+                    yscm = yscm,
+                    key = key,
+                    expressionBaseBiasBytes = bias
+                )
+            } ?: throw IOException("The YSTB v474 argument and expression ranges are inconsistent.")
         } else {
-            listOf(0L)
+            0L
         }
-
-        for (keyByteOne in keyByteOneCandidates) {
-            for (keyByteTwo in keyByteTwoCandidates) {
-                for (keyByteThree in keyByteThreeCandidates) {
-                    for (firstKeyByte in 0..0xFF) {
-                        val candidateKey = (firstKeyByte.toLong() shl 24) or
-                            (keyByteOne.toLong() shl 16) or
-                            (keyByteTwo.toLong() shl 8) or
-                            keyByteThree.toLong()
-                        if (!hasPlausibleLineNumbers(rawLines, candidateKey)) continue
-
-                        for (expressionBias in expressionBiases) {
-                            if (hasPlausibleSplitMetadata(
-                                    rawCommands = rawCommands,
-                                    rawArguments = rawArguments,
-                                    expressionSize = header.expressionSectionSizeBytes,
-                                    commandCount = commandCount,
-                                    yscm = yscm,
-                                    key = candidateKey,
-                                    expressionBaseBiasBytes = expressionBias
-                                )
-                            ) {
-                                candidates += SplitEncryptionCandidate(candidateKey, expressionBias)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return candidates
-    }
-
-    private fun mostFrequentEncryptedByte(rawLines: ByteArray, byteIndex: Int): Int {
-        val counts = IntArray(256)
-        for (index in byteIndex until rawLines.size step 4) {
-            counts[rawLines[index].toInt() and 0xFF]++
-        }
-        return counts.indices.maxByOrNull { counts[it] } ?: 0
-    }
-
-    private fun mostFrequentEncryptedArgumentByte(rawArguments: ByteArray, byteIndex: Int): Int {
-        val counts = IntArray(256)
-        var recordOffset = 0
-        while (recordOffset <= rawArguments.size - ARGUMENT_DESCRIPTOR_BYTES) {
-            val sizeByte = rawArguments[recordOffset + 4 + byteIndex].toInt() and 0xFF
-            val offsetByte = rawArguments[recordOffset + 8 + byteIndex].toInt() and 0xFF
-            counts[sizeByte]++
-            counts[offsetByte]++
-            recordOffset += ARGUMENT_DESCRIPTOR_BYTES
-        }
-        return counts.indices.maxByOrNull { counts[it] } ?: 0
+        return parseSplitTables(bytes, header, yscm, key, expressionBaseBiasBytes)
     }
 
     private fun hasPlausibleSplitMetadata(
@@ -315,34 +205,6 @@ class YurisYstbBytecodeParser(
             }
         }
         return argumentCursor == arguments.size
-    }
-
-    private fun hasPlausibleLineNumbers(rawLines: ByteArray, key: Long): Boolean {
-        val count = rawLines.size / 4
-        if (count == 0) return false
-        val xorKeyBytes = toKeyBytes(key)
-        var previous = -1L
-        repeat(count) { index ->
-            val offset = index * 4
-            val line = ((rawLines[offset].toInt() xor xorKeyBytes[0].toInt()) and 0xFF).toLong() or
-                (((rawLines[offset + 1].toInt() xor xorKeyBytes[1].toInt()) and 0xFF).toLong() shl 8) or
-                (((rawLines[offset + 2].toInt() xor xorKeyBytes[2].toInt()) and 0xFF).toLong() shl 16) or
-                (((rawLines[offset + 3].toInt() xor xorKeyBytes[3].toInt()) and 0xFF).toLong() shl 24)
-            if (line > MAX_PLAUSIBLE_LINE_NUMBER || (index > 0 && line < previous)) return false
-            previous = line
-        }
-        return true
-    }
-
-    private fun hasRecognizedCommands(program: YurisYstbProgram, yscm: YurisYscmTable): Boolean =
-        program.instructions.isNotEmpty() && program.instructions.all { instruction ->
-            yscm.command(instruction.opcode)?.name == instruction.commandName
-        }
-
-    private fun hasPlausibleLineNumbers(program: YurisYstbProgram): Boolean {
-        val lines = program.instructions.map { it.lineNumber }
-        if (lines.isEmpty() || lines.any { it > MAX_PLAUSIBLE_LINE_NUMBER }) return false
-        return lines.zipWithNext().all { (previous, next) -> next >= previous }
     }
 
     private fun parseSplitTables(
@@ -647,10 +509,10 @@ class YurisYstbBytecodeParser(
     }
 
     private fun toKeyBytes(key: Long): ByteArray = byteArrayOf(
-        (key ushr 24).toByte(),
-        (key ushr 16).toByte(),
+        key.toByte(),
         (key ushr 8).toByte(),
-        key.toByte()
+        (key ushr 16).toByte(),
+        (key ushr 24).toByte()
     )
 
     private fun xorInPlace(bytes: ByteArray, key: Long) {
@@ -691,9 +553,13 @@ class YurisYstbBytecodeParser(
         private const val VERSION_474_EXPRESSION_BASE_BIAS = 0x200L
         private const val KEY_200 = 0x07B4024AL
         private const val KEY_290 = 0xD36FAC96L
-        private const val MAX_PLAUSIBLE_LINE_NUMBER = 1_000_000L
+        private const val KEY_474 = 0x30731B78L
         private const val UINT32_MASK = 0xFFFF_FFFFL
-        private fun defaultKey(version: Long) = if (version >= VERSION_290) KEY_290 else KEY_200
+        private fun defaultKey(version: Long) = when {
+            version == VERSION_474 -> KEY_474
+            version >= VERSION_290 -> KEY_290
+            else -> KEY_200
+        }
         private val CP932 = Charset.forName("windows-31j")
     }
 }

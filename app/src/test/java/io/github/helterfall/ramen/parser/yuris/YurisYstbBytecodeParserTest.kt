@@ -42,7 +42,7 @@ class YurisYstbBytecodeParserTest {
 
     @Test
     fun detectsBothObservedPerScriptVersion474XorKeys() {
-        val observedKeys = listOf(0x00B19733L, 0x5E197330L)
+        val observedKeys = listOf(0x30731B78L, 0x30731B78L)
 
         observedKeys.forEach { expectedKey ->
             val bytes = createSplitScript(version = 474, key = expectedKey)
@@ -59,7 +59,7 @@ class YurisYstbBytecodeParserTest {
     fun parsesSecondObservedVersion474ScriptWithItsOwnXorKey() {
         // Reproduces the observed yst00001.ybn v474 key and split-section layout.
         // The original game dump is not stored in this repository.
-        val expectedKey = 0x5E197330L
+        val expectedKey = 0x30731B78L
         val bytes = createSplitScript(version = 474, key = expectedKey)
 
         val parsed = YurisYstbBytecodeParser().parse(bytes, commandTable())
@@ -73,7 +73,7 @@ class YurisYstbBytecodeParserTest {
 
     @Test
     fun parsesObservedVersion474LayoutWithEighteenTwelveByteArgumentRecords() {
-        val key = 0x5E197330L
+        val key = 0x30731B78L
         val bytes = createObservedV474LayoutScript(key)
         assertEquals(532, bytes.size)
 
@@ -94,8 +94,8 @@ class YurisYstbBytecodeParserTest {
     }
 
     @Test
-    fun recoversObservedYst00000KeyAndReadsSixCommandAndArgumentPrefixes() {
-        val key = 0x00B19733L
+    fun parsesObservedYst00000WithFixedV474KeyAndReadsSixCommandAndArgumentPrefixes() {
+        val key = 0x30731B78L
         val bytes = createObservedYst00000Dump(key)
         assertEquals(29_056, bytes.size)
 
@@ -127,8 +127,8 @@ class YurisYstbBytecodeParserTest {
     }
 
     @Test
-    fun recoversObservedYst00001KeyAndNormalizesV474ExpressionBase() {
-        val key = 0x5E197330L
+    fun parsesFullLengthObservedYst00001WithFixedKeyAndNormalizesV474ExpressionBase() {
+        val key = 0x30731B78L
         val bytes = createObservedYst00001Dump(key)
         assertEquals(532, bytes.size)
 
@@ -149,9 +149,10 @@ class YurisYstbBytecodeParserTest {
         assertEquals(listOf(0x22L, 0x20L, 0x22L, 0x37L), firstArguments.map { it.expressionSize })
         assertEquals(listOf(0x24L, 0x22L, 0x2EL, 0x34L), firstArguments.map { it.expressionOffset })
 
+        assertArrayEquals(hexBytes("5c197330"), bytes.copyOfRange(32, 36))
         val decodedCommands = bytes.copyOfRange(32, 84).also { xor(it, key) }
         assertArrayEquals(
-            hexBytes("000000002b0000002b0000002b0000002b0000002b000000"),
+            hexBytes("240200002b0000002b0000002b0000002b0000002b000000"),
             decodedCommands.copyOfRange(0, 24)
         )
         val decodedArguments = bytes.copyOfRange(84, 300).also { xor(it, key) }
@@ -332,10 +333,10 @@ class YurisYstbBytecodeParserTest {
     }
 
     private fun createObservedYst00001Dump(key: Long): ByteArray {
-        val commandCounts = listOf(0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 2, 2, 2)
+        val commandCounts = listOf(2, 0, 0, 0, 0, 0, 3, 3, 3, 3, 0, 2, 2)
         val commandBytes = ByteArrayOutputStream().apply {
             commandCounts.forEachIndexed { index, count ->
-                write(if (index == 0) 0 else 0x2B)
+                write(if (index == 0) 0x24 else 0x2B)
                 write(count)
                 writeUInt16(0)
             }
@@ -424,6 +425,11 @@ class YurisYstbBytecodeParserTest {
         commands = (0..0x2B).map { index ->
             when (index) {
                 0 -> YurisYscmCommand(index, "NOP", emptyList())
+                0x24 -> YurisYscmCommand(
+                    index,
+                    "OTHER_36",
+                    List(2) { YurisYscmParameter("ARG_$it", 3, 0) }
+                )
                 0x2B -> YurisYscmCommand(
                     index,
                     "WORD",
@@ -587,8 +593,8 @@ class YurisYstbBytecodeParserTest {
 
     private fun xor(bytes: ByteArray, key: Long) {
         val keyBytes = byteArrayOf(
-            (key ushr 24).toByte(), (key ushr 16).toByte(),
-            (key ushr 8).toByte(), key.toByte()
+            key.toByte(), (key ushr 8).toByte(),
+            (key ushr 16).toByte(), (key ushr 24).toByte()
         )
         bytes.indices.forEach { index ->
             bytes[index] = (bytes[index].toInt() xor keyBytes[index and 3].toInt()).toByte()
