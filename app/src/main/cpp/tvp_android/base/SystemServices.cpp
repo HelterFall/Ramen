@@ -71,7 +71,6 @@ void RunAndroidAtExitHandlers()
 }
 
 std::atomic<bool> g_systemEventsDisabled{false};
-std::atomic<tjs_uint64> g_graphicCacheLimit{0};
 std::mutex g_scriptEngineMutex;
 TJS::tTJS *g_scriptEngine = nullptr;
 }
@@ -261,27 +260,6 @@ bool TVPGetSystemEventDisabledState()
     return g_systemEventsDisabled.load(std::memory_order_relaxed);
 }
 
-void TVPSetGraphicCacheLimit(tjs_uint64 limit)
-{
-    g_graphicCacheLimit.store(limit, std::memory_order_relaxed);
-}
-
-tjs_uint64 TVPGetGraphicCacheLimit()
-{
-    return g_graphicCacheLimit.load(std::memory_order_relaxed);
-}
-
-void TVPClearGraphicCache()
-{
-}
-
-void TVPTouchImages(const std::vector<ttstr> &storages, tjs_int64 limit, tjs_uint64 timeout)
-{
-    (void)storages;
-    (void)limit;
-    (void)timeout;
-}
-
 tjs_uint32 TVPToActualColor(tjs_uint32 color)
 {
     return color;
@@ -293,73 +271,4 @@ void TVPGetRandomBits128(void *dest)
     auto *bytes = static_cast<tjs_uint8 *>(dest);
     std::random_device source;
     for (size_t i = 0; i < 16; ++i) bytes[i] = static_cast<tjs_uint8>(source());
-}
-
-
-namespace {
-ttstr AndroidFormatTvPMessage(const tjs_char *message,
-                              const ttstr &first = ttstr(),
-                              const ttstr &second = ttstr())
-{
-    if (message == nullptr) return ttstr(TJS_W("TVP error"));
-    std::wstring output;
-    const std::wstring one = first.AsStdString();
-    const std::wstring two = second.AsStdString();
-    const tjs_char *cursor = message;
-    while (*cursor != 0) {
-        if (*cursor == TJS_W('%') && cursor[1] == TJS_W('%')) {
-            output.push_back(TJS_W('%'));
-            cursor += 2;
-        } else if (*cursor == TJS_W('%') && cursor[1] == TJS_W('1')) {
-            output += one;
-            cursor += 2;
-        } else if (*cursor == TJS_W('%') && cursor[1] == TJS_W('2')) {
-            output += two;
-            cursor += 2;
-        } else {
-            output.push_back(*cursor++);
-        }
-    }
-    return ttstr(output.c_str());
-}
-}
-
-void TVPThrowExceptionMessage(const tjs_char *msg)
-{
-    throw TJS::eTJSError(AndroidFormatTvPMessage(msg));
-}
-
-void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1, tjs_int num)
-{
-    throw TJS::eTJSError(AndroidFormatTvPMessage(msg, p1, ttstr(num)));
-}
-
-void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1)
-{
-    throw TJS::eTJSError(AndroidFormatTvPMessage(msg, p1));
-}
-
-void TVPThrowExceptionMessage(const tjs_char *msg, const ttstr &p1, const ttstr &p2)
-{
-    throw TJS::eTJSError(AndroidFormatTvPMessage(msg, p1, p2));
-}
-
-ttstr TVPFormatMessage(const tjs_char *msg, const ttstr &p1)
-{
-    return AndroidFormatTvPMessage(msg, p1);
-}
-
-ttstr TVPFormatMessage(const tjs_char *msg, const ttstr &p1, const ttstr &p2)
-{
-    return AndroidFormatTvPMessage(msg, p1, p2);
-}
-
-ttstr TVPGetVersionInformation()
-{
-    return ttstr(TJS_W("KiriKiriZ 2.4.28; Android host services are partial"));
-}
-
-ttstr TVPGetVersionString()
-{
-    return ttstr(TJS_W("KiriKiriZ 2.4.28 Android"));
 }
