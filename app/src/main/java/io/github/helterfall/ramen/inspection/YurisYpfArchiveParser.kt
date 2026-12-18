@@ -479,7 +479,7 @@ class YurisYpfArchiveParser(
         directoryEnd: Long,
         baseOffsetBytes: Long,
         dataRegionOffset: Long,
-        nameXorKey: Int
+        nameXorKey: Int?
     ): Boolean {
         if (nameLength !in 1..MAX_PATH_LENGTH) return false
         return try {
