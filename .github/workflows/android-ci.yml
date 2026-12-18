@@ -46,6 +46,15 @@ jobs:
       - name: Build Android APK and link native libraries
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
+      - name: Upload Debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ramen-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Run local unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
 
