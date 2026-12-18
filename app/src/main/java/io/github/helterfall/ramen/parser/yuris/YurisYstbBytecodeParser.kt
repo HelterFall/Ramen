@@ -187,9 +187,23 @@ class YurisYstbBytecodeParser(
         val rawLines = section(source, lineOffset, header.lineNumberSectionSizeBytes)
         val rawArguments = section(source, argumentOffset, header.argumentSectionSizeBytes)
         val rawCommands = section(source, header.commandSectionOffsetBytes, header.commandSectionSizeBytes)
-        val upperKeyBytes = IntArray(3) { index ->
-            mostFrequentEncryptedByte(rawLines, index + 1)
-        }
+        // Line numbers are normally the best source for XOR byte 1, but a long
+        // script may cross 0xFF and change that byte in the source line table.
+        // Expression-size/offset fields provide a fallback that excludes argId/argType.
+        val keyByteOneCandidates = linkedSetOf(
+            mostFrequentEncryptedByte(rawLines, 1),
+            mostFrequentEncryptedArgumentByte(rawArguments, 1)
+        )
+        // Every v474 command record carries a two-byte zero/reserved tail. Keep line-table
+        // modes as fallbacks for variants where those bytes contain command-specific data.
+        val keyByteTwoCandidates = linkedSetOf(
+            mostFrequentEncryptedByte(rawCommands, 2),
+            mostFrequentEncryptedByte(rawLines, 2)
+        )
+        val keyByteThreeCandidates = linkedSetOf(
+            mostFrequentEncryptedByte(rawCommands, 3),
+            mostFrequentEncryptedByte(rawLines, 3)
+        )
         val candidates = ArrayList<SplitEncryptionCandidate>()
         val commandCount = header.commandCount?.toInt() ?: return emptyList()
         val expressionBiases = if (header.version == VERSION_474) {
@@ -198,25 +212,31 @@ class YurisYstbBytecodeParser(
             listOf(0L)
         }
 
-        for (firstKeyByte in 0..0xFF) {
-            val candidateKey = (firstKeyByte.toLong() shl 24) or
-                (upperKeyBytes[0].toLong() shl 16) or
-                (upperKeyBytes[1].toLong() shl 8) or
-                upperKeyBytes[2].toLong()
-            if (!hasPlausibleLineNumbers(rawLines, candidateKey)) continue
+        for (keyByteOne in keyByteOneCandidates) {
+            for (keyByteTwo in keyByteTwoCandidates) {
+                for (keyByteThree in keyByteThreeCandidates) {
+                    for (firstKeyByte in 0..0xFF) {
+                        val candidateKey = (firstKeyByte.toLong() shl 24) or
+                            (keyByteOne.toLong() shl 16) or
+                            (keyByteTwo.toLong() shl 8) or
+                            keyByteThree.toLong()
+                        if (!hasPlausibleLineNumbers(rawLines, candidateKey)) continue
 
-            for (expressionBias in expressionBiases) {
-                if (hasPlausibleSplitMetadata(
-                        rawCommands = rawCommands,
-                        rawArguments = rawArguments,
-                        expressionSize = header.expressionSectionSizeBytes,
-                        commandCount = commandCount,
-                        yscm = yscm,
-                        key = candidateKey,
-                        expressionBaseBiasBytes = expressionBias
-                    )
-                ) {
-                    candidates += SplitEncryptionCandidate(candidateKey, expressionBias)
+                        for (expressionBias in expressionBiases) {
+                            if (hasPlausibleSplitMetadata(
+                                    rawCommands = rawCommands,
+                                    rawArguments = rawArguments,
+                                    expressionSize = header.expressionSectionSizeBytes,
+                                    commandCount = commandCount,
+                                    yscm = yscm,
+                                    key = candidateKey,
+                                    expressionBaseBiasBytes = expressionBias
+                                )
+                            ) {
+                                candidates += SplitEncryptionCandidate(candidateKey, expressionBias)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -227,6 +247,19 @@ class YurisYstbBytecodeParser(
         val counts = IntArray(256)
         for (index in byteIndex until rawLines.size step 4) {
             counts[rawLines[index].toInt() and 0xFF]++
+        }
+        return counts.indices.maxByOrNull { counts[it] } ?: 0
+    }
+
+    private fun mostFrequentEncryptedArgumentByte(rawArguments: ByteArray, byteIndex: Int): Int {
+        val counts = IntArray(256)
+        var recordOffset = 0
+        while (recordOffset <= rawArguments.size - ARGUMENT_DESCRIPTOR_BYTES) {
+            val sizeByte = rawArguments[recordOffset + 4 + byteIndex].toInt() and 0xFF
+            val offsetByte = rawArguments[recordOffset + 8 + byteIndex].toInt() and 0xFF
+            counts[sizeByte]++
+            counts[offsetByte]++
+            recordOffset += ARGUMENT_DESCRIPTOR_BYTES
         }
         return counts.indices.maxByOrNull { counts[it] } ?: 0
     }

@@ -326,7 +326,7 @@ class YurisYstbBytecodeParserTest {
         hexBytes("15030024ea045702439001424200012b4300290143004d0243222256400024aa")
             .copyInto(expressions, 0)
         val lines = ByteArrayOutputStream().apply {
-            repeat(3_586) { index -> writeUInt32((index / 18 + 1).toLong()) }
+            repeat(3_586) { index -> writeUInt32((index + 1).toLong()) }
         }.toByteArray()
         return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
     }
