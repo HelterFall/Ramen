@@ -1,6 +1,8 @@
 package io.github.helterfall.ramen.nscripter
 
 import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.animation.Crossfade
@@ -8,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -267,12 +271,14 @@ fun NscripterPlayerScreen(
 
             displayScene.sprites.filter { it.visible }.sortedBy { it.layer }.forEach { sprite ->
                 val bitmap = remember(sprite, resources) {
-                    resources?.loadBitmap(
-                        sprite.image,
-                        sprite.transparency,
-                        sprite.maskFile,
-                        sprite.colorKey
-                    )
+                    if (sprite.stringSprite == null) {
+                        resources?.loadBitmap(
+                            sprite.image,
+                            sprite.transparency,
+                            sprite.maskFile,
+                            sprite.colorKey
+                        )
+                    } else null
                 }
                 val spriteButton = displayScene.buttons.firstOrNull { it.spriteNumber == sprite.number }
                 val buttonInteraction = spriteButton?.let { buttonInteractions[it.buttonNumber] }
@@ -371,6 +377,64 @@ fun NscripterPlayerScreen(
                         )
                     }
                 }
+                val stringSprite = sprite.stringSprite
+                if (stringSprite != null) {
+                    val textPaint = remember(stringSprite) {
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            textSize = stringSprite.fontHeight.toFloat()
+                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                        }
+                    }
+                    val logicalWidth = remember(stringSprite, textPaint) {
+                        kotlin.math.ceil(
+                            maxOf(
+                                textPaint.measureText(stringSprite.text),
+                                stringSprite.fontWidth.toFloat() * stringSprite.text.length
+                            ) + stringSprite.shadow
+                        ).toInt().coerceAtLeast(1)
+                    }
+                    val logicalHeight = (stringSprite.fontHeight + stringSprite.shadow + 2).coerceAtLeast(1)
+                    Canvas(
+                        modifier = Modifier
+                            .offset(
+                                x = maxWidth * (sprite.x.toFloat() / screenWidth.coerceAtLeast(1)),
+                                y = maxHeight * (sprite.y.toFloat() / screenHeight.coerceAtLeast(1))
+                            )
+                            .size(
+                                width = maxWidth * (logicalWidth.toFloat() / screenWidth.coerceAtLeast(1)),
+                                height = maxHeight * (logicalHeight.toFloat() / screenHeight.coerceAtLeast(1))
+                            )
+                            .graphicsLayer(
+                                alpha = sprite.opacity.coerceIn(0, 255) / 255f,
+                                scaleX = sprite.scaleX.coerceIn(1, 1000) / 100f,
+                                scaleY = sprite.scaleY.coerceIn(1, 1000) / 100f,
+                                rotationZ = sprite.rotationDegrees.toFloat()
+                            )
+                    ) {
+                        val canvas = drawContext.canvas.nativeCanvas
+                        val scaleX = size.width / logicalWidth.toFloat()
+                        val scaleY = size.height / logicalHeight.toFloat()
+                        canvas.save()
+                        canvas.scale(scaleX, scaleY)
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            textSize = stringSprite.fontHeight.toFloat()
+                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                        }
+                        val baseline = stringSprite.fontHeight.toFloat()
+                        if (stringSprite.shadow > 0) {
+                            paint.color = parseSceneColor(stringSprite.shadowColor ?: "#000000")
+                            canvas.drawText(
+                                stringSprite.text,
+                                stringSprite.shadow.toFloat(),
+                                baseline + stringSprite.shadow,
+                                paint
+                            )
+                        }
+                        paint.color = parseSceneColor(stringSprite.color)
+                        canvas.drawText(stringSprite.text, 0f, baseline, paint)
+                        canvas.restore()
+                    }
+                }
             }
 
             if (displayScene.buttonWaitActive || displayScene.textButtonWaitActive) {
@@ -402,7 +466,7 @@ fun NscripterPlayerScreen(
                         displayScene.sprites.firstOrNull { it.number == number }
                     }
                     val spriteBitmap = remember(sprite, resources) {
-                        sprite?.let {
+                        sprite?.takeIf { it.stringSprite == null }?.let {
                             resources?.loadBitmap(it.image, it.transparency, it.maskFile, it.colorKey)
                         }
                     }
@@ -414,10 +478,12 @@ fun NscripterPlayerScreen(
                     val spriteCellWidth = spriteBitmap?.let {
                         nscripterSpriteButtonHitWidth(it.width, sprite?.cellCount ?: 1)
                     }
-                    val width = if (button.width > 0) button.width
-                        else spriteCellWidth ?: buttonBitmap?.width ?: 1
-                    val height = if (button.height > 0) button.height
-                        else spriteBitmap?.height ?: buttonBitmap?.height ?: 1
+                    // Resolve again from the rendered bitmap so hit testing matches
+                    // the visible first animation cell even for older scene snapshots.
+                    val width = spriteCellWidth ?: button.width.takeIf { it > 0 }
+                        ?: buttonBitmap?.width ?: 1
+                    val height = spriteBitmap?.height ?: button.height.takeIf { it > 0 }
+                        ?: buttonBitmap?.height ?: 1
                     Box(
                         modifier = Modifier
                             .offset(
