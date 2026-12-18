@@ -131,7 +131,17 @@ class YurisYpfArchiveParser(
             requireRange(cursor, 5L, dataRegionOffset, "The YPF entry header is truncated.")
             val nameHash = readUInt32(source, cursor)
             val encryptedNameLength = readUInt8(source, cursor + 4L)
-            val nameLength = decryptNameLength(encryptedNameLength, version)
+            val nameLength = resolveNameLength(
+                source = source,
+                recordOffset = cursor,
+                encryptedLength = encryptedNameLength,
+                version = version,
+                tailBytes = tailBytes,
+                directoryEnd = dataRegionOffset,
+                baseOffsetBytes = baseOffsetBytes,
+                dataRegionOffset = dataRegionOffset,
+                nameXorKey = resolvedNameXorKey
+            )
 
             if (nameLength == 0) {
                 throw IOException("A YPF entry has an empty file name.")
@@ -421,16 +431,93 @@ class YurisYpfArchiveParser(
         return safeSegments.joinToString("/")
     }
 
-    private fun decryptNameLength(encrypted: Int, version: Long): Int {
-        val value = encrypted xor 0xFF
+    private fun resolveNameLength(
+        source: ReadOnlyRandomAccessSource,
+        recordOffset: Long,
+        encryptedLength: Int,
+        version: Long,
+        tailBytes: Int,
+        directoryEnd: Long,
+        baseOffsetBytes: Long,
+        dataRegionOffset: Long,
+        nameXorKey: Int
+    ): Int {
+        val encoded = encryptedLength xor 0xFF
         val swaps = nameLengthSwapTable(version)
+        val candidates = LinkedHashSet<Int>()
         for (index in swaps.indices step 2) {
             val first = swaps[index]
             val second = swaps[index + 1]
-            if (value == first) return second
-            if (value == second) return first
+            if (encoded == first) candidates += second
+            if (encoded == second) candidates += first
         }
-        return value
+        candidates += encoded
+
+        return candidates.firstOrNull { candidate ->
+            isPlausibleEntryNameLength(
+                source = source,
+                recordOffset = recordOffset,
+                nameLength = candidate,
+                version = version,
+                tailBytes = tailBytes,
+                directoryEnd = directoryEnd,
+                baseOffsetBytes = baseOffsetBytes,
+                dataRegionOffset = dataRegionOffset,
+                nameXorKey = nameXorKey
+            )
+        } ?: throw IOException("A YPF entry has an invalid or ambiguous filename length.")
+    }
+
+    private fun isPlausibleEntryNameLength(
+        source: ReadOnlyRandomAccessSource,
+        recordOffset: Long,
+        nameLength: Int,
+        version: Long,
+        tailBytes: Int,
+        directoryEnd: Long,
+        baseOffsetBytes: Long,
+        dataRegionOffset: Long,
+        nameXorKey: Int
+    ): Boolean {
+        if (nameLength !in 1..MAX_PATH_LENGTH) return false
+        return try {
+            val nameOffset = checkedAdd(recordOffset, 5L, "YPF name offset overflows.")
+            requireRange(
+                nameOffset,
+                nameLength.toLong() + tailBytes.toLong(),
+                directoryEnd,
+                "A YPF candidate name length extends beyond the directory."
+            )
+            val encryptedName = ByteArray(nameLength)
+            source.readFullyAt(nameOffset, encryptedName)
+            val plainName = ByteArray(nameLength) { index ->
+                (encryptedName[index].toInt() xor nameXorKey).toByte()
+            }
+            val decodedName = CP932.decode(ByteBuffer.wrap(plainName)).toString()
+            if (decodedName.isBlank() || decodedName.any { it == '\u0000' || it.isISOControl() }) {
+                return false
+            }
+
+            val tailOffset = nameOffset + nameLength.toLong()
+            val compression = readUInt8(source, tailOffset + 1L)
+            if (compression !in SUPPORTED_COMPRESSION) return false
+            val storedSize = readUInt32(source, tailOffset + 6L)
+            val (relativeDataOffset, _) = readEntryDataOffsetAndHash(
+                source = source,
+                offset = tailOffset + 10L,
+                version = version
+            )
+            val dataOffset = checkedAdd(
+                baseOffsetBytes,
+                relativeDataOffset,
+                "YPF candidate entry data offset overflows."
+            )
+            dataOffset >= dataRegionOffset &&
+                dataOffset <= source.sizeBytes &&
+                storedSize <= source.sizeBytes - dataOffset
+        } catch (_: IOException) {
+            false
+        }
     }
 
     /**
@@ -628,6 +715,7 @@ class YurisYpfArchiveParser(
             0x0D, 0x13,
             0x11, 0x19,
             0x15, 0x1B,
+            0x1C, 0x1E,
             0x20, 0x23,
             0x26, 0x29,
             0x2C, 0x2F,
