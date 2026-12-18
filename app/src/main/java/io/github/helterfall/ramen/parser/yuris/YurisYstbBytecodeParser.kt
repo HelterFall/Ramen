@@ -307,7 +307,8 @@ class YurisYstbBytecodeParser(
         expressionSize: Long,
         commandCount: Int,
         yscm: YurisYscmTable,
-        key: Long
+        key: Long,
+        expressionBaseBiasBytes: Long
     ): Boolean {
         val commands = rawCommands.copyOf()
         val arguments = rawArguments.copyOf()
