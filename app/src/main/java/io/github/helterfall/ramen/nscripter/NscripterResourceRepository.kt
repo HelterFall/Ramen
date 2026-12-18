@@ -56,7 +56,7 @@ class NscripterResourceRepository(
      * The VM uses these values to register sprite-backed hit regions before
      * the first Compose frame is drawn.
      */
-    fun imageDimensions(imageName: String): Pair<Int, Int>? {
+    fun imageDimensions(imageName: String, transparency: String = "a"): Pair<Int, Int>? {
         val bytes = readAsset(imageName) ?: return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -69,8 +69,27 @@ class NscripterResourceRepository(
         ) {
             sampleSize *= 2
         }
-        return (bounds.outWidth / sampleSize).coerceAtLeast(1) to
-            (bounds.outHeight / sampleSize).coerceAtLeast(1)
+        val decoded = BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        ) ?: return null
+        val actualWidth = if (
+            transparency.equals("a", ignoreCase = true) && !decoded.hasAlpha() && decoded.width >= 2
+        ) {
+            // TRANS_ALPHA without per-pixel alpha uses the right half as a mask.
+            // loadBitmap() displays only the left-hand image half.
+            decoded.width / 2
+        } else {
+            decoded.width
+        }
+        val dimensions = actualWidth.coerceAtLeast(1) to decoded.height.coerceAtLeast(1)
+        decoded.recycle()
+        return dimensions
     }
 
     fun loadBitmap(
