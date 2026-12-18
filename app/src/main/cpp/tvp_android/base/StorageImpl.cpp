@@ -328,7 +328,13 @@ public:
         name = ttstr(path.c_str());
     }
     bool TJS_INTF_METHOD CheckExistentStorage(const ttstr &name) override {
-        return ToLowerAscii(ToUtf8(name)) == archiveRelativeName_;
+        // StorageIntf asks media whether an archive entry exists using the
+        // complete "archive>entry" name. This media owns the outer XP3 file;
+        // compare only that archive portion before the delimiter.
+        std::string normalized = ToLowerAscii(ToUtf8(name));
+        const size_t archiveDelimiter = normalized.find('>');
+        if (archiveDelimiter != std::string::npos) normalized.resize(archiveDelimiter);
+        return normalized == archiveRelativeName_;
     }
     tTJSBinaryStream *TJS_INTF_METHOD Open(const ttstr &name, tjs_uint32 flags) override {
         (void)name;
