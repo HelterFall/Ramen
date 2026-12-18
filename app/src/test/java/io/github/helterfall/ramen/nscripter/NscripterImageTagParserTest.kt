@@ -37,13 +37,13 @@ class NscripterImageTagParserTest {
     }
 
     @Test fun parsesSemicolonDelimitedTransparencyTagsAsStaticImages() {
-        val copy = NscripterImageTagParser.parse(":c;sys\\\\load.bmp")
+        val copy = NscripterImageTagParser.parse(":c;sys/load.bmp")
         assertEquals("sys/load.bmp", copy.fileName)
         assertEquals("c", copy.transparency)
         assertEquals(1, copy.cellCount)
         assertEquals(3, copy.loopMode)
 
-        val alpha = NscripterImageTagParser.parse(":a;system\\\\config.bmp")
+        val alpha = NscripterImageTagParser.parse(":a;system/config.bmp")
         assertEquals("system/config.bmp", alpha.fileName)
         assertEquals("a", alpha.transparency)
 
