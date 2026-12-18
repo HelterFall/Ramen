@@ -1668,12 +1668,6 @@ class NscripterVirtualMachineTest {
         assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
     }
 
-    @Test
-    fun spriteButtonHitWidthUsesOneAnimationFrame() {
-        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
-        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
-        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
-        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
-    }
+
 
 }
