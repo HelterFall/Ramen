@@ -1726,7 +1726,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(
             program,
             MemorySaveStore(),
-            spriteDimensions = { dimensions[it] }
+            spriteDimensions = { imageName, _ -> dimensions[imageName] }
         )
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ButtonWait)
