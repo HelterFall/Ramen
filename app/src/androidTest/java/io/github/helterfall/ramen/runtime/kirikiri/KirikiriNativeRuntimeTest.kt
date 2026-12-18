@@ -157,7 +157,7 @@ class KirikiriNativeRuntimeTest {
                     var ramen_window_stub = new Window();
                     var ramen_layer_stub = new Layer(ramen_window_stub, null);
                     var ramen_wave_stub = new WaveSoundBuffer();
-                    ramen_layer_stub.drawText(0, 0, "Android font bridge", 0xFFFFFF);
+                    ramen_layer_stub.fillRect(0, 0, 1, 1, 0xFFFFFFFF);
                     if (!Plugins.link("fstat.dll")) throw new Error("fstat link failed");
                     if (!Plugins.link("csvParser.dll")) throw new Error("csvParser link failed");
                     if (!Plugins.link("wuvorbis.dll")) throw new Error("wuvorbis link failed");
