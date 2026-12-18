@@ -642,7 +642,11 @@ class NscripterVirtualMachine internal constructor(
                     val sprite = scene.sprites.firstOrNull { it.number == spriteNo }
                         ?: throw IOException("exbtn references missing sprite " + spriteNo)
                     scene = scene.copy(buttons = scene.buttons.filterNot { it.buttonNumber == id } +
-                        NscripterHotspot(id, sprite.x, sprite.y, -1, -1, spriteNo))
+                        NscripterHotspot(
+                            id, sprite.x, sprite.y,
+                            nscripterSpriteButtonHitWidth(sprite.bitmapWidth, sprite.cellCount),
+                            sprite.bitmapHeight, spriteNo
+                        ))
                     applySpriteControl(resolveString(args[2]))
                 }
                 "exbtn_d" -> applySpriteControl(resolveString(args.firstOrNull() ?: ""))
