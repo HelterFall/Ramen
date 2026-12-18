@@ -236,9 +236,13 @@ class YurisPlayerActivity : ComponentActivity() {
                 }
         }
 
-        val commandMetadataBytes = readWithMagic("YSCM", MAX_METADATA_BYTES).firstOrNull()?.second
+        val commandMetadata = readWithMagic("YSCM", MAX_METADATA_BYTES).firstOrNull()
             ?: throw IOException("Не найден YSCM со списком команд сценария.")
-        val commandTable = YurisYscmParser().parse(commandMetadataBytes)
+        val commandTable = YurisYscmParser().parse(commandMetadata.second)
+        diagnostics.recordMetadata(
+            commandMetadata.first.fileName,
+            "YSCM v${commandTable.version}, ${commandTable.commands.size} command(s); opcode IDs mapped by YSCM table index."
+        )
 
         val variableBytes = readWithMagic("YSVR", MAX_METADATA_BYTES).firstOrNull()?.second
         val variableTable = variableBytes?.let { YurisYsvrParser().parse(it) }
@@ -349,7 +353,11 @@ class YurisPlayerActivity : ComponentActivity() {
             labels = labels,
             entryScriptId = entryScriptId,
             globalCounts = globalCounts,
-            scriptLoader = ::loadScript
+            scriptLoader = ::loadScript,
+            onUnknownCommand = { scriptId, instruction ->
+                val fileName = scriptSources[scriptId]?.first?.fileName ?: "YSTB[$scriptId]"
+                diagnostics.recordUnknownCommand(fileName, instruction.opcode, instruction.lineNumber)
+            }
         )
         if (systemStart != null) vm.startAtLabel(systemStart.name)
         return vm to resourcesByRelativePath

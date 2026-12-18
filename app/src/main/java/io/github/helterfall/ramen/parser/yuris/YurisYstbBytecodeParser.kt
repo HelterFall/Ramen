@@ -285,36 +285,49 @@ class YurisYstbBytecodeParser(
         repeat(commandCount) { instructionIndex ->
             val commandOffset = instructionIndex * COMMAND_RECORD_BYTES
             val opcode = commands[commandOffset].toInt() and 0xFF
-            val definition = yscm.command(opcode) ?: return false
+            val definition = yscm.command(opcode)
             val parameterCount = commands[commandOffset + 1].toInt() and 0xFF
-            if (definition.parameters.isNotEmpty() && parameterCount > definition.parameters.size) {
-                return false
-            }
-
-            repeat(parameterCount) { operandIndex ->
-                if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) return false
-                val sizeRaw = readUInt32(arguments, argumentCursor + 4)
-                val offsetRaw = readUInt32(arguments, argumentCursor + 8)
-                val flowTargetMetadata = definition.name.uppercase() in setOf("IF", "ELSE", "LOOP") &&
-                    operandIndex > 0
-                val size: Long
-                val offset: Long
-                if (flowTargetMetadata || sizeRaw == 0L) {
-                    size = sizeRaw
-                    offset = offsetRaw
-                } else {
-                    if (sizeRaw < expressionBaseBiasBytes || offsetRaw < expressionBaseBiasBytes) {
-                        return false
-                    }
-                    size = sizeRaw - expressionBaseBiasBytes
-                    offset = offsetRaw - expressionBaseBiasBytes
-                }
-                if (!flowTargetMetadata && size > 0L &&
-                    (offset > expressionSize || size > expressionSize - offset)
-                ) {
+            if (definition == null) {
+                // Unknown YSCM command: consume its descriptors to keep the shared
+                // argument cursor aligned, but do not attempt to validate expressions.
+                val descriptorBytes = parameterCount * ARGUMENT_DESCRIPTOR_BYTES
+                if (argumentCursor > arguments.size - descriptorBytes) return false
+                argumentCursor += descriptorBytes
+            } else {
+                if (definition.parameters.isNotEmpty() && parameterCount > definition.parameters.size) {
                     return false
                 }
-                argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
+
+                repeat(parameterCount) { operandIndex ->
+                    if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) return false
+                    val argumentId = readUInt16(arguments, argumentCursor)
+                    val argumentType = readUInt16(arguments, argumentCursor + 2)
+                    val emptySlot = argumentId == 0 && argumentType == 0
+                    if (!emptySlot) {
+                        val sizeRaw = readUInt32(arguments, argumentCursor + 4)
+                        val offsetRaw = readUInt32(arguments, argumentCursor + 8)
+                        val flowTargetMetadata = definition.name.uppercase() in setOf("IF", "ELSE", "LOOP") &&
+                            operandIndex > 0
+                        val size: Long
+                        val offset: Long
+                        if (flowTargetMetadata || sizeRaw == 0L) {
+                            size = sizeRaw
+                            offset = offsetRaw
+                        } else {
+                            if (sizeRaw < expressionBaseBiasBytes || offsetRaw < expressionBaseBiasBytes) {
+                                return false
+                            }
+                            size = sizeRaw - expressionBaseBiasBytes
+                            offset = offsetRaw - expressionBaseBiasBytes
+                        }
+                        if (!flowTargetMetadata && size > 0L &&
+                            (offset > expressionSize || size > expressionSize - offset)
+                        ) {
+                            return false
+                        }
+                    }
+                    argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
+                }
             }
         }
         return argumentCursor == arguments.size
@@ -435,34 +448,46 @@ class YurisYstbBytecodeParser(
                 throw IOException("YSTB instruction $instructionIndex declares too many operands.")
             }
             val operands = ArrayList<YurisYstbOperand>(parameterCount)
-            repeat(parameterCount) { operandIndex ->
-                if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) {
+            if (definition == null) {
+                val descriptorBytes = parameterCount * ARGUMENT_DESCRIPTOR_BYTES
+                if (argumentCursor > arguments.size - descriptorBytes) {
                     throw IOException("The YSTB argument descriptor table is truncated.")
                 }
-                val encodedDescriptor = readDescriptor(arguments, argumentCursor)
-                val isFlowTarget = commandName.uppercase() in setOf("IF", "ELSE", "LOOP") &&
-                    operandIndex > 0
-                val descriptor = if (!isFlowTarget && encodedDescriptor.size > 0L && expressionBaseBiasBytes > 0L) {
-                    if (encodedDescriptor.size < expressionBaseBiasBytes ||
-                        encodedDescriptor.offset < expressionBaseBiasBytes
-                    ) {
-                        throw IOException("A YSTB v474 operand is below its declared expression base.")
+                argumentCursor += descriptorBytes
+            } else {
+                repeat(parameterCount) { operandIndex ->
+                    if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) {
+                        throw IOException("The YSTB argument descriptor table is truncated.")
                     }
-                    encodedDescriptor.copy(
-                        size = encodedDescriptor.size - expressionBaseBiasBytes,
-                        offset = encodedDescriptor.offset - expressionBaseBiasBytes
+                    val encodedDescriptor = readDescriptor(arguments, argumentCursor)
+                    val emptySlot = encodedDescriptor.id == 0 &&
+                        encodedDescriptor.type == 0 && encodedDescriptor.assignment == 0
+                    val isFlowTarget = commandName.uppercase() in setOf("IF", "ELSE", "LOOP") &&
+                        operandIndex > 0
+                    val descriptor = when {
+                        emptySlot -> encodedDescriptor.copy(size = 0L, offset = 0L)
+                        !isFlowTarget && encodedDescriptor.size > 0L && expressionBaseBiasBytes > 0L -> {
+                            if (encodedDescriptor.size < expressionBaseBiasBytes ||
+                                encodedDescriptor.offset < expressionBaseBiasBytes
+                            ) {
+                                throw IOException("A YSTB v474 operand is below its declared expression base.")
+                            }
+                            encodedDescriptor.copy(
+                                size = encodedDescriptor.size - expressionBaseBiasBytes,
+                                offset = encodedDescriptor.offset - expressionBaseBiasBytes
+                            )
+                        }
+                        else -> encodedDescriptor
+                    }
+                    argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
+                    operands += decodeOperand(
+                        descriptor = descriptor,
+                        operandIndex = operandIndex,
+                        commandName = commandName,
+                        definition = definition,
+                        expressions = expressions
                     )
-                } else {
-                    encodedDescriptor
                 }
-                argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
-                operands += decodeOperand(
-                    descriptor = descriptor,
-                    operandIndex = operandIndex,
-                    commandName = commandName,
-                    definition = definition,
-                    expressions = expressions
-                )
             }
             output += YurisYstbInstruction(
                 index = instructionIndex,

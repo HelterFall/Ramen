@@ -29,7 +29,8 @@ class YurisProjectVm(
     private val maxCallDepth: Int = 64,
     private val maxLoopDepth: Int = 64,
     private val maxIfDepth: Int = 64,
-    private val scriptLoader: ((Int) -> YurisProjectScript?)? = null
+    private val scriptLoader: ((Int) -> YurisProjectScript?)? = null,
+    private val onUnknownCommand: ((Int, YurisYstbInstruction) -> Unit)? = null
 ) {
     private data class IfBlock(val elseIndex: Int?, val endIndex: Int)
     private data class LoopFrame(
@@ -270,6 +271,10 @@ class YurisProjectVm(
             }
             else -> {
                 active.pc++
+                if (instruction.commandName.startsWith("UNKNOWN_", ignoreCase = true)) {
+                    onUnknownCommand?.invoke(script.scriptId, instruction)
+                    return null
+                }
                 return dispatcher.dispatch(instruction)
             }
         }

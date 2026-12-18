@@ -332,11 +332,46 @@ class YurisYstbBytecodeParserTest {
         return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
     }
 
-    private fun createObservedYst00001Dump(key: Long): ByteArray {
-        val commandCounts = listOf(2, 0, 0, 0, 0, 0, 3, 3, 3, 3, 0, 2, 2)
+    @Test
+    fun skipsV474EmptyArgumentSlotWhoseOffsetEqualsExpressionSectionSize() {
+        val bytes = createObservedYst00001Dump(0x30731B78L, includeEmptySlot = true)
+        val header = YurisYstbHeaderParser().parse(bytes)
+        assertEquals(544, bytes.size)
+        assertEquals(228L, header.argumentSectionSizeBytes)
+        assertEquals(180L, header.expressionSectionSizeBytes)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, observedYst00001CommandTable())
+        assertEquals(19, parsed.instructions.sumOf { it.operands.size })
+        val emptySlot = parsed.instructions.last().operands.last()
+        assertEquals(0, emptySlot.parameterId)
+        assertEquals(0, emptySlot.type.code)
+        assertTrue(emptySlot.rawBytes.isEmpty())
+        assertTrue(emptySlot.expression.isEmpty())
+        assertEquals(0L, emptySlot.expressionSize)
+        assertEquals(0L, emptySlot.expressionOffset)
+    }
+
+    @Test
+    fun unknownV474OpcodeIsKeptAsUnknownWithoutDecodingItsArguments() {
+        val bytes = createObservedYst00001Dump(0x30731B78L, firstCommandUnknown = true)
+        val parsed = YurisYstbBytecodeParser().parse(bytes, observedYst00001CommandTable())
+
+        assertEquals("UNKNOWN_44", parsed.instructions.first().commandName)
+        assertTrue(parsed.instructions.first().operands.isEmpty())
+        assertEquals("WORD", parsed.instructions[6].commandName)
+    }
+
+    private fun createObservedYst00001Dump(
+        key: Long,
+        includeEmptySlot: Boolean = false,
+        firstCommandUnknown: Boolean = false
+    ): ByteArray {
+        val commandCounts = listOf(2, 0, 0, 0, 0, 0, 3, 3, 3, 3, 0, 2, if (includeEmptySlot) 3 else 2)
         val commandBytes = ByteArrayOutputStream().apply {
             commandCounts.forEachIndexed { index, count ->
-                write(if (index == 0) 0x24 else 0x2B)
+                write(if (index == 0) {
+                    if (firstCommandUnknown) 0x2C else 0x24
+                } else 0x2B)
                 write(count)
                 writeUInt16(0)
             }
@@ -351,6 +386,10 @@ class YurisYstbBytecodeParserTest {
             firstRecords.forEach { writeObservedArgument(it) }
             repeat(14) { index ->
                 writeObservedArgument(ObservedArgument(0x224 + index, index % 4, 0x204, 0x200 + index * 4))
+            }
+            if (includeEmptySlot) {
+                // aid=0 and atype=0 mean "unused"; eoff==exprSectionSize is not a range.
+                writeObservedArgument(ObservedArgument(0, 0, 0x20, 180))
             }
         }.toByteArray()
         val expressions = ByteArray(180)

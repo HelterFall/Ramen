@@ -130,6 +130,38 @@ class YurisProjectVmTest {
         assertEquals(1, loadCount)
     }
 
+    @Test
+    fun unknownYscmCommandIsLoggedAndSkippedWithoutStoppingExecution() {
+        val unknown = command(0, "UNKNOWN_254").copy(opcode = 0xFE, lineNumber = 27)
+        val main = script(
+            0,
+            "main.yst",
+            unknown,
+            command(1, "WORD", textOperand("continued")),
+            command(2, "END")
+        )
+        var loggedScriptId: Int? = null
+        var loggedOpcode: Int? = null
+        var loggedLine: Long? = null
+        val vm = YurisProjectVm(
+            scripts = mapOf(0 to main),
+            variables = YurisVariableStore(),
+            labels = emptyList(),
+            entryScriptId = 0,
+            onUnknownCommand = { scriptId, instruction ->
+                loggedScriptId = scriptId
+                loggedOpcode = instruction.opcode
+                loggedLine = instruction.lineNumber
+            }
+        )
+
+        assertEquals("continued", (vm.runUntilEvent() as YurisRuntimeEvent.ShowText).text)
+        assertEquals(0, loggedScriptId)
+        assertEquals(0xFE, loggedOpcode)
+        assertEquals(27L, loggedLine)
+        assertEquals(YurisRuntimeEvent.Finished, vm.runUntilEvent())
+    }
+
     private fun script(id: Int, path: String, vararg instructions: YurisYstbInstruction) =
         YurisProjectScript(
             id,

@@ -43,6 +43,28 @@ class YurisYscmParserTest {
     }
 
     @Test
+    fun opcodeIdsResolveToTheMatchingYscmTableIndices() {
+        val bytes = ByteArrayOutputStream().apply {
+            write("YSCM".toByteArray(Charsets.US_ASCII))
+            writeUInt32(474)
+            writeUInt32(0x25)
+            writeUInt32(0)
+            repeat(0x25) { index ->
+                writeCString("CMD_$index")
+                write(0)
+            }
+            repeat(37) { writeCString("error_$it") }
+            repeat(256) { write(0) }
+        }.toByteArray()
+
+        val parsed = YurisYscmParser().parse(bytes)
+
+        assertEquals("CMD_0", parsed.command(0)?.name)
+        assertEquals("CMD_36", parsed.command(0x24)?.name)
+        assertEquals(0x24, parsed.command(0x24)?.index)
+    }
+
+    @Test
     fun rejectsBadMagicAndTruncatedCommandMetadata() {
         assertTrue(
             runCatching { YurisYscmParser().parse(ByteArray(300)) }.exceptionOrNull() is java.io.IOException

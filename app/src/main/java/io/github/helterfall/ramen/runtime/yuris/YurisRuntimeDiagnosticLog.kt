@@ -59,6 +59,11 @@ class YurisRuntimeDiagnosticLog {
         runtimeMessage = message
     }
 
+    fun recordUnknownCommand(fileName: String, opcode: Int, lineNumber: Long) = synchronized(this) {
+        val opcodeHex = opcode.toString(16).uppercase().padStart(2, '0')
+        metadataLines += "$fileName: WARN: skipped unknown YSCM command 0x$opcodeHex at line $lineNumber"
+    }
+
     fun render(): String = synchronized(this) {
         buildString {
             appendLine("YU-RIS runtime diagnostics")
