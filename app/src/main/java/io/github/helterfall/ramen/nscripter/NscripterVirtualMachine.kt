@@ -122,7 +122,7 @@ class NscripterVirtualMachine internal constructor(
     private val program: NscripterScriptProgram,
     private val saveStore: NscripterSaveStore,
     private val traceRecorder: NscripterSceneTraceIO? = null,
-    private val spriteDimensions: (String) -> Pair<Int, Int>? = { null }
+    private val spriteDimensions: (String, String) -> Pair<Int, Int>? = { _, _ -> null }
 ) {
     private data class DeferredIfActions(
         val actions: List<String>,
@@ -1386,7 +1386,7 @@ class NscripterVirtualMachine internal constructor(
 
         val imageTag = NscripterImageTagParser.parse(resolveString(args[1]))
         val bitmapDimensions = if (imageTag.stringSprite == null) {
-            runCatching { spriteDimensions(imageTag.fileName) }.getOrNull()
+            runCatching { spriteDimensions(imageTag.fileName, imageTag.transparency) }.getOrNull()
         } else null
         val opacity = args.getOrNull(required)
             ?.takeIf { it.isNotBlank() }
