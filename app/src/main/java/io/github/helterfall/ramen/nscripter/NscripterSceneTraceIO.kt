@@ -239,7 +239,18 @@ internal fun NscripterSceneState.toTraceSnapshot(): Map<String, Any?> = linkedMa
         linkedMapOf(
             "number" to it.number, "image" to it.image, "x" to it.x, "y" to it.y,
             "opacity" to it.opacity, "visible" to it.visible,
-            "transparency" to it.transparency, "maskFile" to it.maskFile, "colorKey" to it.colorKey
+            "transparency" to it.transparency, "maskFile" to it.maskFile, "colorKey" to it.colorKey,
+            "bitmapWidth" to it.bitmapWidth, "bitmapHeight" to it.bitmapHeight,
+            "stringSprite" to it.stringSprite?.let { stringSprite ->
+                mapOf(
+                    "fontWidth" to stringSprite.fontWidth,
+                    "fontHeight" to stringSprite.fontHeight,
+                    "shadow" to stringSprite.shadow,
+                    "color" to stringSprite.color,
+                    "shadowColor" to stringSprite.shadowColor,
+                    "text" to stringSprite.text.take(2_000)
+                )
+            }
         )
     },
     "buttons" to buttons.map {
