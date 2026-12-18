@@ -427,7 +427,7 @@ class YurisYstbBytecodeParserTest {
                 0 -> YurisYscmCommand(index, "NOP", emptyList())
                 0x24 -> YurisYscmCommand(
                     index,
-                    "OTHER_36",
+                    "WORD",
                     List(2) { YurisYscmParameter("ARG_$it", 3, 0) }
                 )
                 0x2B -> YurisYscmCommand(
