@@ -301,61 +301,6 @@ class YurisYstbBytecodeParser(
         return true
     }
 
-    private fun hasPlausibleSplitMetadata(
-        rawCommands: ByteArray,
-        rawArguments: ByteArray,
-        expressionSize: Long,
-        commandCount: Int,
-        yscm: YurisYscmTable,
-        key: Long,
-        expressionBaseBiasBytes: Long
-    ): Boolean {
-        val commands = rawCommands.copyOf()
-        val arguments = rawArguments.copyOf()
-        xorInPlace(commands, key)
-        xorInPlace(arguments, key)
-
-        var argumentCursor = 0
-        repeat(commandCount) { instructionIndex ->
-            val commandOffset = instructionIndex * COMMAND_RECORD_BYTES
-            val opcode = commands[commandOffset].toInt() and 0xFF
-            val definition = yscm.command(opcode) ?: return false
-            val parameterCount = commands[commandOffset + 1].toInt() and 0xFF
-            if (definition.parameters.isNotEmpty() && parameterCount > definition.parameters.size) {
-                return false
-            }
-
-            repeat(parameterCount) { operandIndex ->
-                if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) return false
-                // argId is an unsigned 16-bit identifier, not necessarily a local YSCM index.
-                val sizeRaw = readUInt32(arguments, argumentCursor + 4)
-                val offsetRaw = readUInt32(arguments, argumentCursor + 8)
-                val flowTargetMetadata = definition.name.uppercase() in setOf("IF", "ELSE", "LOOP") &&
-                    operandIndex > 0
-
-                val size: Long
-                val offset: Long
-                if (flowTargetMetadata || sizeRaw == 0L) {
-                    size = sizeRaw
-                    offset = offsetRaw
-                } else {
-                    if (sizeRaw < expressionBaseBiasBytes || offsetRaw < expressionBaseBiasBytes) {
-                        return false
-                    }
-                    size = sizeRaw - expressionBaseBiasBytes
-                    offset = offsetRaw - expressionBaseBiasBytes
-                }
-                if (!flowTargetMetadata && size > 0L &&
-                    (offset > expressionSize || size > expressionSize - offset)
-                ) {
-                    return false
-                }
-                argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
-            }
-        }
-        return argumentCursor == arguments.size
-    }
-
     private fun hasRecognizedCommands(program: YurisYstbProgram, yscm: YurisYscmTable): Boolean =
         program.instructions.isNotEmpty() && program.instructions.all { instruction ->
             yscm.command(instruction.opcode)?.name == instruction.commandName
