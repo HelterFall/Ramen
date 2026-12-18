@@ -85,7 +85,8 @@ void LoadStbImage(
         throw std::invalid_argument("Android image decoder received null callbacks");
     }
     if (mode == glmPalettized) {
-        TVPThrowExceptionMessage(TVPUnsupportedColorModeForPalettImage);
+        TVPThrowExceptionMessage(TVPImageLoadError,
+            static_cast<const tjs_char *>(TVPUnsupportedColorModeForPalettImage));
     }
 
     std::vector<stbi_uc> encoded = ReadEncodedImage(stream);
