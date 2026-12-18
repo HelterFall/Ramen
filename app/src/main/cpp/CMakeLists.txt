@@ -447,6 +447,12 @@ ramen_patch_upstream_file(
 #endif]]
     "skip the x86-only IA-32 kernel declarations on Android"
 )
+ramen_patch_upstream_file(
+    "visual/gl/blend_function.cpp"
+    [[##(]]
+    [[(]]
+    "remove invalid token pasting before blend-function parameter lists"
+)
 
 # VideoOverlay remains an explicitly unsupported Android platform service.
 # Keep Window's overlay list bookkeeping but omit the desktop implementation
