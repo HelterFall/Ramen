@@ -1182,7 +1182,8 @@ class NscripterVirtualMachine internal constructor(
             if (command == "gosub") {
                 val remaining = actions.drop(index + 1).filter { it.isNotBlank() }
                 if (remaining.isNotEmpty()) {
-                    deferredIfActions[callStack.size] = DeferredIfActions(remaining, source)
+                    deferredIfActions[(callStack.size - 1).coerceAtLeast(0)] =
+                        DeferredIfActions(remaining, source)
                 }
                 return result
             }
