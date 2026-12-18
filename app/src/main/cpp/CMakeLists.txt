@@ -437,6 +437,17 @@ ramen_patch_upstream_file(
     "use the portable resampler instead of x86 CPU dispatch on Android"
 )
 
+# blend_function.cpp contains the portable C implementation used by Android,
+# but its IA-32 header is only relevant to the desktop x86 backends.
+ramen_patch_upstream_file(
+    "visual/gl/blend_function.cpp"
+    [[#include "tvpgl_ia32_intf.h"]]
+    [[#if !defined(__ANDROID__)
+#include "tvpgl_ia32_intf.h"
+#endif]]
+    "skip the x86-only IA-32 kernel declarations on Android"
+)
+
 # VideoOverlay remains an explicitly unsupported Android platform service.
 # Keep Window's overlay list bookkeeping but omit the desktop implementation
 # and disconnect callback that depends on its Win32-only leaf class.
