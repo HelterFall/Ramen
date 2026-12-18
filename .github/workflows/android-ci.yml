@@ -79,4 +79,10 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           emulator-boot-timeout: 300
           disable-animations: true
-          script: ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
+          script: |
+            set +e
+            ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
+            test_exit=$?
+            echo "----- Android runtime/native crash diagnostics (logcat) -----"
+            adb logcat -d -b all -v threadtime | grep -E "FATAL EXCEPTION|Fatal signal|DEBUG|AndroidRuntime|libc|crash_dump|Kirikiri|ramen|SIGSEGV|SIGABRT" | tail -n 400 || true
+            exit "$test_exit"
