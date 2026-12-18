@@ -1,5 +1,7 @@
 package io.github.helterfall.ramen.importer
 
+import io.github.helterfall.ramen.inspection.FileRandomAccessSource
+import io.github.helterfall.ramen.inspection.Xp3ArchiveReader
 import io.github.helterfall.ramen.parser.SystemNnnScriptLoader
 import java.io.File
 
@@ -52,6 +54,33 @@ class VisualNovelDetector {
             )
         }
 
+        // An XP3 extension is only a candidate. Promote it to PARSER_AVAILABLE only after
+        // the signature, index blocks and every indexed file/segment range pass validation.
+        val xp3Archive = scannedFiles.asSequence()
+            .filter { file -> file.extension.equals("xp3", ignoreCase = true) }
+            .mapNotNull { file ->
+                runCatching {
+                    FileRandomAccessSource(file).use { source ->
+                        Xp3ArchiveReader(source).parse()
+                    }
+                }.getOrNull()?.let { parsed -> file to parsed }
+            }
+            .firstOrNull()
+
+        if (xp3Archive != null) {
+            val (file, archive) = xp3Archive
+            val encryptedEntries = archive.entries.count { it.isEncrypted }
+            return GameDetection(
+                engineId = "kirikiri",
+                engineLabel = "KiriKiri XP3 (индекс разобран)",
+                compatibilityStatus = "PARSER_AVAILABLE",
+                evidence = "Validated the XP3 signature and parsed ${archive.entries.size} entries " +
+                    "in ${archive.indexBlockCount} index block(s) from ${file.relativeTo(gameDirectory).invariantSeparatorsPath}. " +
+                    "${encryptedEntries} encrypted entry/entries require a game-specific cipher. " +
+                    "This confirms archive parsing only; TJS2/KAG execution and full game compatibility are not implemented."
+            )
+        }
+
         val renpyScript = files.firstOrNull { path ->
             path.endsWith(".rpy") &&
                 (path.startsWith("game/") || path.contains("/game/"))
@@ -75,7 +104,7 @@ class VisualNovelDetector {
             return unsupported(
                 engineId = "kirikiri",
                 engineLabel = "KiriKiri",
-                evidence = "Found a TJS or XP3 marker: $kirikiriMarker"
+                evidence = "Found a TJS or XP3 marker, but no XP3 archive passed structural validation: $kirikiriMarker"
             )
         }
 

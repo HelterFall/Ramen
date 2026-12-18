@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main, docs/system-nnn-launch-roadmap, audit/system-nnn-compat-20261126, feat/external-games-dir]
+    branches: [main, docs/system-nnn-launch-roadmap, audit/system-nnn-compat-20261126, feat/external-games-dir, feat/kirikiri-xp3-support]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
   tests:
     name: Unit tests only
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Check out source
@@ -37,6 +37,23 @@ jobs:
 
       - name: Verify Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v6
+
+      - name: Install the pinned Android NDK and CMake
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Build Android APK and link native libraries
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload Debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ramen-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Run local unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
@@ -71,4 +88,4 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -camera-front none
           emulator-boot-timeout: 300
           disable-animations: true
-          script: ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
+          script: set +e; ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest; test_exit=$?; echo "----- Android runtime/native crash diagnostics (logcat) -----"; adb logcat -d -b all -v threadtime | grep -E "FATAL EXCEPTION|Fatal signal|DEBUG|AndroidRuntime|libc|crash_dump|Kirikiri|ramen|SIGSEGV|SIGABRT|TJS|TVP" | tail -n 400 || true; exit "$test_exit"

@@ -1,5 +1,6 @@
 package io.github.helterfall.ramen.importer
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.Charset
 import java.nio.file.Files
@@ -11,12 +12,9 @@ class VisualNovelDetectorTest {
     @Test
     fun detectsRootHtmlEntryPointAsLimitedSupportedRuntime() {
         val root = Files.createTempDirectory("ramen-html-detect").toFile()
-
         try {
             File(root, "index.html").writeText("<html></html>")
-
             val result = VisualNovelDetector().detect(root)
-
             assertEquals("html5", result.engineId)
             assertEquals("SUPPORTED_LIMITED", result.compatibilityStatus)
         } finally {
@@ -27,14 +25,11 @@ class VisualNovelDetectorTest {
     @Test
     fun nestedHtmlEntryPointIsNotMistakenForRootRuntime() {
         val root = Files.createTempDirectory("ramen-nested-html-detect").toFile()
-
         try {
             val nested = File(root, "www")
             nested.mkdirs()
             File(nested, "index.html").writeText("<html></html>")
-
             val result = VisualNovelDetector().detect(root)
-
             assertEquals("unknown", result.engineId)
             assertEquals("UNKNOWN", result.compatibilityStatus)
         } finally {
@@ -45,15 +40,12 @@ class VisualNovelDetectorTest {
     @Test
     fun detectsTyranoMarker() {
         val root = Files.createTempDirectory("ramen-tyrano-detect").toFile()
-
         try {
             File(root, "index.html").writeText("<html></html>")
             val marker = File(root, "tyrano/tyrano.js")
             marker.parentFile?.mkdirs()
             marker.writeText("// original fixture marker")
-
             val result = VisualNovelDetector().detect(root)
-
             assertEquals("tyranoscript", result.engineId)
             assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
         } finally {
@@ -65,14 +57,39 @@ class VisualNovelDetectorTest {
     fun detectsRenpyScript() {
         val root = Files.createTempDirectory("ramen-renpy-detect").toFile()
         val gameFolder = File(root, "game")
-
         try {
             gameFolder.mkdirs()
             File(gameFolder, "script.rpy").writeText("label start:")
-
             val result = VisualNovelDetector().detect(root)
-
             assertEquals("renpy", result.engineId)
+            assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun detectsStructurallyValidXp3AsParserAvailableWithoutClaimingRuntime() {
+        val root = Files.createTempDirectory("ramen-xp3-detect").toFile()
+        try {
+            File(root, "data.xp3").writeBytes(createEmptyXp3Archive())
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("kirikiri", result.engineId)
+            assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
+            assertTrue(result.evidence.contains("parsed 0 entries"))
+            assertTrue(result.evidence.contains("TJS2/KAG execution"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun doesNotPromoteAnXp3ExtensionWithoutAValidHeader() {
+        val root = Files.createTempDirectory("ramen-invalid-xp3-detect").toFile()
+        try {
+            File(root, "data.xp3").writeText("not an XP3 archive")
+            val result = VisualNovelDetector().detect(root)
+            assertEquals("kirikiri", result.engineId)
             assertEquals("DETECTED_UNSUPPORTED", result.compatibilityStatus)
         } finally {
             root.deleteRecursively()
@@ -82,13 +99,9 @@ class VisualNovelDetectorTest {
     @Test
     fun detectsSystemNnnSptWithoutClaimingFullCompatibility() {
         val root = Files.createTempDirectory("ramen-system-nnn-detect").toFile()
-
         try {
-            val script = File(root, "scenario.spt")
-            script.writeBytes(createMinimalSptFixture())
-
+            File(root, "scenario.spt").writeBytes(createMinimalSptFixture())
             val result = VisualNovelDetector().detect(root)
-
             assertEquals("system-nnn-spt", result.engineId)
             assertEquals("PARSER_AVAILABLE", result.compatibilityStatus)
             assertTrue(result.evidence.contains("2 records across both indexed pools parsed"))
@@ -116,12 +129,9 @@ class VisualNovelDetectorTest {
     @Test
     fun unknownContentStaysUnknown() {
         val root = Files.createTempDirectory("ramen-unknown-detect").toFile()
-
         try {
             File(root, "readme.txt").writeText("not an engine marker")
-
             val result = VisualNovelDetector().detect(root)
-
             assertEquals("unknown", result.engineId)
             assertEquals("UNKNOWN", result.compatibilityStatus)
         } finally {
@@ -129,10 +139,21 @@ class VisualNovelDetectorTest {
         }
     }
 
+    private fun createEmptyXp3Archive(): ByteArray {
+        val output = ByteArrayOutputStream()
+        output.write(XP3_MAGIC)
+        writeLongLe(output, 19L)
+        val indexOffset = output.size().toLong()
+        output.write(0) // raw index block
+        writeLongLe(output, 0L) // empty index chunk stream
+        val bytes = output.toByteArray()
+        putLongLe(bytes, 11, indexOffset)
+        return bytes
+    }
+
     private fun createMinimalSptFixture(headerVersion: Int = 0): ByteArray {
         val output = java.io.ByteArrayOutputStream()
         val header = ByteArray(0x100)
-
         putUInt32(header, 0x00, 20)
         putUInt32(header, 0x10, 1)
         putUInt32(header, 0x14, 0xC5BA)
@@ -145,12 +166,8 @@ class VisualNovelDetectorTest {
         "SPTHEADER$headerVersion".toByteArray(Charsets.US_ASCII).copyInto(header, 0x30)
         output.write(header)
 
-        // Pool 1 address table: one logical address, base + entry count.
         writeUInt32(output, 0xC5BBL)
         writeAlignedRecord(output, "fixture")
-
-        // The inter-pool marker is 16 bytes: 4 bytes of per-file value
-        // followed by the three stable marker pairs.
         writeUInt32(output, 0x12345678L)
         writeUInt16(output, 1)
         writeUInt16(output, 0x6666)
@@ -158,14 +175,11 @@ class VisualNovelDetectorTest {
         writeUInt16(output, 0x5555)
         writeUInt16(output, 1)
         writeUInt16(output, 0x4444)
-
-        // Pool 2 has its own logical address table and record.
         writeUInt32(output, 0x167F3L)
         writeAlignedRecord(output, "module")
 
-        return ByteArray(output.size()) { index ->
-            (output.toByteArray()[index].toInt() xor 0xFF).toByte()
-        }
+        val raw = output.toByteArray()
+        return ByteArray(raw.size) { index -> (raw[index].toInt() xor 0xFF).toByte() }
     }
 
     private fun writeAlignedRecord(output: java.io.ByteArrayOutputStream, value: String) {
@@ -175,9 +189,7 @@ class VisualNovelDetectorTest {
     }
 
     private fun writeUInt32(output: java.io.ByteArrayOutputStream, value: Long) {
-        repeat(4) { index ->
-            output.write(((value ushr (index * 8)) and 0xFFL).toInt())
-        }
+        repeat(4) { index -> output.write(((value ushr (index * 8)) and 0xFFL).toInt()) }
     }
 
     private fun writeUInt16(output: java.io.ByteArrayOutputStream, value: Int) {
@@ -185,9 +197,21 @@ class VisualNovelDetectorTest {
         output.write((value ushr 8) and 0xFF)
     }
 
+    private fun writeLongLe(output: ByteArrayOutputStream, value: Long) {
+        repeat(8) { index -> output.write(((value ushr (index * 8)) and 0xFF).toInt()) }
+    }
+
+    private fun putLongLe(target: ByteArray, offset: Int, value: Long) {
+        repeat(8) { index -> target[offset + index] = (value ushr (8 * index)).toByte() }
+    }
+
     private fun putUInt32(target: ByteArray, offset: Int, value: Int) {
-        repeat(4) { index ->
-            target[offset + index] = (value ushr (index * 8)).toByte()
-        }
+        repeat(4) { index -> target[offset + index] = (value ushr (8 * index)).toByte() }
+    }
+
+    companion object {
+        private val XP3_MAGIC = byteArrayOf(
+            0x58, 0x50, 0x33, 0x0D, 0x0A, 0x20, 0x0A, 0x1A, 0x8B.toByte(), 0x67, 0x01
+        )
     }
 }

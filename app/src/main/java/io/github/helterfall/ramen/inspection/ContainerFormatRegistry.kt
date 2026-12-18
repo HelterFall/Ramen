@@ -47,6 +47,15 @@ object ContainerFormatRegistry {
             signatureHex = "52 49 46 46",
             evidenceLevel = FormatEvidenceLevel.VERIFIED_SIGNATURE,
             notes = "Recognized by the RIFF marker; the subtype must be inspected separately."
+        ),
+        ContainerFormatDefinition(
+            id = "xp3",
+            label = "KiriKiri XP3 archive",
+            extensions = setOf("xp3"),
+            signatureHex = "58 50 33 0D 0A 20 0A 1A 8B 67 01",
+            evidenceLevel = FormatEvidenceLevel.VERIFIED_SIGNATURE,
+            notes = "The signature identifies XP3; Xp3ArchiveReader separately validates the header, " +
+                "zlib/raw index chunks, File/info/segm records and segment ranges."
         )
     )
 
