@@ -1384,9 +1384,9 @@ class NscripterVirtualMachine internal constructor(
         if (number !in 0..999) throw IOException(instruction.command + " sprite number must be in 0..999.")
 
         val imageTag = NscripterImageTagParser.parse(resolveString(args[1]))
-        val bitmapDimensions = imageTag.stringSprite?.let { null } ?: runCatching {
-            spriteDimensions(imageTag.fileName)
-        }.getOrNull()
+        val bitmapDimensions = if (imageTag.stringSprite == null) {
+            runCatching { spriteDimensions(imageTag.fileName) }.getOrNull()
+        } else null
         val opacity = args.getOrNull(required)
             ?.takeIf { it.isNotBlank() }
             ?.let(::value)
