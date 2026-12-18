@@ -334,7 +334,13 @@ public:
         std::string normalized = ToLowerAscii(ToUtf8(name));
         const size_t archiveDelimiter = normalized.find('>');
         if (archiveDelimiter != std::string::npos) normalized.resize(archiveDelimiter);
-        return normalized == archiveRelativeName_;
+        const bool found = normalized == archiveRelativeName_;
+        if (!found) {
+            TVPAddLog(ttstr(TJS_W("Android XP3 media name mismatch: ")) +
+                      ttstr(normalized.c_str()) + TJS_W(" expected ") +
+                      ttstr(archiveRelativeName_.c_str()));
+        }
+        return found;
     }
     tTJSBinaryStream *TJS_INTF_METHOD Open(const ttstr &name, tjs_uint32 flags) override {
         (void)name;
@@ -611,9 +617,12 @@ void TVPAndroidMountXp3Provider(JNIEnv *env, jobject provider, const ttstr &arch
         throw;
     }
 
+    // StorageIntf canonicalizes media, domain and path before looking up an
+    // archive. Keep the same canonical spelling for TVPOpenArchive's key.
+    const ttstr normalizedArchiveName = TVPNormalizeStorageName(archiveName);
     std::lock_guard<std::mutex> guard(gProviderMutex);
     gProvider = std::move(source);
-    gArchiveStorageName = archiveName;
+    gArchiveStorageName = normalizedArchiveName;
     gXp3Media = media;
 }
 
@@ -660,6 +669,8 @@ void TVPAndroidUnmountGameDirectory() {
 tTVPArchive *TVPOpenArchive(const ttstr &name) {
     std::lock_guard<std::mutex> guard(gProviderMutex);
     if (!gProvider || name != gArchiveStorageName) {
+        TVPAddLog(ttstr(TJS_W("Android XP3 archive key mismatch: ")) +
+                  name + TJS_W(" expected ") + gArchiveStorageName);
         TVPThrowExceptionMessage(TVPCannotFindStorage, name);
         return nullptr;
     }
