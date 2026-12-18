@@ -393,13 +393,10 @@ fun NscripterPlayerScreen(
                     if (spriteBitmap != null) {
                         DisposableEffect(spriteBitmap) { onDispose { spriteBitmap.recycleIfNeeded() } }
                     }
-                    // A sprite button's hit target covers one visible cell, not the
-                    // complete horizontal spritesheet used by the renderer.
-                    val spriteCellCount = if (spriteBitmap != null && sprite != null) {
-                        sprite.cellCount.coerceIn(1, spriteBitmap.width.coerceAtLeast(1))
-                    } else 1
+                    // Hit only the first visible frame, never the whole horizontal
+                    // animation sheet. Keep this calculation shared with unit tests.
                     val spriteCellWidth = spriteBitmap?.let {
-                        (it.width / spriteCellCount).coerceAtLeast(1)
+                        nscripterSpriteButtonHitWidth(it.width, sprite?.cellCount ?: 1)
                     }
                     val width = if (button.width > 0) button.width
                         else spriteCellWidth ?: buttonBitmap?.width ?: 1
@@ -696,8 +693,7 @@ fun NscripterPlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
-            if (!isLoading && errorMessage == null) {
-                Column(
+            Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
@@ -740,9 +736,14 @@ fun NscripterPlayerScreen(
                         )
                     }
                 }
-            }
         }
     }
+
+internal fun nscripterSpriteButtonHitWidth(bitmapWidth: Int, frameCount: Int): Int {
+    val safeWidth = bitmapWidth.coerceAtLeast(1)
+    val safeFrameCount = frameCount.coerceIn(1, safeWidth)
+    return (safeWidth / safeFrameCount).coerceAtLeast(1)
+}
 
 private fun parseSceneColor(value: String): Int =
     runCatching { android.graphics.Color.parseColor(value) }.getOrDefault(android.graphics.Color.BLACK)
