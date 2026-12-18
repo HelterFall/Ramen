@@ -1549,4 +1549,348 @@ class NscripterVirtualMachineTest {
     }
 
 
+    @Test
+    fun cselJoinsSevenChoicePairsAcrossLinesUntilFinalPairHasNoComma() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            csel "^ ● О начальной концепции",*ns01,
+            "^ ● Об авторе",*ns02,
+            "^ ● Первая глава",*ns03,
+            "^ ● Вторая глава",*ns04,
+            "^ ● Третья глава",*ns05,
+            "^ ● Дополнительно",*ns06,
+            "^ ● Выход",*ns07
+            *ns01
+            first-choice@
+            end
+            *ns02
+            second-choice@
+            end
+            *ns03
+            third-choice@
+            end
+            *ns04
+            fourth-choice@
+            end
+            *ns05
+            fifth-choice@
+            end
+            *ns06
+            sixth-choice@
+            end
+            *ns07
+            seventh-choice@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ChoiceWait)
+        val choices = (wait as NscripterVmYield.ChoiceWait).scene.choices
+        assertEquals(7, choices.size)
+        assertEquals(listOf("ns01", "ns02", "ns03", "ns04", "ns05", "ns06", "ns07"),
+            choices.map { it.destination })
+        assertEquals("^ ● Выход", choices.last().label)
+
+        vm.acceptChoice(6)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("seventh-choice\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun selectAlsoAcceptsMultilineChoicePairs() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            select "Continue",*continue_here,
+            "Quit",*quit_here
+            *continue_here
+            continued@
+            end
+            *quit_here
+            quit@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ChoiceWait)
+        assertEquals(listOf("continue", "quit"),
+            (wait as NscripterVmYield.ChoiceWait).scene.choices.map { it.destination })
+    }
+
+    @Test
+    fun chapterLoopBuildsTwentyOnePaddedSpritePathsAndReturnsSelectedButtonNumber() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            for %i=1 to 21
+            itoa ${'chapter, %i
+            if %i < 10 mov ${' }chapter, "0" + ${' }chapter
+            mov ${' }chapterPath, ":a/2,0,3;system\chapters\chap" + ${' }chapter + ".bmp"
+            lsp %i, ${' }chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }}chapter, %i
+            if %i < 10 mov ${'chapter, "0" + ${' }chapter
+            mov ${' }chapterPath, ":a/2,0,3;system\chapters\chap" + ${' }chapter + ".bmp"
+            lsp %i, ${' }chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }}chapter, "0" + ${'chapter
+            mov ${' }chapterPath, ":a/2,0,3;system\chapters\chap" + ${' }chapter + ".bmp"
+            lsp %i, ${' }chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }}chapter
+            mov ${'chapterPath, ":a/2,0,3;system\chapters\chap" + ${' }chapter + ".bmp"
+            lsp %i, ${' }chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }}chapterPath, ":a/2,0,3;system\chapters\chap" + ${'chapter + ".bmp"
+            lsp %i, ${' }chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }}chapter + ".bmp"
+            lsp %i, ${'chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }}chapterPath, %i * 10, 100
+            cellcheckspbtn %i, %i
+            next
+            btnwait %selected
+            if %selected == 21 goto *chapter21
+            wrong-chapter@
+            end
+            *chapter21
+            chapter21-selected@
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals((1..21).toList(), scene.sprites.map { it.number }.sorted())
+        assertEquals((1..21).toList(), scene.buttons.map { it.buttonNumber }.sorted())
+        assertEquals("system/chapters/chap01.bmp", scene.sprites.first { it.number == 1 }.image)
+        assertEquals("system/chapters/chap09.bmp", scene.sprites.first { it.number == 9 }.image)
+        assertEquals("system/chapters/chap10.bmp", scene.sprites.first { it.number == 10 }.image)
+        assertEquals("system/chapters/chap21.bmp", scene.sprites.first { it.number == 21 }.image)
+        assertTrue(scene.sprites.all { it.cellCount == 2 })
+
+        vm.acceptButton(21)
+        val selected = vm.resume()
+        assertTrue(selected is NscripterVmYield.Dialogue)
+        assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
+    }
+
 }
