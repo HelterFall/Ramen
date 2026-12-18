@@ -1623,14 +1623,14 @@ class NscripterVirtualMachineTest {
 
     @Test
     fun chapterLoopBuildsTwentyOnePaddedSpritePathsAndReturnsSelectedButtonNumber() {
-        val program = NscripterScriptProgram.parse(
+        val source =
             """
             *start
             for %i=1 to 21
-            itoa ${'}chapter, %i
-            if %i < 10 mov ${'}chapter, "0" + ${'}chapter
-            mov ${'}chapterPath, ":a/2,0,3;system\chapters\chap" + ${'}chapter + ".bmp"
-            lsp %i, ${'}chapterPath, %i * 10, 100
+            itoa §chapter, %i
+            if %i < 10 mov §chapter, "0" + §chapter
+            mov §chapterPath, ":a/2,0,3;system\chapters\chap" + §chapter + ".bmp"
+            lsp %i, §chapterPath, %i * 10, 100
             cellcheckspbtn %i, %i
             next
             btnwait %selected
@@ -1640,8 +1640,8 @@ class NscripterVirtualMachineTest {
             *chapter21
             chapter21-selected@
             end
-            """.trimIndent()
-        )
+            """.trimIndent().replace('§', '$')
+        val program = NscripterScriptProgram.parse(source)
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ButtonWait)
@@ -1658,6 +1658,14 @@ class NscripterVirtualMachineTest {
         val selected = vm.resume()
         assertTrue(selected is NscripterVmYield.Dialogue)
         assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+    @Test
+    fun spriteButtonHitWidthUsesOneAnimationFrame() {
+        assertEquals(420, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 2))
+        assertEquals(280, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 3))
+        assertEquals(840, nscripterSpriteButtonHitWidth(bitmapWidth = 840, frameCount = 1))
+        assertEquals(1, nscripterSpriteButtonHitWidth(bitmapWidth = 1, frameCount = 2))
     }
 
     @Test
