@@ -51,6 +51,28 @@ class NscripterResourceRepository(
         return null
     }
 
+    /**
+     * Reads source dimensions without allocating or transforming a bitmap.
+     * The VM uses these values to register sprite-backed hit regions before
+     * the first Compose frame is drawn.
+     */
+    fun imageDimensions(imageName: String): Pair<Int, Int>? {
+        val bytes = readAsset(imageName) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (
+            bounds.outWidth.toLong() / sampleSize *
+                (bounds.outHeight.toLong() / sampleSize) > MAX_BITMAP_PIXELS &&
+            sampleSize < MAX_BITMAP_SAMPLE_SIZE
+        ) {
+            sampleSize *= 2
+        }
+        return (bounds.outWidth / sampleSize).coerceAtLeast(1) to
+            (bounds.outHeight / sampleSize).coerceAtLeast(1)
+    }
+
     fun loadBitmap(
         imageName: String,
         transparency: String = "a",
