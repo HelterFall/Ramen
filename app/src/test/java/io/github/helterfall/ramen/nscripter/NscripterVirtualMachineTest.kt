@@ -469,6 +469,7 @@ class NscripterVirtualMachineTest {
             btnwait %0
             textbtnwait %1
             csel "Yes", *yes, "No", *no
+            select "Again", *yes
             rmenu "Save", save, "Load", load
             dwave 0, "a.wav"
             dwaveloop 1, "b.mp3"
@@ -1617,7 +1618,7 @@ class NscripterVirtualMachineTest {
         val vm = NscripterVirtualMachine(program, MemorySaveStore())
         val wait = vm.resume()
         assertTrue(wait is NscripterVmYield.ChoiceWait)
-        assertEquals(listOf("continue", "quit"),
+        assertEquals(listOf("continue_here", "quit_here"),
             (wait as NscripterVmYield.ChoiceWait).scene.choices.map { it.destination })
     }
 
@@ -1658,6 +1659,40 @@ class NscripterVirtualMachineTest {
         val selected = vm.resume()
         assertTrue(selected is NscripterVmYield.Dialogue)
         assertEquals("chapter21-selected\n", (selected as NscripterVmYield.Dialogue).scene.dialogue)
+    }
+
+
+    @Test
+    fun missingCellcheckspbtnAndSpbtnSpritesAreIgnored() {
+        val program = NscripterScriptProgram.parse(
+            """
+            *start
+            lsp 149, ":a/2,0,3;system\\chapters\\chap01.bmp", 100, 100
+            cellcheckspbtn 149, 1
+            cellcheckspbtn 150, 2
+            spbtn 151, 3
+            btnwait %pressed
+            end
+            """.trimIndent()
+        )
+        val vm = NscripterVirtualMachine(program, MemorySaveStore())
+        val wait = vm.resume()
+        assertTrue(wait is NscripterVmYield.ButtonWait)
+        val scene = (wait as NscripterVmYield.ButtonWait).scene
+        assertEquals(listOf(1), scene.buttons.map { it.buttonNumber })
+        assertEquals(149, scene.buttons.single().spriteNumber)
+        assertEquals(2, scene.sprites.single { it.number == 149 }.cellCount)
+    }
+
+    @Test
+    fun boundAnimatedButtonUsesIdleFrameUntilHoveredOrPressed() {
+        assertTrue(nscripterSpriteUsesManualButtonFrames(isBoundToButton = true, frameCount = 2))
+        assertFalse(nscripterSpriteUsesManualButtonFrames(isBoundToButton = false, frameCount = 2))
+        assertFalse(nscripterSpriteUsesManualButtonFrames(isBoundToButton = true, frameCount = 1))
+        assertEquals(0, nscripterSpriteButtonFrame(frameCount = 2, isHovered = false, isPressed = false))
+        assertEquals(1, nscripterSpriteButtonFrame(frameCount = 2, isHovered = true, isPressed = false))
+        assertEquals(1, nscripterSpriteButtonFrame(frameCount = 2, isHovered = false, isPressed = true))
+        assertEquals(0, nscripterSpriteButtonFrame(frameCount = 1, isHovered = true, isPressed = true))
     }
 
     @Test
