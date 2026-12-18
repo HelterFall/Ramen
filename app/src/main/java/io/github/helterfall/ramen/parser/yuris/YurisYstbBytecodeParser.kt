@@ -327,8 +327,23 @@ class YurisYstbBytecodeParser(
             repeat(parameterCount) { operandIndex ->
                 if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) return false
                 // argId is an unsigned 16-bit identifier, not necessarily a local YSCM index.
+                val sizeRaw = readUInt32(arguments, argumentCursor + 4)
+                val offsetRaw = readUInt32(arguments, argumentCursor + 8)
                 val flowTargetMetadata = definition.name.uppercase() in setOf("IF", "ELSE", "LOOP") &&
                     operandIndex > 0
+
+                val size: Long
+                val offset: Long
+                if (flowTargetMetadata || sizeRaw == 0L) {
+                    size = sizeRaw
+                    offset = offsetRaw
+                } else {
+                    if (sizeRaw < expressionBaseBiasBytes || offsetRaw < expressionBaseBiasBytes) {
+                        return false
+                    }
+                    size = sizeRaw - expressionBaseBiasBytes
+                    offset = offsetRaw - expressionBaseBiasBytes
+                }
                 if (!flowTargetMetadata && size > 0L &&
                     (offset > expressionSize || size > expressionSize - offset)
                 ) {
