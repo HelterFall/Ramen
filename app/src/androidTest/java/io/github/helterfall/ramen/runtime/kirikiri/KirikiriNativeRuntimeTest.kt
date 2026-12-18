@@ -117,7 +117,7 @@ class KirikiriNativeRuntimeTest {
                     source = """
                         var ramen_touch_count = 0;
                         var ramen_window = new Window(96, 64);
-                        var ramen_layer = new Layer(ramen_window);
+                        var ramen_layer = new Layer(ramen_window, null);
                         ramen_layer.clear(0x00000000);
                         ramen_layer.fillRect(0, 0, 96, 64, 0x00FF0000);
                         ramen_window.onTouchDown = function(x, y, cx, cy, id) {

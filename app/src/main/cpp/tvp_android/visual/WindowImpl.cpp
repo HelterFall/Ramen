@@ -8,6 +8,7 @@
 #include "BasicDrawDevice.h"
 #include "EventIntf.h"
 #include "MsgIntf.h"
+#include "AndroidTvpStubs.h"
 
 #include <algorithm>
 
@@ -57,6 +58,11 @@ tjs_error TJS_INTF_METHOD tTJSNI_Window::Construct(
 
 void TJS_INTF_METHOD tTJSNI_Window::Invalidate()
 {
+    if (IsMainWindow()) {
+        TVPAndroidPlatformCommand(
+            "destroy-native-window", 0, 0, 0, 0, 0, 0, 0, ttstr(), nullptr, 0
+        );
+    }
     active_ = false;
     visible_ = false;
     tTJSNI_BaseWindow::Invalidate();
@@ -65,13 +71,19 @@ void TJS_INTF_METHOD tTJSNI_Window::Invalidate()
 void tTJSNI_Window::ResetDrawDevice()
 {
     if (DrawDevice == nullptr) return;
-    DrawDevice->SetTargetWindow(reinterpret_cast<HWND>(this), IsMainWindow());
+    const bool isMainWindow = IsMainWindow();
+    DrawDevice->SetTargetWindow(reinterpret_cast<HWND>(this), isMainWindow);
     tTVPRect destination;
     destination.left = 0;
     destination.top = 0;
     destination.right = width_;
     destination.bottom = height_;
     DrawDevice->SetDestRectangle(destination);
+    if (isMainWindow) {
+        TVPAndroidPlatformCommand(
+            "configure-native-window", 0, 0, width_, height_, 0, 0, 0, ttstr(), nullptr, 0
+        );
+    }
 }
 
 void tTJSNI_Window::PostInputEvent(const ttstr &name, iTJSDispatch2 *params)

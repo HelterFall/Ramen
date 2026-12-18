@@ -30,6 +30,8 @@ class KirikiriNativeRuntime : Closeable {
     private val tjsLayerWindows = ConcurrentHashMap<Long, Long>()
     private val nextTjsPlatformHandle = AtomicLong(1L)
     @Volatile private var activeTjsWindowId: Long = 0L
+    @Volatile private var nativeTjsWindowWidth: Int = 0
+    @Volatile private var nativeTjsWindowHeight: Int = 0
 
     val version: String
         get() = nativeVersion()
@@ -158,6 +160,20 @@ class KirikiriNativeRuntime : Closeable {
         bytes: ByteArray?
     ): Long {
         return when (operation) {
+            "configure-native-window" -> {
+                val width = a
+                val height = b
+                if (width !in 1..8192 || height !in 1..8192 ||
+                    width.toLong() * height.toLong() > 16L * 1024L * 1024L) return 0L
+                nativeTjsWindowWidth = width
+                nativeTjsWindowHeight = height
+                1L
+            }
+            "destroy-native-window" -> {
+                nativeTjsWindowWidth = 0
+                nativeTjsWindowHeight = 0
+                1L
+            }
             "create-window" -> {
                 val surface = attachedSurface
                 if (surface == null || !surface.isValid) return 0L
@@ -289,10 +305,13 @@ class KirikiriNativeRuntime : Closeable {
         viewWidth: Int,
         viewHeight: Int
     ) {
-        val window = tjsWindows[activeTjsWindowId] ?: return
         if (viewWidth <= 0 || viewHeight <= 0) return
-        val scaledX = x * window.width.toFloat() / viewWidth.toFloat()
-        val scaledY = y * window.height.toFloat() / viewHeight.toFloat()
+        val window = tjsWindows[activeTjsWindowId]
+        val targetWidth = window?.width ?: nativeTjsWindowWidth
+        val targetHeight = window?.height ?: nativeTjsWindowHeight
+        if (targetWidth <= 0 || targetHeight <= 0) return
+        val scaledX = x * targetWidth.toFloat() / viewWidth.toFloat()
+        val scaledY = y * targetHeight.toFloat() / viewHeight.toFloat()
         val current = handle
         if (current != 0L) nativeDispatchTouch(current, action, scaledX, scaledY, pointerId)
     }
