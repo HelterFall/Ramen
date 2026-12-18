@@ -281,7 +281,7 @@ class YurisPlayerActivity : ComponentActivity() {
             Regex("(\\d+)$").find(resource.fileName.substringBeforeLast('.'))?.value?.toIntOrNull()
 
         fun normalizedPath(value: String): String =
-            value.replace('\\\\', '/').substringAfterLast('/').substringBeforeLast('.').lowercase()
+            value.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').lowercase()
 
         // Keep only the YSTL-to-file index at startup. Script bytes are read lazily on transition.
         val scriptSources = LinkedHashMap<Int, Pair<YurisMountedResource, String>>()
