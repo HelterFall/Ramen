@@ -123,7 +123,9 @@ class YurisYpfArchiveParser(
             entryCount = entryCountValue.toInt(),
             directoryEnd = dataRegionOffset,
             tailBytes = tailBytes,
-            version = version
+            version = version,
+            baseOffsetBytes = baseOffsetBytes,
+            dataRegionOffset = dataRegionOffset
         )
         val resolvedNameXorKey = nameXorKey ?: detectedNameXorKey ?: defaultNameXorKey(version)
 
@@ -440,7 +442,7 @@ class YurisYpfArchiveParser(
         directoryEnd: Long,
         baseOffsetBytes: Long,
         dataRegionOffset: Long,
-        nameXorKey: Int
+        nameXorKey: Int?
     ): Int {
         val encoded = encryptedLength xor 0xFF
         val swaps = nameLengthSwapTable(version)
@@ -490,12 +492,14 @@ class YurisYpfArchiveParser(
             )
             val encryptedName = ByteArray(nameLength)
             source.readFullyAt(nameOffset, encryptedName)
-            val plainName = ByteArray(nameLength) { index ->
-                (encryptedName[index].toInt() xor nameXorKey).toByte()
-            }
-            val decodedName = CP932.decode(ByteBuffer.wrap(plainName)).toString()
-            if (decodedName.isBlank() || decodedName.any { it == '\u0000' || it.isISOControl() }) {
-                return false
+            if (nameXorKey != null) {
+                val plainName = ByteArray(nameLength) { index ->
+                    (encryptedName[index].toInt() xor nameXorKey).toByte()
+                }
+                val decodedName = CP932.decode(ByteBuffer.wrap(plainName)).toString()
+                if (decodedName.isBlank() || decodedName.any { it == '\u0000' || it.isISOControl() }) {
+                    return false
+                }
             }
 
             val tailOffset = nameOffset + nameLength.toLong()
@@ -540,13 +544,24 @@ class YurisYpfArchiveParser(
         entryCount: Int,
         directoryEnd: Long,
         tailBytes: Int,
-        version: Long
+        version: Long,
+        baseOffsetBytes: Long,
+        dataRegionOffset: Long
     ): Int? {
         var cursor = directoryStart
         repeat(entryCount) {
             requireRange(cursor, 5L, directoryEnd, "The YPF entry header is truncated.")
-            val nameLength = decryptNameLength(readUInt8(source, cursor + 4L), version)
-            if (nameLength <= 0) return null
+            val nameLength = resolveNameLength(
+                source = source,
+                recordOffset = cursor,
+                encryptedLength = readUInt8(source, cursor + 4L),
+                version = version,
+                tailBytes = tailBytes,
+                directoryEnd = directoryEnd,
+                baseOffsetBytes = baseOffsetBytes,
+                dataRegionOffset = dataRegionOffset,
+                nameXorKey = null
+            )
             cursor += 5L
             requireRange(
                 cursor,
