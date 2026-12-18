@@ -72,7 +72,8 @@ data class YurisYstbInstruction(
     val kind: YurisCommandKind,
     val parameterCount: Int,
     val operands: List<YurisYstbOperand>,
-    val codePosition: Long = index.toLong()
+    val codePosition: Long = index.toLong(),
+    val argumentStart: Int = 0
 )
 
 data class YurisYstbProgram(
@@ -138,6 +139,12 @@ class YurisYstbBytecodeParser(
             val argumentBytes = section(bytes, argumentOffset, header.argumentSectionSizeBytes)
             val commandCount = header.commandCount?.toInt()
                 ?: throw IOException("The split YSTB command count is missing.")
+            // Some v474 service scripts contain commands but no argument or expression data.
+            // There are no ranges to infer in that layout, so decode the command and line tables
+            // directly instead of rejecting an otherwise valid zero-length pair.
+            if (header.argumentSectionSizeBytes == 0L && header.expressionSectionSizeBytes == 0L) {
+                return parseSplitTables(bytes, header, yscm, KEY_474)
+            }
             val bias = listOf(VERSION_474_EXPRESSION_BASE_BIAS, 0L).firstOrNull { candidateBias ->
                 hasPlausibleSplitMetadata(
                     rawCommands = commandBytes,
@@ -437,25 +444,26 @@ class YurisYstbBytecodeParser(
 
         repeat(instructionCount) { instructionIndex ->
             val commandOffset = instructionIndex * COMMAND_RECORD_BYTES
-            val opcode = commands[commandOffset].toInt() and 0xFF
-            val parameterCount = commands[commandOffset + 1].toInt() and 0xFF
-            val callParameterCount = readUInt16(commands, commandOffset + 2)
-            val definition = yscm.command(opcode)
-            val commandName = definition?.name ?: "UNKNOWN_$opcode"
+            // Each v474 command is [cmdId:u8, argCount:u8, argStart:u16].
+            val commandId = commands[commandOffset].toInt() and 0xFF
+            val argumentCount = commands[commandOffset + 1].toInt() and 0xFF
+            val argumentStart = readUInt16(commands, commandOffset + 2)
+            val definition = yscm.command(commandId)
+            val commandName = definition?.name ?: "UNKNOWN_$commandId"
             val lineNumber = readUInt32(lines, instructionIndex * 4)
 
-            if (parameterCount > MAX_OPERANDS_PER_COMMAND) {
+            if (argumentCount > MAX_OPERANDS_PER_COMMAND) {
                 throw IOException("YSTB instruction $instructionIndex declares too many operands.")
             }
-            val operands = ArrayList<YurisYstbOperand>(parameterCount)
+            val operands = ArrayList<YurisYstbOperand>(argumentCount)
             if (definition == null) {
-                val descriptorBytes = parameterCount * ARGUMENT_DESCRIPTOR_BYTES
+                val descriptorBytes = argumentCount * ARGUMENT_DESCRIPTOR_BYTES
                 if (argumentCursor > arguments.size - descriptorBytes) {
                     throw IOException("The YSTB argument descriptor table is truncated.")
                 }
                 argumentCursor += descriptorBytes
             } else {
-                repeat(parameterCount) { operandIndex ->
+                repeat(argumentCount) { operandIndex ->
                     if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) {
                         throw IOException("The YSTB argument descriptor table is truncated.")
                     }
@@ -492,12 +500,13 @@ class YurisYstbBytecodeParser(
             output += YurisYstbInstruction(
                 index = instructionIndex,
                 lineNumber = lineNumber,
-                opcode = opcode,
+                opcode = commandId,
                 commandName = commandName,
                 kind = classify(commandName),
-                parameterCount = callParameterCount,
+                parameterCount = argumentCount,
                 operands = operands,
-                codePosition = instructionIndex.toLong()
+                codePosition = instructionIndex.toLong(),
+                argumentStart = argumentStart
             )
         }
 

@@ -110,7 +110,9 @@ class YurisYstbBytecodeParserTest {
         val parsed = YurisYstbBytecodeParser().parse(bytes, observedYst00000CommandTable())
         assertEquals(key, parsed.encryptionKey)
         assertEquals(3_586, parsed.instructions.size)
-        assertTrue(parsed.instructions.take(6).all { it.parameterCount == 0 && it.operands.size == 2 })
+        assertTrue(parsed.instructions.take(6).all {
+            it.parameterCount == 2 && it.argumentStart == 0 && it.operands.size == 2
+        })
         assertTrue(parsed.instructions.drop(6).all { it.operands.isEmpty() })
 
         val decodedCommands = bytes.copyOfRange(32, 56).also { xor(it, key, littleEndian = true) }
@@ -332,6 +334,60 @@ class YurisYstbBytecodeParserTest {
         return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
     }
 
+
+    @Test
+    fun parsesV474ScriptWithCommandsAndNoArgumentOrExpressionSections() {
+        val key = 0x30731B78L
+        val bytes = createV474CommandScript(
+            commands = listOf(
+                V474CommandRecord(commandId = 0x24, argumentCount = 0, argumentStart = 0),
+                V474CommandRecord(commandId = 0x43, argumentCount = 0, argumentStart = 0)
+            ),
+            arguments = emptyList(),
+            expressions = ByteArray(0),
+            key = key
+        )
+
+        val header = YurisYstbHeaderParser().parse(bytes)
+        assertEquals(2L, header.commandCount)
+        assertEquals(8L, header.commandSectionSizeBytes)
+        assertEquals(0L, header.argumentSectionSizeBytes)
+        assertEquals(0L, header.expressionSectionSizeBytes)
+        assertEquals(8L, header.lineNumberSectionSizeBytes)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, v474CommandTable())
+
+        assertEquals(listOf(0x24, 0x43), parsed.instructions.map { it.opcode })
+        assertEquals(listOf("CMD_36", "CMD_67"), parsed.instructions.map { it.commandName })
+        assertEquals(listOf(0, 0), parsed.instructions.map { it.parameterCount })
+        assertTrue(parsed.instructions.all { it.operands.isEmpty() })
+    }
+
+    @Test
+    fun readsV474CommandIdAndArgumentCountAsUnsignedBytesAndMapsByYscmIndex() {
+        val bytes = createV474CommandScript(
+            commands = listOf(
+                V474CommandRecord(commandId = 0x24, argumentCount = 1, argumentStart = 0),
+                V474CommandRecord(commandId = 0x43, argumentCount = 2, argumentStart = 1)
+            ),
+            arguments = listOf(
+                ObservedArgument(id = 1, type = 1, size = 0, offset = 0),
+                ObservedArgument(id = 1, type = 1, size = 0, offset = 0),
+                ObservedArgument(id = 2, type = 1, size = 0, offset = 0)
+            ),
+            expressions = ByteArray(0),
+            key = 0x30731B78L
+        )
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, v474CommandTable())
+
+        assertEquals(listOf(0x24, 0x43), parsed.instructions.map { it.opcode })
+        assertEquals(listOf("CMD_36", "CMD_67"), parsed.instructions.map { it.commandName })
+        assertEquals(listOf(1, 2), parsed.instructions.map { it.parameterCount })
+        assertEquals(listOf(0, 1), parsed.instructions.map { it.argumentStart })
+        assertEquals(listOf(1, 2), parsed.instructions.map { it.operands.size })
+    }
+
     @Test
     fun skipsV474EmptyArgumentSlotWhoseOffsetEqualsExpressionSectionSize() {
         val bytes = createObservedYst00001Dump(0x30731B78L, includeEmptySlot = true)
@@ -400,6 +456,56 @@ class YurisYstbBytecodeParserTest {
         }.toByteArray()
         return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
     }
+
+
+    private data class V474CommandRecord(
+        val commandId: Int,
+        val argumentCount: Int,
+        val argumentStart: Int
+    )
+
+    private fun createV474CommandScript(
+        commands: List<V474CommandRecord>,
+        arguments: List<ObservedArgument>,
+        expressions: ByteArray,
+        key: Long
+    ): ByteArray {
+        val commandBytes = ByteArrayOutputStream().apply {
+            commands.forEach { command ->
+                write(command.commandId)
+                write(command.argumentCount)
+                writeUInt16(command.argumentStart)
+            }
+        }.toByteArray()
+        val argumentBytes = ByteArrayOutputStream().apply {
+            arguments.forEach { writeObservedArgument(it) }
+        }.toByteArray()
+        val lineBytes = ByteArrayOutputStream().apply {
+            commands.indices.forEach { writeUInt32((it + 1).toLong()) }
+        }.toByteArray()
+        return buildObservedV474Script(commandBytes, argumentBytes, expressions.copyOf(), lineBytes, key)
+    }
+
+    private fun v474CommandTable() = YurisYscmTable(
+        version = 474,
+        commands = (0..0x43).map { index ->
+            val parameterCount = when (index) {
+                0x24 -> 1
+                0x43 -> 2
+                else -> 0
+            }
+            YurisYscmCommand(
+                index,
+                "CMD_$index",
+                List(parameterCount) { parameterIndex ->
+                    YurisYscmParameter("ARG_$parameterIndex", 1, 0)
+                }
+            )
+        },
+        errorMessages = emptyList(),
+        reservedBytes = ByteArray(256),
+        trailingBytes = ByteArray(0)
+    )
 
     private fun buildObservedV474Script(
         commands: ByteArray,

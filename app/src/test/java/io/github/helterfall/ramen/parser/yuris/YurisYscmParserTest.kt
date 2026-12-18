@@ -47,9 +47,9 @@ class YurisYscmParserTest {
         val bytes = ByteArrayOutputStream().apply {
             write("YSCM".toByteArray(Charsets.US_ASCII))
             writeUInt32(474)
-            writeUInt32(0x25)
+            writeUInt32(0x68)
             writeUInt32(0)
-            repeat(0x25) { index ->
+            repeat(0x68) { index ->
                 writeCString("CMD_$index")
                 write(0)
             }
@@ -62,6 +62,9 @@ class YurisYscmParserTest {
         assertEquals("CMD_0", parsed.command(0)?.name)
         assertEquals("CMD_36", parsed.command(0x24)?.name)
         assertEquals(0x24, parsed.command(0x24)?.index)
+        assertEquals("CMD_67", parsed.command(0x43)?.name)
+        assertEquals(0x43, parsed.command(0x43)?.index)
+        assertEquals(104, parsed.commands.size)
     }
 
     @Test
