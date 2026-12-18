@@ -932,6 +932,7 @@ add_library(kirikiri_tvp_system STATIC
     "${kirikiri_upstream_SOURCE_DIR}/visual/ComplexRect.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/ResampleImage.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/gl/WeightFunctor.cpp"
+    "${kirikiri_upstream_SOURCE_DIR}/visual/gl/blend_function.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/WindowIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerIntf.cpp"
     "${kirikiri_upstream_SOURCE_DIR}/visual/LayerManager.cpp"
