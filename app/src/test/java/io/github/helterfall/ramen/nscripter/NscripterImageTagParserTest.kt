@@ -36,6 +36,40 @@ class NscripterImageTagParserTest {
         assertEquals(3, parsed.loopMode)
     }
 
+    @Test fun parsesSemicolonDelimitedTransparencyTagsAsStaticImages() {
+        val copy = NscripterImageTagParser.parse(":c;sys\\\\load.bmp")
+        assertEquals("sys/load.bmp", copy.fileName)
+        assertEquals("c", copy.transparency)
+        assertEquals(1, copy.cellCount)
+        assertEquals(3, copy.loopMode)
+
+        val alpha = NscripterImageTagParser.parse(":a;system\\\\config.bmp")
+        assertEquals("system/config.bmp", alpha.fileName)
+        assertEquals("a", alpha.transparency)
+
+        val leftKey = NscripterImageTagParser.parse(":l;left.bmp")
+        assertEquals("left.bmp", leftKey.fileName)
+        assertEquals("l", leftKey.transparency)
+    }
+
+    @Test fun parsesNscripterStringSpriteWithOneOrTwoColors() {
+        val simple = NscripterImageTagParser.parse(":s/14,14,1;#FFFFFF^text")
+        assertEquals("s", simple.transparency)
+        assertEquals("", simple.fileName)
+        assertEquals(14, simple.stringSprite?.fontWidth)
+        assertEquals(14, simple.stringSprite?.fontHeight)
+        assertEquals(1, simple.stringSprite?.shadow)
+        assertEquals("#FFFFFF", simple.stringSprite?.color)
+        assertEquals("text", simple.stringSprite?.text)
+
+        val saveTime = NscripterImageTagParser.parse(
+            ":s/14,14,1;#EEFCFD#99CCFB^--.--  --:--"
+        )
+        assertEquals("#EEFCFD", saveTime.stringSprite?.color)
+        assertEquals("#99CCFB", saveTime.stringSprite?.shadowColor)
+        assertEquals("--.--  --:--", saveTime.stringSprite?.text)
+    }
+
     @Test fun rejectsInvalidCellCountAndLoopMode() {
         listOf(":a/0,100,0;hero.png", ":a/257,100,0;hero.png", ":a/2,100,4;hero.png")
             .forEach { input ->
