@@ -22,6 +22,7 @@
 #include "tjs.h"
 #include "tjsError.h"
 #include "GraphicsLoaderIntf.h"
+#include "tvpgl.h"
 #include "SystemImpl.h"
 #include "SystemIntf.h"
 #include "StorageImpl.h"
@@ -35,7 +36,11 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void * /* reserved */) 
 
 using namespace TJS;
 
+extern void TVPGL_C_Init();
+
 namespace {
+
+std::once_flag gTvpGraphicsInitialization;
 
 constexpr uint64_t kMaxTlgPixels = 16ULL * 1024ULL * 1024ULL;
 constexpr size_t kMaxTlgInputBytes = 128ULL * 1024ULL * 1024ULL;
@@ -283,6 +288,10 @@ struct NativeRuntime {
     std::mutex scriptMutex;
 
     NativeRuntime(JNIEnv *env, jobject owner) {
+        std::call_once(gTvpGraphicsInitialization, []() {
+            TVPInitTVPGL();
+            TVPGL_C_Init();
+        });
         if (env == nullptr || owner == nullptr || env->GetJavaVM(&javaVm) != JNI_OK) {
             throw std::runtime_error("Unable to retain the Kotlin runtime owner");
         }
