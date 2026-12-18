@@ -275,6 +275,50 @@ class YurisYpfArchiveParserTest {
     }
 
     @Test
+    fun v474SwapsRawNameLength0x2cWith0x2fForCgsysStartPageResource() {
+        val visibleName = "cgsys\\extra\\cgmode\\bwe\\ＳＴＡＲＴ_ＰＡＧＥ.png"
+        val visibleBytes = visibleName.toByteArray(CP932)
+        // The visible CP932 spelling is 46 bytes. A trailing filename byte reproduces
+        // the observed 47-byte (0x2f) table value and tests the requested swap directly.
+        assertEquals(46, visibleBytes.size)
+
+        val swappedName = (visibleName + " ").toByteArray(CP932)
+        assertEquals(0x2F, swappedName.size)
+        val payload = byteArrayOf(1, 2, 3)
+        val bytes = createArchive(
+            version = 474,
+            entries = listOf(FixtureEntry(swappedName, 0, 0, payload, payload))
+        )
+        assertEquals(0xD3, bytes[0x24].toInt() and 0xFF)
+        assertEquals(0x2C, (bytes[0x24].toInt() and 0xFF) xor 0xFF)
+
+        val file = Files.createTempFile("ramen-yuris-v474-cgsys-start-page", ".ypf").toFile()
+        try {
+            file.writeBytes(bytes)
+            FileRandomAccessSource(file).use { source ->
+                val archive = YurisYpfArchiveParser().parse(source)
+                assertEquals(visibleName + " ", archive.entries.single().name)
+            }
+        } finally {
+            file.delete()
+        }
+
+        val exactNameArchive = createArchive(
+            version = 474,
+            entries = listOf(FixtureEntry(visibleBytes, 0, 0, payload, payload))
+        )
+        val exactNameFile = Files.createTempFile("ramen-yuris-v474-cgsys-exact-name", ".ypf").toFile()
+        try {
+            exactNameFile.writeBytes(exactNameArchive)
+            FileRandomAccessSource(exactNameFile).use { source ->
+                assertEquals(visibleName, YurisYpfArchiveParser().parse(source).entries.single().name)
+            }
+        } finally {
+            exactNameFile.delete()
+        }
+    }
+
+    @Test
     fun versions473Through476UseVersionSpecificNameLengthsAndNoCrcTrailer() {
         val shortName = "ysbin\\yst0087.ybn".toByteArray(CP932)
         val regularName = "ysbin\\yst00087.ybn".toByteArray(CP932)
@@ -621,7 +665,7 @@ class YurisYpfArchiveParserTest {
         private val SWAP_474 = intArrayOf(
             0x03, 0x48, 0x06, 0x35, 0x09, 0x0B, 0x0C, 0x10,
             0x0D, 0x13, 0x11, 0x19, 0x15, 0x1B,
-            0x1C, 0x1E, 0x20, 0x23, 0x26, 0x29
+            0x1C, 0x1E, 0x20, 0x23, 0x26, 0x29, 0x2C, 0x2F
         )
         private val SWAP_04 = intArrayOf(
             0x0C, 0x10, 0x11, 0x19, 0x1C, 0x1E, 0x09, 0x0B,

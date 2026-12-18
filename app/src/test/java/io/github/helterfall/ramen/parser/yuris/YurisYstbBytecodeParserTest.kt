@@ -1,6 +1,7 @@
 package io.github.helterfall.ramen.parser.yuris
 
 import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +91,77 @@ class YurisYstbBytecodeParserTest {
         assertEquals(18, parsed.instructions.sumOf { it.operands.size })
         assertEquals("Hello", parsed.instructions.first().operands.single().textValue)
         assertEquals(listOf(0x222L, 0x22CL, 0x22DL), parsed.instructions.take(3).map { it.lineNumber })
+    }
+
+    @Test
+    fun recoversObservedYst00000KeyAndReadsSixCommandAndArgumentPrefixes() {
+        val key = 0x00B19733L
+        val bytes = createObservedYst00000Dump(key)
+        assertEquals(416, bytes.size)
+
+        val header = YurisYstbHeaderParser().parse(bytes)
+        assertEquals(474L, header.version)
+        assertEquals(6L, header.commandCount)
+        assertEquals(24L, header.commandSectionSizeBytes)
+        assertEquals(144L, header.argumentSectionSizeBytes)
+        assertEquals(192L, header.expressionSectionSizeBytes)
+        assertEquals(24L, header.lineNumberSectionSizeBytes)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, observedYst00000CommandTable())
+        assertEquals(key, parsed.encryptionKey)
+        assertEquals(6, parsed.instructions.size)
+        assertTrue(parsed.instructions.all { it.parameterCount == 0 && it.operands.size == 2 })
+
+        val decodedCommands = bytes.copyOfRange(32, 56).also { xor(it, key) }
+        assertArrayEquals(
+            hexBytes("000200000002000000020000000200000002000000020000"),
+            decodedCommands
+        )
+        val decodedArguments = bytes.copyOfRange(56, 200).also { xor(it, key) }
+        assertArrayEquals(
+            hexBytes("430001005500000043000000430003004600000055000000430001005500000058000000430003004600000072000000"),
+            decodedArguments.copyOfRange(0, 48)
+        )
+    }
+
+    @Test
+    fun recoversObservedYst00001KeyAndNormalizesV474ExpressionBase() {
+        val key = 0x5E197330L
+        val bytes = createObservedYst00001Dump(key)
+        assertEquals(532, bytes.size)
+
+        val header = YurisYstbHeaderParser().parse(bytes)
+        assertEquals(13L, header.commandCount)
+        assertEquals(52L, header.commandSectionSizeBytes)
+        assertEquals(216L, header.argumentSectionSizeBytes)
+        assertEquals(180L, header.expressionSectionSizeBytes)
+        assertEquals(52L, header.lineNumberSectionSizeBytes)
+
+        val parsed = YurisYstbBytecodeParser().parse(bytes, observedYst00001CommandTable())
+        assertEquals(key, parsed.encryptionKey)
+        assertEquals(13, parsed.instructions.size)
+        assertEquals(18, parsed.instructions.sumOf { it.operands.size })
+
+        val firstArguments = parsed.instructions.flatMap { it.operands }.take(4)
+        assertEquals(listOf(0x224, 0x224, 0x22B, 0x224), firstArguments.map { it.parameterId })
+        assertEquals(listOf(0x22L, 0x20L, 0x22L, 0x37L), firstArguments.map { it.expressionSize })
+        assertEquals(listOf(0x24L, 0x22L, 0x2EL, 0x34L), firstArguments.map { it.expressionOffset })
+
+        val decodedCommands = bytes.copyOfRange(32, 84).also { xor(it, key) }
+        assertArrayEquals(
+            hexBytes("000000002b0000002b0000002b0000002b0000002b000000"),
+            decodedCommands.copyOfRange(0, 24)
+        )
+        val decodedArguments = bytes.copyOfRange(84, 300).also { xor(it, key) }
+        assertArrayEquals(
+            hexBytes("2402030022020000240200002402010020020000220200002b020000220200002e020000240203003702000034020000"),
+            decodedArguments.copyOfRange(0, 48)
+        )
+        val decodedExpressions = bytes.copyOfRange(300, 480).also { xor(it, key) }
+        assertArrayEquals(
+            hexBytes("6c03004084046420124014803244a0066910022577b73764b6963650b737365"),
+            decodedExpressions.copyOfRange(0, 32)
+        )
     }
 
     @Test
@@ -225,6 +297,152 @@ class YurisYstbBytecodeParserTest {
             write(expressions)
             write(lines)
         }.toByteArray()
+    }
+
+    private fun createObservedYst00000Dump(key: Long): ByteArray {
+        val commandBytes = ByteArrayOutputStream().apply {
+            repeat(6) {
+                write(0)
+                write(2)
+                writeUInt16(0)
+            }
+        }.toByteArray()
+        val argumentBytes = ByteArrayOutputStream().apply {
+            val records = listOf(
+                ObservedArgument(0x43, 1, 0x55, 0x43),
+                ObservedArgument(0x43, 3, 0x46, 0x55),
+                ObservedArgument(0x43, 1, 0x55, 0x58),
+                ObservedArgument(0x43, 3, 0x46, 0x72)
+            ) + List(8) { index ->
+                ObservedArgument(0x43, if (index % 2 == 0) 1 else 3, 4, index * 4)
+            }
+            records.forEach { writeObservedArgument(it) }
+        }.toByteArray()
+        val expressions = ByteArray(192)
+        hexBytes("15030024ea045702439001424200012b4300290143004d0243222256400024aa")
+            .copyInto(expressions, 0)
+        val lines = ByteArrayOutputStream().apply {
+            (1..6).forEach { writeUInt32(it.toLong()) }
+        }.toByteArray()
+        return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
+    }
+
+    private fun createObservedYst00001Dump(key: Long): ByteArray {
+        val commandCounts = listOf(0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 2, 2, 2)
+        val commandBytes = ByteArrayOutputStream().apply {
+            commandCounts.forEachIndexed { index, count ->
+                write(if (index == 0) 0 else 0x2B)
+                write(count)
+                writeUInt16(0)
+            }
+        }.toByteArray()
+        val firstRecords = listOf(
+            ObservedArgument(0x224, 3, 0x222, 0x224),
+            ObservedArgument(0x224, 1, 0x220, 0x222),
+            ObservedArgument(0x22B, 0, 0x222, 0x22E),
+            ObservedArgument(0x224, 3, 0x237, 0x234)
+        )
+        val argumentBytes = ByteArrayOutputStream().apply {
+            firstRecords.forEach { writeObservedArgument(it) }
+            repeat(14) { index ->
+                writeObservedArgument(ObservedArgument(0x224 + index, index % 4, 0x204, 0x200 + index * 4))
+            }
+        }.toByteArray()
+        val expressions = ByteArray(180)
+        hexBytes("6c03004084046420124014803244a0066910022577b73764b6963650b737365")
+            .copyInto(expressions, 0)
+        val lines = ByteArrayOutputStream().apply {
+            (1..13).forEach { writeUInt32(it.toLong()) }
+        }.toByteArray()
+        return buildObservedV474Script(commandBytes, argumentBytes, expressions, lines, key)
+    }
+
+    private fun buildObservedV474Script(
+        commands: ByteArray,
+        arguments: ByteArray,
+        expressions: ByteArray,
+        lines: ByteArray,
+        key: Long
+    ): ByteArray {
+        check(commands.size % 4 == 0)
+        check(arguments.size % 12 == 0)
+        check(lines.size == commands.size)
+        xor(commands, key)
+        xor(arguments, key)
+        xor(expressions, key)
+        xor(lines, key)
+        return ByteArrayOutputStream().apply {
+            write("YSTB".toByteArray(Charsets.US_ASCII))
+            writeUInt32(474)
+            writeUInt32((commands.size / 4).toLong())
+            writeUInt32(commands.size.toLong())
+            writeUInt32(arguments.size.toLong())
+            writeUInt32(expressions.size.toLong())
+            writeUInt32(lines.size.toLong())
+            writeUInt32(0)
+            write(commands)
+            write(arguments)
+            write(expressions)
+            write(lines)
+        }.toByteArray()
+    }
+
+    private data class ObservedArgument(
+        val id: Int,
+        val type: Int,
+        val size: Int,
+        val offset: Int
+    )
+
+    private fun ByteArrayOutputStream.writeObservedArgument(value: ObservedArgument) {
+        writeUInt16(value.id)
+        writeUInt16(value.type)
+        writeUInt32(value.size.toLong())
+        writeUInt32(value.offset.toLong())
+    }
+
+    private fun observedYst00000CommandTable() = YurisYscmTable(
+        version = 300,
+        commands = listOf(
+            YurisYscmCommand(0, "WORD", List(2) { YurisYscmParameter("ARG_$it", 3, 0) }),
+            YurisYscmCommand(1, "OTHER_1", listOf(YurisYscmParameter("ARG", 3, 0))),
+            YurisYscmCommand(2, "OTHER_2", listOf(YurisYscmParameter("ARG", 3, 0))),
+            YurisYscmCommand(3, "OTHER_3", listOf(YurisYscmParameter("ARG", 3, 0))),
+            YurisYscmCommand(4, "OTHER_4", listOf(YurisYscmParameter("ARG", 3, 0)))
+        ),
+        errorMessages = emptyList(),
+        reservedBytes = ByteArray(256),
+        trailingBytes = ByteArray(0)
+    )
+
+    private fun observedYst00001CommandTable() = YurisYscmTable(
+        version = 300,
+        commands = (0..0x2B).map { index ->
+            when (index) {
+                0 -> YurisYscmCommand(index, "NOP", emptyList())
+                0x2B -> YurisYscmCommand(
+                    index,
+                    "WORD",
+                    List(3) { YurisYscmParameter("ARG_$it", 3, 0) }
+                )
+                else -> YurisYscmCommand(
+                    index,
+                    "OTHER_$index",
+                    listOf(YurisYscmParameter("ARG", 3, 0))
+                )
+            }
+        },
+        errorMessages = emptyList(),
+        reservedBytes = ByteArray(256),
+        trailingBytes = ByteArray(0)
+    )
+
+    private fun hexBytes(value: String): ByteArray {
+        val normalized = value.filterNot(Char::isWhitespace)
+        require(normalized.length % 2 == 0)
+        return ByteArray(normalized.length / 2) { index ->
+            normalized.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+        }
     }
 
     private fun commandTable() = YurisYscmTable(

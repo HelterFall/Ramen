@@ -142,79 +142,146 @@ class YurisYstbBytecodeParser(
             return publicProgram.getOrThrow()
         }
 
-        for (candidate in guessSplitEncryptionKeys(bytes, header, yscm)) {
-            if (candidate == key && publicProgramIsPlausible) continue
-            val decoded = runCatching { parseSplitTables(bytes, header, yscm, candidate) }.getOrNull()
-                ?: continue
+        for (candidate in guessSplitEncryptionCandidates(bytes, header, yscm)) {
+            if (candidate.key == key && candidate.expressionBaseBiasBytes == 0L && publicProgramIsPlausible) {
+                continue
+            }
+            val decoded = runCatching {
+                parseSplitTables(bytes, header, yscm, candidate.key, candidate.expressionBaseBiasBytes)
+            }.getOrNull() ?: continue
             if (hasPlausibleLineNumbers(decoded) && hasRecognizedCommands(decoded, yscm)) {
                 return decoded
             }
         }
 
+        if (header.version == VERSION_474) {
+            throw IOException("Could not recover a plausible per-script XOR key and expression base for YSTB v474.")
+        }
         return publicProgram.getOrElse {
             parseSplitTables(bytes, header, yscm, key)
         }
     }
 
     /**
-     * Recovers the three key bytes shared by the high bytes of line/argument DWORDs,
-     * then brute-forces the remaining byte against command IDs and decoded descriptors.
-     * YSTB XOR bytes are applied most-significant first; the DWORD sections themselves
-     * store their numeric fields little-endian.
+     * Recover the per-script XOR DWORD using line-number bytes as the primary source
+     * for the upper key bytes. Argument DWORDs can have nonzero high words, so mixing
+     * them into the frequency estimate can select a descriptor value instead of a key byte.
+     *
+     * Some observed v474 scripts store expression size/offset with a 0x200 base.
+     * Try the ordinary representation first and only then the observed base-adjusted form.
      */
-    private fun guessSplitEncryptionKeys(
+    private data class SplitEncryptionCandidate(
+        val key: Long,
+        val expressionBaseBiasBytes: Long
+    )
+
+    private fun guessSplitEncryptionCandidates(
         source: ByteArray,
         header: YurisYstbHeader,
         yscm: YurisYscmTable
-    ): Set<Long> {
-        val lineOffset = header.lineNumberSectionOffsetBytes ?: return emptySet()
-        val argumentOffset = header.argumentSectionOffsetBytes ?: return emptySet()
-        if (header.lineNumberSectionSizeBytes < 4L) return emptySet()
+    ): List<SplitEncryptionCandidate> {
+        val lineOffset = header.lineNumberSectionOffsetBytes ?: return emptyList()
+        val argumentOffset = header.argumentSectionOffsetBytes ?: return emptyList()
+        if (header.lineNumberSectionSizeBytes < 4L) return emptyList()
 
         val rawLines = section(source, lineOffset, header.lineNumberSectionSizeBytes)
         val rawArguments = section(source, argumentOffset, header.argumentSectionSizeBytes)
         val rawCommands = section(source, header.commandSectionOffsetBytes, header.commandSectionSizeBytes)
         val upperKeyBytes = IntArray(3) { index ->
-            mostFrequentEncryptedByte(rawLines, rawArguments, index + 1)
+            mostFrequentEncryptedByte(rawLines, index + 1)
         }
-        val candidates = LinkedHashSet<Long>()
-        val commandCount = header.commandCount?.toInt() ?: return emptySet()
+        val candidates = ArrayList<SplitEncryptionCandidate>()
+        val commandCount = header.commandCount?.toInt() ?: return emptyList()
+        val expressionBiases = if (header.version == VERSION_474) {
+            listOf(0L, VERSION_474_EXPRESSION_BASE_BIAS)
+        } else {
+            listOf(0L)
+        }
 
         for (firstKeyByte in 0..0xFF) {
-            val candidate = (firstKeyByte.toLong() shl 24) or
+            val candidateKey = (firstKeyByte.toLong() shl 24) or
                 (upperKeyBytes[0].toLong() shl 16) or
                 (upperKeyBytes[1].toLong() shl 8) or
                 upperKeyBytes[2].toLong()
-            if (!hasPlausibleLineNumbers(rawLines, candidate)) continue
-            if (!hasPlausibleSplitMetadata(
-                    rawCommands,
-                    rawArguments,
-                    header.expressionSectionSizeBytes,
-                    commandCount,
-                    yscm,
-                    candidate
-                )
-            ) {
-                continue
+            if (!hasPlausibleLineNumbers(rawLines, candidateKey)) continue
+
+            for (expressionBias in expressionBiases) {
+                if (hasPlausibleSplitMetadata(
+                        rawCommands = rawCommands,
+                        rawArguments = rawArguments,
+                        expressionSize = header.expressionSectionSizeBytes,
+                        commandCount = commandCount,
+                        yscm = yscm,
+                        key = candidateKey,
+                        expressionBaseBiasBytes = expressionBias
+                    )
+                ) {
+                    candidates += SplitEncryptionCandidate(candidateKey, expressionBias)
+                }
             }
-            candidates += candidate
         }
         return candidates
     }
 
-    private fun mostFrequentEncryptedByte(
-        rawLines: ByteArray,
-        rawArguments: ByteArray,
-        byteIndex: Int
-    ): Int {
+    private fun mostFrequentEncryptedByte(rawLines: ByteArray, byteIndex: Int): Int {
         val counts = IntArray(256)
         for (index in byteIndex until rawLines.size step 4) {
             counts[rawLines[index].toInt() and 0xFF]++
         }
-        for (index in byteIndex until rawArguments.size step 4) {
-            counts[rawArguments[index].toInt() and 0xFF]++
-        }
         return counts.indices.maxByOrNull { counts[it] } ?: 0
+    }
+
+    private fun hasPlausibleSplitMetadata(
+        rawCommands: ByteArray,
+        rawArguments: ByteArray,
+        expressionSize: Long,
+        commandCount: Int,
+        yscm: YurisYscmTable,
+        key: Long,
+        expressionBaseBiasBytes: Long
+    ): Boolean {
+        val commands = rawCommands.copyOf()
+        val arguments = rawArguments.copyOf()
+        xorInPlace(commands, key)
+        xorInPlace(arguments, key)
+
+        var argumentCursor = 0
+        repeat(commandCount) { instructionIndex ->
+            val commandOffset = instructionIndex * COMMAND_RECORD_BYTES
+            val opcode = commands[commandOffset].toInt() and 0xFF
+            val definition = yscm.command(opcode) ?: return false
+            val parameterCount = commands[commandOffset + 1].toInt() and 0xFF
+            if (definition.parameters.isNotEmpty() && parameterCount > definition.parameters.size) {
+                return false
+            }
+
+            repeat(parameterCount) { operandIndex ->
+                if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) return false
+                val sizeRaw = readUInt32(arguments, argumentCursor + 4)
+                val offsetRaw = readUInt32(arguments, argumentCursor + 8)
+                val flowTargetMetadata = definition.name.uppercase() in setOf("IF", "ELSE", "LOOP") &&
+                    operandIndex > 0
+                val size: Long
+                val offset: Long
+                if (flowTargetMetadata || sizeRaw == 0L) {
+                    size = sizeRaw
+                    offset = offsetRaw
+                } else {
+                    if (sizeRaw < expressionBaseBiasBytes || offsetRaw < expressionBaseBiasBytes) {
+                        return false
+                    }
+                    size = sizeRaw - expressionBaseBiasBytes
+                    offset = offsetRaw - expressionBaseBiasBytes
+                }
+                if (!flowTargetMetadata && size > 0L &&
+                    (offset > expressionSize || size > expressionSize - offset)
+                ) {
+                    return false
+                }
+                argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
+            }
+        }
+        return argumentCursor == arguments.size
     }
 
     private fun hasPlausibleLineNumbers(rawLines: ByteArray, key: Long): Boolean {
@@ -259,15 +326,7 @@ class YurisYstbBytecodeParser(
 
             repeat(parameterCount) { operandIndex ->
                 if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) return false
-                val parameterId = readUInt16(arguments, argumentCursor)
-                val size = readUInt32(arguments, argumentCursor + 4)
-                val offset = readUInt32(arguments, argumentCursor + 8)
-                if (definition.parameters.isNotEmpty() &&
-                    parameterId !in definition.parameters.indices
-                ) {
-                    return false
-                }
-
+                // argId is an unsigned 16-bit identifier, not necessarily a local YSCM index.
                 val flowTargetMetadata = definition.name.uppercase() in setOf("IF", "ELSE", "LOOP") &&
                     operandIndex > 0
                 if (!flowTargetMetadata && size > 0L &&
@@ -296,7 +355,8 @@ class YurisYstbBytecodeParser(
         source: ByteArray,
         header: YurisYstbHeader,
         yscm: YurisYscmTable,
-        key: Long
+        key: Long,
+        expressionBaseBiasBytes: Long = 0L
     ): YurisYstbProgram {
         val commands = section(source, header.commandSectionOffsetBytes, header.commandSectionSizeBytes)
         val arguments = section(source, header.argumentSectionOffsetBytes!!, header.argumentSectionSizeBytes)
@@ -329,7 +389,22 @@ class YurisYstbBytecodeParser(
                 if (argumentCursor > arguments.size - ARGUMENT_DESCRIPTOR_BYTES) {
                     throw IOException("The YSTB argument descriptor table is truncated.")
                 }
-                val descriptor = readDescriptor(arguments, argumentCursor)
+                val encodedDescriptor = readDescriptor(arguments, argumentCursor)
+                val isFlowTarget = commandName.uppercase() in setOf("IF", "ELSE", "LOOP") &&
+                    operandIndex > 0
+                val descriptor = if (!isFlowTarget && encodedDescriptor.size > 0L && expressionBaseBiasBytes > 0L) {
+                    if (encodedDescriptor.size < expressionBaseBiasBytes ||
+                        encodedDescriptor.offset < expressionBaseBiasBytes
+                    ) {
+                        throw IOException("A YSTB v474 operand is below its declared expression base.")
+                    }
+                    encodedDescriptor.copy(
+                        size = encodedDescriptor.size - expressionBaseBiasBytes,
+                        offset = encodedDescriptor.offset - expressionBaseBiasBytes
+                    )
+                } else {
+                    encodedDescriptor
+                }
                 argumentCursor += ARGUMENT_DESCRIPTOR_BYTES
                 operands += decodeOperand(
                     descriptor = descriptor,
@@ -556,10 +631,13 @@ class YurisYstbBytecodeParser(
     }
 
     private fun readDescriptor(bytes: ByteArray, offset: Int): YurisOperandDescriptor {
+        // v474 layout: argId:u16, argType:u16, expressionSize:u32, expressionOffset:u32.
+        // argType's low/high bytes keep the VM type/assignment interpretation.
+        val argumentType = readUInt16(bytes, offset + 2)
         return YurisOperandDescriptor(
             id = readUInt16(bytes, offset),
-            type = bytes[offset + 2].toInt() and 0xFF,
-            assignment = bytes[offset + 3].toInt() and 0xFF,
+            type = argumentType and 0xFF,
+            assignment = (argumentType ushr 8) and 0xFF,
             size = readUInt32(bytes, offset + 4),
             offset = readUInt32(bytes, offset + 8)
         )
@@ -616,6 +694,7 @@ class YurisYstbBytecodeParser(
         private const val EXPRESSION_INSTRUCTION_HEADER_BYTES = 3
         private const val VERSION_290 = 290L
         private const val VERSION_474 = 474L
+        private const val VERSION_474_EXPRESSION_BASE_BIAS = 0x200L
         private const val KEY_200 = 0x07B4024AL
         private const val KEY_290 = 0xD36FAC96L
         private const val MAX_PLAUSIBLE_LINE_NUMBER = 1_000_000L
