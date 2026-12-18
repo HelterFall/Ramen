@@ -258,7 +258,9 @@ class NscripterPlayerActivity : ComponentActivity() {
                     program,
                     saveStore,
                     traceRecorder,
-                    spriteDimensions = { imageName -> resourceRepository.imageDimensions(imageName) }
+                    spriteDimensions = { imageName, transparency ->
+                        resourceRepository.imageDimensions(imageName, transparency)
+                    }
                 )
                 val audio = NscripterAudioPlayer(this, resourceRepository)
                 mainHandler.post {
