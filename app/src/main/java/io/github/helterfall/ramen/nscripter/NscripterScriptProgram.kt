@@ -94,12 +94,39 @@ data class NscripterScriptProgram(
             var speaker: String? = null
             var inDefineSection = false
 
-            source.lineSequence().forEachIndexed { lineIndex, original ->
+            // csel/select lists may span multiple physical lines. A trailing comma
+            // keeps the argument list open; continue appending until the final
+            // choice/label pair is written without a trailing comma.
+            val logicalLines = ArrayList<Pair<Int, String>>()
+            val physicalLines = source.lineSequence().toList()
+            var physicalIndex = 0
+            while (physicalIndex < physicalLines.size) {
+                val sourceLine = physicalIndex + 1
+                val current = physicalLines[physicalIndex].trim()
+                val isChoiceList = Regex("^:?[ \\t]*@?(?:csel|select)\\b", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(current)
+                if (isChoiceList && current.endsWith(",")) {
+                    val merged = StringBuilder(current)
+                    physicalIndex++
+                    while (merged.toString().trimEnd().endsWith(",") && physicalIndex < physicalLines.size) {
+                        val continuation = physicalLines[physicalIndex].trim()
+                        physicalIndex++
+                        if (continuation.isBlank() || continuation.startsWith(";")) continue
+                        merged.append(' ').append(continuation)
+                    }
+                    logicalLines += sourceLine to merged.toString()
+                } else {
+                    logicalLines += sourceLine to physicalLines[physicalIndex]
+                    physicalIndex++
+                }
+            }
+
+            logicalLines.forEach { (sourceLine, original) ->
                 var line = original.trim()
-                if (line.isBlank() || line.startsWith(";")) return@forEachIndexed
+                if (line.isBlank() || line.startsWith(";")) return@forEach
                 if (line.startsWith("#") && !line.startsWith("#(")) {
                     speaker = line.drop(1).trim().takeIf { it.isNotBlank() }
-                    return@forEachIndexed
+                    return@forEach
                 }
                 if (line.startsWith("*")) {
                     val label = line.drop(1).trim().substringBefore(' ').lowercase()
@@ -107,7 +134,7 @@ data class NscripterScriptProgram(
                         if (label == "define") inDefineSection = true
                         if (label == "start") inDefineSection = false
                         if (labels.put(label, instructions.size) != null) {
-                            throw IOException("Duplicate NScripter label '*" + label + "' at line " + (lineIndex + 1))
+                            throw IOException("Duplicate NScripter label '*" + label + "' at line " + (sourceLine))
                         }
                         if (label == "define") defineInstruction = instructions.size
                         if (label == "start") startInstruction = instructions.size
@@ -142,7 +169,7 @@ data class NscripterScriptProgram(
                     var statement = statementValue.trim()
                     if (statement.isEmpty() || statement.startsWith(";")) continue
                     if (statement == "~") {
-                        instructions += NscripterInstruction("tilde", "", lineIndex + 1, speaker)
+                        instructions += NscripterInstruction("tilde", "", sourceLine, speaker)
                         continue
                     }
                     val forced = statement.startsWith("@") &&
@@ -155,13 +182,13 @@ data class NscripterScriptProgram(
                     val arguments = match?.groupValues?.getOrElse(2) { "" }?.trim().orEmpty()
                     val recognizedCommand = command != null && (commandLine || forced)
                     if (recognizedCommand && command in supportedCommands) {
-                        instructions += NscripterInstruction(command, arguments, lineIndex + 1, speaker)
+                        instructions += NscripterInstruction(command, arguments, sourceLine, speaker)
                     } else if (recognizedCommand && command in knownCommands) {
-                        instructions += NscripterInstruction(command, arguments, lineIndex + 1, speaker)
+                        instructions += NscripterInstruction(command, arguments, sourceLine, speaker)
                     } else if (forced) {
-                        throw IOException("Unsupported NScripter command at line " + (lineIndex + 1) + ": " + statement)
+                        throw IOException("Unsupported NScripter command at line " + (sourceLine) + ": " + statement)
                     } else if (inDefineSection) {
-                        instructions += NscripterInstruction("unsupported", statement, lineIndex + 1, speaker)
+                        instructions += NscripterInstruction("unsupported", statement, sourceLine, speaker)
                     } else if (
                         command != null && arguments.isNotBlank() &&
                         arguments.first().let { it.isDigit() || it in "%$*\"" || it == '-' || it.isUpperCase() }
@@ -169,11 +196,11 @@ data class NscripterScriptProgram(
                         // Unknown command-shaped statements with numeric, variable,
                         // quoted, label, or constant arguments are engine directives.
                         // Natural multi-word prose remains player-facing text.
-                        instructions += NscripterInstruction(command, arguments, lineIndex + 1, speaker)
+                        instructions += NscripterInstruction(command, arguments, sourceLine, speaker)
                     } else {
                         if (statement.startsWith(">")) statement = statement.drop(1)
                         if (statement.isNotBlank()) {
-                            instructions += NscripterInstruction("text", statement, lineIndex + 1, speaker)
+                            instructions += NscripterInstruction("text", statement, sourceLine, speaker)
                         }
                     }
                 }
