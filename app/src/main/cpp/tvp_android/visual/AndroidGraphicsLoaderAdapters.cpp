@@ -197,11 +197,11 @@ void tTVPGraphicHandlerType::Save(
     const tTVPBaseBitmap *image,
     iTJSDispatch2 *meta
 ) {
-    (void)storageName;
-    (void)image;
-    (void)meta;
     if (IsPlugin || SaveHandler == nullptr) ThrowUnsupportedSave(mode);
-    ThrowUnsupportedSave(mode);
+    std::unique_ptr<tTJSBinaryStream> stream(
+        TVPCreateStream(TVPNormalizeStorageName(storageName), TJS_BS_WRITE));
+    if (!stream) throw std::runtime_error("Unable to create image output stream");
+    SaveHandler(FormatData, stream.get(), image, mode, meta);
 }
 
 void tTVPGraphicHandlerType::Header(tTJSBinaryStream *source, iTJSDispatch2 **dictionary)
