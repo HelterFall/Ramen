@@ -9,7 +9,7 @@ data class NscripterStringSprite(
     val color: String,
     val shadowColor: String?,
     val text: String
-)
+) : java.io.Serializable
 
 data class NscripterImageTag(
     val fileName: String,
