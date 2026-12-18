@@ -682,7 +682,7 @@ class NscripterVirtualMachine internal constructor(
                     pendingTextClearAfterLine = true
                     textGosubReturnWait = null
                 }
-                "csel" -> {
+                "csel", "select" -> {
                     val pairs = args.chunked(2)
                     val choices = pairs.mapNotNull { pair ->
                         if (pair.size != 2) null else NscripterChoice(
